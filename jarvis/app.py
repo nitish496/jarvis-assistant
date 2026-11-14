@@ -81,8 +81,8 @@ class JarvisApp:
             log.error("server part NOT running: %r", e)
 
         try:
-            from jarvis.brain import Brain
-            self.brain = Brain()
+            from jarvis.brain import make_brain
+            self.brain = make_brain()
             self.brain.attach()
             self.started["brain"] = True
             log.info("brain: attached")

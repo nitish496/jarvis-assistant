@@ -333,9 +333,18 @@ class _Truncated(Exception):
     pass
 
 
+def make_brain(**kw) -> "Brain":
+    """The brain for the configured provider (config.PROVIDER): Claude or Gemini."""
+    if config.PROVIDER == "gemini":
+        from .gemini_brain import GeminiBrain
+        return GeminiBrain(**kw)
+    return Brain(**kw)
+
+
 async def _main(question: str) -> None:
     hub.bind_loop(asyncio.get_running_loop())
-    brain = Brain(speak=lambda s: print(f"[speak] {s}"))
+    brain = make_brain(speak=lambda s: print(f"[speak] {s}"))
+    print(f"[provider] {config.PROVIDER}")
     hub.subscribe(lambda ev: print(f"[{ev['type']}] {ev.get('text') or ev.get('state') or ''}")
                   if ev["type"] in ("activity", "state") else None)
     await brain.handle(question, "typed")

@@ -1,0 +1,171 @@
+"""Gemini version of the brain, for when there is a Gemini API key but no Anthropic key.
+
+Same behaviour as jarvis.brain.Brain (fast path, tools, permission levels, sentence-by-sentence
+speech, cancellable at any await); only the model call differs. Chosen automatically by
+jarvis.brain.make_brain() - see config.PROVIDER.
+
+History entries are either {"role": "user", "content": str} (a user command, added by the base
+class) or google.genai `types.Content` objects (model turns and tool results). Model turns are
+kept as the original Part objects so Gemini's thought signatures survive the round trip.
+"""
+from __future__ import annotations
+
+import asyncio
+
+from . import config
+from .brain import (HISTORY_LIMIT, MAX_STEPS, MAX_TOKENS, SYSTEM_PROMPT, Brain, SentenceChunker,
+                    _MissingKey, _Refused, _Truncated)
+from .core import hub
+from .tools import registry
+
+MISSING_GEMINI_KEY = "I need a Gemini API key. Add it to the dot env file in the project folder."
+
+
+class GeminiBrain(Brain):
+    def _get_client(self):
+        if self._client is None:
+            import os
+
+            from google import genai
+            from google.genai import types
+            key = os.getenv("GEMINI_API_KEY", "")
+            if not key:
+                raise _MissingKey()
+            self._client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=12000))
+        return self._client
+
+    # ---------------------------------------------------------------- request
+    def _contents(self) -> list:
+        from google.genai import types
+        out = []
+        for m in self.history:
+            if isinstance(m, dict):
+                out.append(types.Content(role="user", parts=[types.Part(text=str(m["content"]))]))
+            else:
+                out.append(m)
+        return out
+
+    def _gen_config(self):
+        from google.genai import types
+        decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
+                                           parameters_json_schema=t["input_schema"])
+                 for t in registry.tool_params()]
+        kw = dict(system_instruction=SYSTEM_PROMPT, max_output_tokens=MAX_TOKENS,
+                  tools=[types.Tool(function_declarations=decls)] if decls else None)
+        if config.GEMINI_THINKING_OFF:
+            kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)   # faster first word
+        return types.GenerateContentConfig(**kw)
+
+    # ---------------------------------------------------------------- loop
+    async def _loop(self) -> None:
+        from google.genai import types
+        client = self._get_client()
+        for _ in range(MAX_STEPS):
+            hub.set_state("thinking")
+            parts, finish = await self._stream_once(client)
+            calls = [p for p in parts if getattr(p, "function_call", None)]
+            if finish in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
+                raise _Refused()
+            if finish == "MAX_TOKENS" and calls:
+                raise _Truncated()
+            if not parts:
+                return
+            self.history.append(types.Content(role="model", parts=parts))
+            if not calls:
+                return
+            results = []
+            for p in calls:
+                fc = p.function_call
+                ok, out = await registry.execute(fc.name, dict(fc.args or {}))
+                payload = {"result": out or "Done."} if ok else {"error": out or "Failed."}
+                results.append(types.Part.from_function_response(name=fc.name, response=payload))
+            self.history.append(types.Content(role="user", parts=results))
+            self._safe_len = len(self.history)
+        hub.activity("Stopped after too many steps", "warn")
+
+    async def _stream_once(self, client):
+        """One model call. Streams text out sentence by sentence; returns (parts, finish_reason)."""
+        chunker = SentenceChunker()
+        round_text, parts, finish = "", [], None
+        async for chunk in self._chunks(client):
+            cand = (chunk.candidates or [None])[0]
+            if cand is None:
+                continue
+            if cand.finish_reason is not None:
+                finish = getattr(cand.finish_reason, "name", str(cand.finish_reason))
+            for p in (cand.content.parts if cand.content and cand.content.parts else []):
+                if getattr(p, "thought", False):
+                    parts.append(p)
+                    continue
+                if getattr(p, "function_call", None):
+                    parts.append(p)
+                    continue
+                delta = p.text or ""
+                parts.append(p)
+                if not delta:
+                    continue
+                if hub.state != "speaking":
+                    hub.set_state("speaking")
+                round_text += delta
+                self._said += delta
+                hub.say("jarvis", self._said.strip(), final=False)
+                for sent in chunker.feed(delta):
+                    self._say_chunk(sent)
+        for sent in chunker.flush():
+            self._say_chunk(sent)
+        if round_text.strip():
+            self._parts.append(round_text)
+            self._said += " "
+        return parts, finish
+
+    async def _chunks(self, client):
+        """Stream from the main model; if it fails with a server error BEFORE sending anything,
+        try once more, then the backup models. (Gemini models are often overloaded: 503/504.)"""
+        models = [config.GEMINI_MODEL, config.GEMINI_MODEL] + list(config.GEMINI_BACKUPS)
+        last: Exception | None = None
+        for n, model in enumerate(models):
+            started = False
+            try:
+                stream = await client.aio.models.generate_content_stream(
+                    model=model, contents=self._contents(), config=self._gen_config())
+                async for chunk in stream:
+                    started = True
+                    yield chunk
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                code = getattr(e, "code", None)
+                retryable = code in (500, 502, 503, 504) or "timed out" in str(e).lower() \
+                    or isinstance(e, (asyncio.TimeoutError, ConnectionError))
+                if started or not retryable:
+                    raise
+                last = e
+                hub.activity(f"Model busy ({code or type(e).__name__}), trying again", "warn")
+        if last:
+            raise last
+
+    # ---------------------------------------------------------------- errors, history
+    async def _explain_error(self, e: Exception) -> None:
+        code = getattr(e, "code", None)
+        text = str(e).lower()
+        if isinstance(e, _MissingKey) or code in (401, 403) or "api key" in text:
+            msg = MISSING_GEMINI_KEY
+        elif code == 429:
+            msg = "I have hit the usage limit for now. Try again in a moment."
+        elif code in (500, 503):
+            msg = "The model is busy right now. Try again in a moment."
+        elif isinstance(e, (asyncio.TimeoutError, ConnectionError, OSError)) or "timed out" in text:
+            msg = "I cannot reach the internet right now."
+        else:
+            msg = "Something went wrong on my side."
+        hub.activity(f"{type(e).__name__}: {str(e)[:150]}", "error")
+        await self._reply_short(msg)
+
+    def _trim(self) -> None:
+        if len(self.history) <= HISTORY_LIMIT:
+            return
+        for i in range(len(self.history) - HISTORY_LIMIT, len(self.history)):
+            if isinstance(self.history[i], dict):       # a plain user command: safe place to cut
+                del self.history[:i]
+                return

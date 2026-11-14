@@ -115,3 +115,12 @@ Details and measured numbers are in "How the wake word and barge-in work" below.
 - **Measured:** on real speaker-to-microphone recordings mixed over speech, talking stopped about 1.0 to 1.2 seconds after the user *started* saying "Jarvis, stop" (roughly as the phrase ends). Option+Space and the Stop All button are instant.
 - **Not yet measured:** a real human voice, a real Indian-English accent, and real music from the speakers. All voice tests used macOS `say` voices.
 - **Earbuds:** if sound plays through earbuds, the Mac microphone does not hear Jarvis or the music at all, which makes both problems easier.
+
+
+## Which model thinks for Jarvis
+
+- **Claude** (default when `ANTHROPIC_API_KEY` is in `.env`): `claude-opus-5-5`, set with `JARVIS_MODEL`.
+- **Gemini** (used automatically when there is a `GEMINI_API_KEY` and no Anthropic key): `gemini-3.5-flash-lite`, set with `JARVIS_GEMINI_MODEL`. In testing on this key it answered in 0.5 to 1 second while most other Gemini models returned "overloaded" errors, so two backup models are tried if it fails.
+- Force one with `JARVIS_PROVIDER=claude` or `JARVIS_PROVIDER=gemini`.
+- A Gemini key cannot be used for Claude, or the other way round: they are separate services.
+- On Gemini there is no built-in web search tool; "search the web" opens the results in the browser.

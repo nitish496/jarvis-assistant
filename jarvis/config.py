@@ -30,6 +30,18 @@ DASHBOARD_URL = f"http://{HOST}:{PORT}/"
 MODEL = os.getenv("JARVIS_MODEL", "claude-opus-5-5")
 EFFORT = os.getenv("JARVIS_EFFORT", "low")
 
+# Which model family thinks for Jarvis. "claude" needs ANTHROPIC_API_KEY, "gemini" needs GEMINI_API_KEY.
+# Default: Claude when an Anthropic key is present, otherwise Gemini when a Gemini key is present.
+PROVIDER = os.getenv("JARVIS_PROVIDER", "").lower() or (
+    "claude" if os.getenv("ANTHROPIC_API_KEY") or not os.getenv("GEMINI_API_KEY") else "gemini")
+# Measured on this key (4 calls each): gemini-3.5-flash-lite answered every time in 0.5-1.0 s; the
+# other models mostly returned 503/504 "overloaded". The backups are tried only if the first fails.
+GEMINI_MODEL = os.getenv("JARVIS_GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.1-flash-lite,gemini-3.6-flash").split(",") if m]
+# gemini-3.5-flash-lite rejects a zero thinking budget (400), so thinking is left at the model default
+# unless JARVIS_GEMINI_THINKING=off is set for a model that accepts it.
+GEMINI_THINKING_OFF = os.getenv("JARVIS_GEMINI_THINKING", "").lower() in ("off", "0", "false", "no")
+
 # Voice
 WAKE_WORD = "jarvis"
 # small.en: measured on real speaker-to-mic audio, it hears "Jarvis" right where base.en did not
