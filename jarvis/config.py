@@ -42,11 +42,19 @@ GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.1-flas
 # unless JARVIS_GEMINI_THINKING=off is set for a model that accepts it.
 GEMINI_THINKING_OFF = os.getenv("JARVIS_GEMINI_THINKING", "").lower() in ("off", "0", "false", "no")
 
+# Butler persona: address the user as "sir". JARVIS_SIR=0 turns it off.
+PERSONA_SIR = os.getenv("JARVIS_SIR", "1").lower() not in ("0", "false", "no", "off")
+
 # Voice
 WAKE_WORD = "jarvis"
 # small.en: measured on real speaker-to-mic audio, it hears "Jarvis" right where base.en did not
 # ("Jarl Lewis"). About 0.15 s per command on Apple Silicon.
 WHISPER_MODEL = os.getenv("JARVIS_WHISPER_MODEL", "mlx-community/whisper-small.en-mlx")
+# Speech engine: "charon" = the Gemini live voice the earlier Jarvis had (needs GEMINI_API_KEY and
+# internet); "say" = the built-in Mac voice (offline). Default: charon when a Gemini key exists.
+TTS_ENGINE = os.getenv("JARVIS_TTS", "").lower() or ("charon" if os.getenv("GEMINI_API_KEY") else "say")
+CHARON_VOICE = os.getenv("JARVIS_CHARON_VOICE", "Charon")
+CHARON_MODELS = [m for m in os.getenv("JARVIS_CHARON_MODELS", "gemini-3.8-live,gemini-3.1-flash-live-preview").split(",") if m]
 TTS_VOICE = os.getenv("JARVIS_VOICE", "")          # empty = system default voice
 TTS_RATE = int(os.getenv("JARVIS_RATE", "185"))    # words per minute
 MIC = os.getenv("JARVIS_MIC", "")                  # part of a device name; empty = built-in mic

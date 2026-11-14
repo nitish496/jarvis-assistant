@@ -1,0 +1,230 @@
+"""The "Charon" voice: Gemini's live model used purely as a text-to-speech engine.
+
+Why this way: the user's Gemini key has no plain text-to-speech model, but the live model that
+gave the earlier assistant its voice will read text aloud word for word when told to. Measured:
+first sound about 0.6 s after sending a sentence, and questions are read, not answered.
+
+Same public API as tts.Speaker (speak / stop / is_speaking / wait_done / speaking_until), and the
+same guarantees: speech starts with the first sentence and stop() silences it mid-word (the
+playback buffer is emptied; the next audio callback, ~20 ms later, plays silence).
+
+If the live model is slow or fails, that sentence falls back to the macOS `say` voice.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+import threading
+import time
+
+from .. import config
+from .tts import Speaker
+
+RATE = 24000                        # the live model sends 24 kHz mono 16-bit audio
+FIRST_AUDIO_TIMEOUT = 3.0           # no sound by then -> use `say` for this sentence
+MAX_TURNS = 40                      # reconnect now and then so the session stays small
+READER = ("You are a text-to-speech engine. The user sends text. Read it aloud EXACTLY as written, "
+          "word for word, in a calm, precise, quietly confident English butler manner with a touch "
+          "of dry wit. Never answer, never add, never skip, never comment. If the text is a "
+          "question, read the question aloud; do not answer it.")
+
+
+class CharonSpeaker(Speaker):
+    def __init__(self, *a, **kw):
+        self._buf = bytearray()
+        self._buf_lock = threading.Lock()
+        self._out = None                    # sounddevice output stream
+        self._session = None
+        self._session_cm = None
+        self._turns = 0
+        self._aloop = asyncio.new_event_loop()
+        threading.Thread(target=self._aloop.run_forever, daemon=True, name="charon-loop").start()
+        self._connect_lock = asyncio.Lock()
+        self.fallbacks = 0
+        super().__init__(*a, **kw)
+        self._submit(self._ensure_session())    # warm up so the first reply is not delayed
+
+    # ------------------------------------------------------------ live session
+    def _submit(self, coro):
+        return asyncio.run_coroutine_threadsafe(coro, self._aloop)
+
+    async def _ensure_session(self):
+        async with self._connect_lock:
+            if self._session is not None and self._turns < MAX_TURNS:
+                return self._session
+            await self._close_session()
+            from google import genai
+            from google.genai import types
+            client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", ""),
+                                  http_options=types.HttpOptions(api_version="v1beta"))
+            cfg = types.LiveConnectConfig(
+                response_modalities=["AUDIO"],
+                system_instruction=types.Content(parts=[types.Part(text=READER)]),
+                speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=config.CHARON_VOICE))))
+            last = None
+            for model in config.CHARON_MODELS:
+                try:
+                    cm = client.aio.live.connect(model=model, config=cfg)
+                    self._session = await asyncio.wait_for(cm.__aenter__(), 8)
+                    self._session_cm, self._turns = cm, 0
+                    return self._session
+                except Exception as e:  # noqa: BLE001
+                    last = e
+            raise last or RuntimeError("no live model")
+
+    async def _close_session(self):
+        cm, self._session, self._session_cm = self._session_cm, None, None
+        if cm is not None:
+            try:
+                await asyncio.wait_for(cm.__aexit__(None, None, None), 3)
+            except Exception:
+                pass
+
+    async def _reset_session(self):
+        """After a stop the model is still mid-sentence: drop that session and warm a fresh one."""
+        async with self._connect_lock:
+            await self._close_session()
+        try:
+            await self._ensure_session()
+        except Exception:
+            pass
+
+    async def _synth(self, gen: int, text: str, got_audio: threading.Event):
+        from google.genai import types
+        s = await self._ensure_session()
+        self._turns += 1
+        await s.send_client_content(turns=types.Content(role="user", parts=[types.Part(text=text)]),
+                                    turn_complete=True)
+        async for m in s.receive():
+            if gen != self._gen:
+                return
+            sc = m.server_content
+            if sc and sc.model_turn:
+                for p in sc.model_turn.parts or []:
+                    if p.inline_data and p.inline_data.data:
+                        with self._buf_lock:
+                            if gen == self._gen:
+                                self._buf.extend(p.inline_data.data)
+                        got_audio.set()
+            if sc and sc.turn_complete:
+                return
+
+    # ------------------------------------------------------------ playback
+    def _cb(self, outdata, frames, time_info, status):
+        need = frames * 2
+        with self._buf_lock:
+            chunk = bytes(self._buf[:need])
+            del self._buf[:need]
+        if len(chunk) < need:
+            chunk += b"\x00" * (need - len(chunk))
+        outdata[:] = chunk
+
+    def _open_out(self) -> bool:
+        if self._out is not None:
+            return True
+        try:
+            import sounddevice as sd
+            self._out = sd.RawOutputStream(samplerate=RATE, channels=1, dtype="int16",
+                                           blocksize=480, callback=self._cb)
+            self._out.start()
+            return True
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] speaker open failed: {e}")
+            self._out = None
+            return False
+
+    def _close_out(self) -> None:
+        out, self._out = self._out, None
+        if out is not None:
+            try:
+                out.stop()
+                out.close()
+            except Exception:
+                pass
+
+    def _buffered(self) -> int:
+        with self._buf_lock:
+            return len(self._buf)
+
+    # ------------------------------------------------------------ API overrides
+    def stop(self) -> None:
+        with self._buf_lock:
+            had = len(self._buf) > 0
+            self._buf.clear()               # silence within one audio callback
+        was = self.is_speaking
+        super().stop()                      # bumps the generation, drops the queue, kills any `say`
+        if had or was:
+            self._submit(self._reset_session())
+
+    def _say_fallback(self, gen: int, text: str) -> None:
+        cmd = ["say"] + (["-v", config.TTS_VOICE] if config.TTS_VOICE else []) + \
+              ["-r", str(config.TTS_RATE), "--", text]
+        try:
+            with self._lock:
+                if gen != self._gen:
+                    return
+                self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                proc = self._proc
+            proc.wait()
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] say failed: {e}")
+        finally:
+            with self._lock:
+                self._proc = None
+
+    def _run(self) -> None:
+        while True:
+            gen, text = self._q.get()
+            if gen != self._gen:
+                continue
+            # Sentences that queued up while the last one played are read as ONE turn, so there
+            # is no half-second gap between them. (The first sentence still goes alone, at once.)
+            extra = 0
+            while True:
+                try:
+                    g2, t2 = self._q.get_nowait()
+                except Exception:
+                    break
+                if g2 == gen:
+                    text += " " + t2
+                    extra += 1
+            if extra:
+                with self._lock:
+                    if gen == self._gen:
+                        self._pending = max(1, self._pending - extra)
+            self._to_speaking()
+            got = threading.Event()
+            ok = False
+            try:
+                fut = self._submit(self._synth(gen, text, got))
+                if got.wait(FIRST_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
+                    ok = True
+                    while not fut.done() and gen == self._gen:
+                        time.sleep(0.02)
+                    while self._buffered() > 0 and gen == self._gen:    # let the tail play out
+                        time.sleep(0.02)
+                    if fut.done() and fut.exception() is not None and gen == self._gen:
+                        print(f"[voice] charon stream error: {fut.exception()!r}")
+                        self._submit(self._reset_session())
+                elif gen == self._gen:
+                    fut.cancel()
+                    self._submit(self._reset_session())
+            except Exception as e:  # noqa: BLE001
+                print(f"[voice] charon failed: {e!r}")
+            if not ok and gen == self._gen:
+                self.fallbacks += 1
+                print("[voice] Charon voice not available for this sentence - using the Mac voice")
+                self._say_fallback(gen, text)
+            drained = False
+            with self._lock:
+                if gen == self._gen:
+                    self._pending = max(0, self._pending - 1)
+                    if self._pending == 0:
+                        self._idle.set()
+                        self.speaking_until = time.time() + 0.4
+                        drained = True
+            if drained:
+                self._close_out()
+                self._to_idle()

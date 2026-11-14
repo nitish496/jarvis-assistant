@@ -27,9 +27,9 @@ def build_brief(today: Optional[date] = None) -> str:
     today = today or date.today()
     open_tasks = [t for t in tasks.list_tasks() if not t.get("done")]
     if not open_tasks:
-        return "Good morning. Your task list is empty."
+        return f"{_greeting()} Your task list is empty."
     n = len(open_tasks)
-    parts = ["Good morning.", f"You have {n} task{'s' if n != 1 else ''}."]
+    parts = [_greeting(), f"You have {n} task{'s' if n != 1 else ''}."]
     iso = today.isoformat()
     tomorrow = (today + timedelta(days=1)).isoformat()
     overdue = [t for t in open_tasks if t.get("due") and t["due"] < iso]
@@ -47,3 +47,13 @@ def build_brief(today: Optional[date] = None) -> str:
 
 async def morning_brief() -> str:
     return build_brief()
+
+
+def _greeting() -> str:
+    """Time-of-day greeting, in the butler's voice when the persona is on."""
+    from datetime import datetime
+
+    from . import config
+    h = datetime.now().hour
+    word = "Good morning" if h < 12 else "Good afternoon" if h < 17 else "Good evening"
+    return f"{word}, sir." if config.PERSONA_SIR else f"{word}."

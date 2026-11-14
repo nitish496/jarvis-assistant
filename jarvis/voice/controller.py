@@ -28,6 +28,7 @@ import numpy as np
 from ..core import hub as _hub
 from . import media
 from .audio import FRAME, RATE, MicStream
+from .. import config
 from .stt import STT
 from .tts import Speaker
 from .wake import WakeWord, strip_wake, wake_anywhere
@@ -93,6 +94,17 @@ def frames_from_audio(a: np.ndarray, lead_silence: float = 1.0, tail_silence: fl
         yield a[i:i + FRAME]
 
 
+def make_speaker(hub):
+    """The configured voice: Gemini's Charon (config.TTS_ENGINE == "charon") or the Mac `say` voice."""
+    if config.TTS_ENGINE == "charon":
+        try:
+            from .charon import CharonSpeaker
+            return CharonSpeaker(hub=hub)
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] Charon voice unavailable ({e!r}); using the Mac voice")
+    return Speaker(hub=hub)
+
+
 @dataclass
 class Utterance:
     frames: list
@@ -111,7 +123,7 @@ class VoiceController:
                  log: Callable[[str], None] = print, hub=None, chime: bool = True):
         self.hub = hub or _hub
         self.log = log
-        self.speaker = speaker or Speaker(hub=self.hub)
+        self.speaker = speaker or make_speaker(self.hub)
         self.stt = stt or STT()
         self._wake = wake
         self._wake_failed = False

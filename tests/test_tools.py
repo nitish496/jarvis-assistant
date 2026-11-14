@@ -273,13 +273,15 @@ def test_task_tools(isolated):
 
 def test_brief(isolated):
     today = date(2026, 11, 14)
-    assert brief.build_brief(today) == "Good morning. Your task list is empty."
+    hello = brief._greeting()            # "Good morning." / "Good afternoon." / "Good evening."
+    assert hello.split()[0] == "Good"
+    assert brief.build_brief(today) == f"{hello} Your task list is empty."
     tasks.add_task("Prolog lab", "2026-11-14")
     tasks.add_task("write essay", "2026-11-15")
     tasks.add_task("old thing", "2026-11-01")
     tasks.add_task("buy milk")
     text = brief.build_brief(today)
-    assert text.startswith("Good morning. You have 4 tasks.")
+    assert text.startswith(f"{hello} You have 4 tasks.")
     assert "Prolog lab is due today." in text and "old thing is overdue." in text
     assert len(text.split()) <= 35
     assert run(brief.morning_brief()) == brief.build_brief()
