@@ -64,15 +64,15 @@ Jarvis with other people, the next step is py2app or briefcase. Because the app 
 ask for each permission again after a rebuild.
 
 ## How the two original problems are fixed
-1. **Jarvis answering the song lyrics.** The mic audio goes through wake-word gating: nothing is sent to
-   speech-to-text or Claude unless "Jarvis" was heard (or Option+Space was pressed). Listening is also
-   playback-aware: while Jarvis or Music is playing, the wake-word threshold is stricter and the music is
-   ducked once the wake word fires.
+1. **Jarvis answering the song lyrics.** Speech is turned into text on this Mac, and Jarvis acts only when
+   that text starts with "Jarvis" (or Option+Space is held). Lyrics, videos and people nearby are dropped.
+   Music control ("play", "pause", "skip", volume) is handled locally and never goes to the chat model, so
+   a song starting cannot produce a reply.
 2. **Not being able to interrupt.** Speech uses macOS `say` as a child process, so it can be killed
-   mid-word. While Jarvis speaks the wake-word listener stays on: "Jarvis, stop" or Option+Space or the
-   menu's Stop All calls `hub.interrupt()`, which kills speech and cancels the running command at once.
+   mid-word. While Jarvis speaks it keeps checking the microphone for "Jarvis". "Jarvis, stop",
+   Option+Space, or Stop All kills speech and cancels the running command at once.
 
-(The integrator may refine these details.)
+Details and measured numbers are in "How the wake word and barge-in work" below.
 
 ## Permission levels
 - **Level 1, just do it:** harmless reads such as the time, the weather, listing tasks, playing music.
