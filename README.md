@@ -1,0 +1,117 @@
+# Jarvis
+
+A personal voice assistant for macOS (Apple Silicon). It lives in the menu bar, listens for the wake word
+"Jarvis", answers with Claude, controls Music, files, apps and tasks on your Mac, and shows everything on a
+live dashboard. It starts by itself when you log in.
+
+## Requirements
+- Mac with Apple Silicon, macOS 13 or newer (developed on macOS 27)
+- Python 3.12 and [uv](https://github.com/astral-sh/uv)
+- An Anthropic API key
+- A microphone
+
+## Setup
+```bash
+cd ~/Jarvis
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+cp .env.example .env        # then put your key in:  ANTHROPIC_API_KEY=sk-ant-...
+```
+
+First run downloads models (needs internet once, then works offline apart from Claude):
+- openWakeWord models: a few MB, stored in `models/`.
+- Whisper speech model (`mlx-community/whisper-small.en-mlx`): roughly 480 MB, stored in the Hugging Face cache (`~/.cache/huggingface`). The smaller `base.en` model misheard "Jarvis" on real microphone audio in testing, so `small.en` is the default. Change it with `JARVIS_WHISPER_MODEL` in `.env`.
+
+## Permissions
+macOS grants permissions to the **host app**, not to Python. When you run Jarvis from Terminal, the permissions
+belong to Terminal; when you run the packaged `dist/Jarvis.app` they belong to Jarvis. `python -m jarvis.permcheck`
+therefore reports the permissions of whichever app launched it.
+
+| Permission | Why | Where (System Settings > Privacy & Security) |
+|---|---|---|
+| Microphone | hear you | Microphone |
+| Accessibility | Option+Space hotkey, controlling apps | Accessibility (add the app under Input Monitoring too if the hotkey does nothing) |
+| Automation: Music, Finder, System Events | play songs, handle files, volume | Automation, under the host app |
+| Screen Recording | only if you ask Jarvis to look at the screen | Screen & System Audio Recording |
+| Full Disk Access | only for protected folders such as Mail | Full Disk Access |
+
+Jarvis checks these at startup and lists any missing one in the dashboard activity feed (as a warning).
+The menu bar item "Check Permissions…" re-checks and opens the right pane. Automation entries show
+"unknown" until the target app is running, because Jarvis never launches Music just to test it.
+
+## Running
+- `scripts/run.sh` runs from the project folder and opens the dashboard. Flags: `--no-voice`, `--no-menubar`,
+  `--no-brief`, `--open`, `--port N`.
+- Menu bar icon: `◉ J` idle, `● J` listening, `◌ J` thinking, `♪ J` speaking, `? J` waiting for your OK, `⏸ J` paused.
+  Menu: Open Dashboard, Pause/Resume Listening, Stop All, Check Permissions…, Quit.
+- Dashboard: http://127.0.0.1:8765/ (native window via the menu, or any browser).
+- Say "Jarvis, ..." or press **Option+Space** to talk without the wake word.
+- Only one copy runs: starting a second just opens the dashboard.
+
+### Launch at login
+```bash
+scripts/install_launch_agent.sh      # enable
+scripts/uninstall_launch_agent.sh    # disable
+```
+This writes `~/Library/LaunchAgents/com.jarvis.assistant.plist` (restart only after a crash, not after Quit)
+and loads it. If `dist/Jarvis.app` exists the agent uses it, so permissions attach to "Jarvis".
+
+### Packaged app
+`scripts/make_app.sh` builds `dist/Jarvis.app`, ad-hoc signed, no Dock icon. It is a **thin launcher around this
+project folder**, not a self-contained redistributable: it runs the project's `.venv`, so the models, `.env`
+and venv stay where they are and the build takes seconds. Moving the folder breaks it (rebuild). To share
+Jarvis with other people, the next step is py2app or briefcase. Because the app is ad-hoc signed, macOS may
+ask for each permission again after a rebuild.
+
+## How the two original problems are fixed
+1. **Jarvis answering the song lyrics.** The mic audio goes through wake-word gating: nothing is sent to
+   speech-to-text or Claude unless "Jarvis" was heard (or Option+Space was pressed). Listening is also
+   playback-aware: while Jarvis or Music is playing, the wake-word threshold is stricter and the music is
+   ducked once the wake word fires.
+2. **Not being able to interrupt.** Speech uses macOS `say` as a child process, so it can be killed
+   mid-word. While Jarvis speaks the wake-word listener stays on: "Jarvis, stop" or Option+Space or the
+   menu's Stop All calls `hub.interrupt()`, which kills speech and cancels the running command at once.
+
+(The integrator may refine these details.)
+
+## Permission levels
+- **Level 1, just do it:** harmless reads such as the time, the weather, listing tasks, playing music.
+- **Level 2, do it and tell you:** reversible changes such as adding a task, moving a window, setting volume.
+- **Level 3, ask first:** anything destructive or hard to undo, such as deleting or overwriting files. Jarvis
+  says what it wants to do, the dashboard shows Allow/Deny, and you can answer "Jarvis, yes" or "Jarvis, no".
+  No answer within 60 s counts as no.
+
+## Where things live
+- Data: `~/Library/Application Support/Jarvis` (tasks, settings, action log, window pid)
+- Logs: `~/Library/Logs/Jarvis/jarvis.log` (rotating), plus `launchd.out.log` / `launchd.err.log` when run at login
+
+## Why this stack
+- **Python backend + Anthropic SDK tool use:** one language for audio, macOS scripting and the Claude API.
+- **Local web page over WebSocket, served by the backend, instead of Tauri/Electron:** no Node or Rust build,
+  one process, and the same page works in a native pywebview window or any browser.
+- **mlx-whisper:** fast local speech-to-text on Apple Silicon, so audio stays on the Mac.
+- **openWakeWord:** wake word detection fully offline.
+- **macOS `say`:** speech that can be killed mid-word.
+- **rumps:** a small, dependable menu bar wrapper.
+- **launchd LaunchAgent:** the standard way to start at login and restart after a crash.
+
+## Troubleshooting
+- *Menu bar icon missing:* check the log; run `scripts/run.sh --no-menubar` to see if the rest starts.
+- *Hotkey does nothing:* add the host app under Accessibility and Input Monitoring, then restart Jarvis.
+- *"voice part NOT running":* usually no microphone permission or no input device; Jarvis keeps running without voice.
+- *No answers:* check `ANTHROPIC_API_KEY` in `.env`.
+- *Port busy:* `scripts/run.sh --port 8800`.
+- *Dashboard window blank:* Jarvis was not running when it opened; open it again from the menu.
+- *Permission toggled but still "missing":* quit and restart the host app.
+- Tests: `.venv/bin/python -m pytest tests/test_app.py`.
+
+
+## How the wake word and barge-in work (as built and measured)
+
+- **The gate is the transcript.** Every stretch of speech the microphone picks up is turned into text on this Mac (about 0.15 seconds each). Jarvis acts only if that text **starts with "Jarvis"** (or "Hey Jarvis"), or if push-to-talk is held. Everything else is dropped and never leaves the Mac.
+- **Why not the wake-word model alone.** The openWakeWord "hey jarvis" model scored real wake phrases at only 0.009 to 0.08 when played through the Mac speakers into the Mac microphone, so it is loaded but not relied on.
+- **While music or video plays, or Jarvis is talking,** only the exact word "Jarvis" counts (no near-matches), and Jarvis's own speech is never treated as a command.
+- **Barge-in.** While Jarvis talks, the last 2.4 seconds of microphone audio are checked about three times a second. If "Jarvis" is in it, speech is killed at once (the `say` process is terminated mid-word; measured 1.4 ms). "Jarvis, stop" then just stops; "Jarvis, <new request>" starts the new request.
+- **Measured:** on real speaker-to-microphone recordings mixed over speech, talking stopped about 1.0 to 1.2 seconds after the user *started* saying "Jarvis, stop" (roughly as the phrase ends). Option+Space and the Stop All button are instant.
+- **Not yet measured:** a real human voice, a real Indian-English accent, and real music from the speakers. All voice tests used macOS `say` voices.
+- **Earbuds:** if sound plays through earbuds, the Mac microphone does not hear Jarvis or the music at all, which makes both problems easier.

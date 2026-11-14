@@ -1,0 +1,293 @@
+"""Jarvis entry point:  python -m jarvis.app [--no-voice] [--no-menubar] [--no-brief] [--open] [--port N]
+
+Main thread = rumps menu bar (AppKit run loop). A background thread runs the asyncio loop
+that hosts server -> brain -> voice. With --no-menubar the loop runs on the main thread.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import logging.handlers
+import os
+import signal
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+log = logging.getLogger("jarvis.app")
+LOG_DIR = Path(os.path.expanduser("~/Library/Logs/Jarvis"))
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(prog="jarvis.app", description="Jarvis voice assistant")
+    p.add_argument("--no-voice", action="store_true", help="do not start the voice part (mic, wake word, speech)")
+    p.add_argument("--no-menubar", action="store_true", help="headless: run the asyncio loop on the main thread")
+    p.add_argument("--no-brief", action="store_true", help="skip the morning brief")
+    p.add_argument("--open", action="store_true", help="open the dashboard window at start")
+    p.add_argument("--port", type=int, default=None, help="dashboard port (default 8765 or JARVIS_PORT)")
+    return p.parse_args(argv)
+
+
+def setup_logging() -> None:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    for h in list(root.handlers):
+        root.removeHandler(h)
+    fh = logging.handlers.RotatingFileHandler(LOG_DIR / "jarvis.log", maxBytes=1_000_000, backupCount=3)
+    fh.setFormatter(fmt)
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    root.addHandler(fh)
+    root.addHandler(sh)
+
+
+def health_ok(port: int, timeout: float = 1.0) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=timeout) as r:
+            return r.status == 200 and b'"ok"' in r.read()
+    except Exception:
+        return False
+
+
+class JarvisApp:
+    def __init__(self, args) -> None:
+        self.args = args
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.runner = None
+        self.brain = None
+        self.voice = None
+        self.ready = threading.Event()
+        self.stopped = threading.Event()
+        self._stop_async: asyncio.Event | None = None
+        self.started: dict[str, bool] = {}
+
+    # ---------------------------------------------------------------- startup
+    async def _start_parts(self) -> None:
+        from jarvis import config
+        from jarvis.core import hub
+
+        try:
+            from jarvis.server import start_server
+            self.runner = await start_server()
+            self.started["server"] = True
+            log.info("server: dashboard at %s", config.DASHBOARD_URL)
+        except Exception as e:
+            self.started["server"] = False
+            log.error("server part NOT running: %r", e)
+
+        try:
+            from jarvis.brain import Brain
+            self.brain = Brain()
+            self.brain.attach()
+            self.started["brain"] = True
+            log.info("brain: attached")
+        except Exception as e:
+            self.started["brain"] = False
+            log.error("brain part NOT running: %r", e)
+
+        if self.args.no_voice:
+            log.info("voice: skipped (--no-voice)")
+        else:
+            try:
+                from jarvis.voice.controller import VoiceController
+                self.voice = VoiceController()
+                self.voice.start()
+                self.started["voice"] = True
+                if self.brain is not None:
+                    self.brain.speak = self.voice.speaker.speak
+                log.info("voice: started")
+            except Exception as e:
+                self.started["voice"] = False
+                log.error("voice part NOT running (app continues): %r", e)
+                try:
+                    hub.activity(f"Voice unavailable: {e}", "error")
+                except Exception:
+                    pass
+
+        await self._report_permissions(hub)
+
+    async def _report_permissions(self, hub) -> None:
+        try:
+            from jarvis import permcheck
+            res = await asyncio.get_running_loop().run_in_executor(None, permcheck.check_all)
+            self.perm_results = res
+            for r in res:
+                if r["status"] == "missing":
+                    hub.activity(f"Permission missing: {r['name']}. {r['fix']}", "warn")
+                    log.warning("permission missing: %s", r["name"])
+            log.info("permissions: %s", ", ".join(f"{r['name']}={r['status']}" for r in res))
+        except Exception as e:
+            log.error("permission check failed: %r", e)
+
+    async def _morning_brief(self, hub) -> None:
+        try:
+            from jarvis.brief import morning_brief
+        except Exception as e:
+            log.error("brief part missing: %r", e)
+            return
+        marker = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "brief.stamp"
+        try:  # once per login session: skip if a brief was given since this boot
+            boot = _boot_time()
+            if marker.exists() and marker.stat().st_mtime > boot:
+                log.info("brief: already given this session")
+                return
+        except Exception:
+            pass
+        try:
+            text = await morning_brief()
+        except Exception as e:
+            log.error("morning brief failed: %r", e)
+            return
+        if not text:
+            return
+        try:
+            marker.write_text(str(time.time()))
+        except Exception:
+            pass
+        hub.activity("Morning brief")
+        hub.emit("transcript", role="jarvis", text=text, source="voice", final=True)
+        if self.voice is not None:
+            try:
+                self.voice.speaker.speak(text)
+            except Exception as e:
+                log.error("could not speak brief: %r", e)
+
+    async def run(self) -> None:
+        from jarvis.core import hub
+        self.loop = asyncio.get_running_loop()
+        hub.bind_loop(self.loop)
+        self._stop_async = asyncio.Event()
+        await self._start_parts()
+        print("Jarvis ready", flush=True)
+        log.info("Jarvis ready (%s)", self.started)
+        self.ready.set()
+        if self.args.open:
+            self.open_window()
+        if not self.args.no_brief:
+            asyncio.create_task(self._morning_brief(hub))
+        await self._stop_async.wait()
+        await self._shutdown()
+
+    async def _shutdown(self) -> None:
+        log.info("shutting down")
+        if self.voice is not None:
+            try:
+                self.voice.stop()
+            except Exception as e:
+                log.error("voice.stop: %r", e)
+        if self.runner is not None:
+            try:
+                from jarvis.server import stop_server
+                await asyncio.wait_for(stop_server(self.runner), 2.0)
+            except Exception as e:
+                log.error("stop_server: %r", e)
+        self.stopped.set()
+
+    # ---------------------------------------------------------------- controls (thread-safe)
+    def request_stop(self) -> None:
+        if self.loop and self._stop_async:
+            self.loop.call_soon_threadsafe(self._stop_async.set)
+        else:
+            self.stopped.set()
+
+    def open_window(self) -> None:
+        try:
+            from jarvis.window import open_window
+            open_window()
+        except Exception as e:
+            log.error("could not open window: %r", e)
+
+    def start_loop_thread(self) -> threading.Thread:
+        def target():
+            try:
+                asyncio.run(self.run())
+            except Exception:
+                log.exception("asyncio loop crashed")
+            finally:
+                self.stopped.set()
+        t = threading.Thread(target=target, name="jarvis-loop", daemon=True)
+        t.start()
+        return t
+
+
+def _boot_time() -> float:
+    import subprocess, re
+    out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout
+    m = re.search(r"sec = (\d+)", out)
+    return float(m.group(1)) if m else 0.0
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    if args.port:
+        os.environ["JARVIS_PORT"] = str(args.port)   # must be set before jarvis.config is imported
+    setup_logging()
+    from jarvis import config
+
+    if health_ok(config.PORT):
+        log.info("Jarvis already running on port %s; opening the dashboard", config.PORT)
+        try:
+            from jarvis.window import open_window
+            open_window()
+        except Exception as e:
+            log.error("could not open window: %r", e)
+        return 0
+
+    app = JarvisApp(args)
+
+    def _sig(signum, _frame):
+        log.info("signal %s received", signum)
+        app.request_stop()
+        # headless mode: main thread is just waiting; menubar mode: ask rumps to quit
+        try:
+            import rumps
+            rumps.quit_application()
+        except Exception:
+            pass
+
+    signal.signal(signal.SIGTERM, _sig)
+    signal.signal(signal.SIGINT, _sig)
+
+    if args.no_menubar:
+        try:
+            asyncio.run(_headless(app))
+        except KeyboardInterrupt:
+            pass
+        return 0
+
+    app.start_loop_thread()
+    try:
+        from jarvis.menubar import run_menubar
+    except Exception as e:
+        log.error("menubar unavailable (%r); running headless", e)
+        return _wait_headless(app)
+    try:
+        run_menubar(app)        # blocks on the main thread until Quit
+    except Exception:
+        log.exception("menubar crashed; running headless")
+        return _wait_headless(app)
+    app.request_stop()
+    app.stopped.wait(4)
+    return 0
+
+
+def _wait_headless(app: JarvisApp) -> int:
+    while not app.stopped.wait(0.2):
+        pass
+    return 0
+
+
+async def _headless(app: JarvisApp) -> None:
+    loop = asyncio.get_running_loop()
+    for s in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(s, app.request_stop)
+    await app.run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

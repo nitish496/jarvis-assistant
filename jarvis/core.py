@@ -1,0 +1,250 @@
+"""
+Jarvis core: the one shared object every part talks through.
+
+    from jarvis.core import hub
+
+Parts (each owns its own files, and only meets the others here):
+  brain     - Claude + tools.          Reads commands, sets state, logs activity.
+  voice     - mic, wake word, STT, TTS. Submits commands, speaks replies.
+  server    - dashboard HTTP + WebSocket. Mirrors every event to the browser.
+  menubar   - tray icon, launch at login.
+
+Everything is asyncio on ONE event loop (hub.loop). Code running in other
+threads (audio callbacks, hotkey listener, rumps) must use the *_threadsafe
+helpers.
+
+EVENTS (dicts sent to every subscriber, and to the dashboard as JSON):
+  {"type":"state",      "state": one of STATES, "detail": str}
+  {"type":"activity",   "id": int, "ts": float, "text": str, "kind": "info|tool|warn|error|ask", "level": 1|2|3|None}
+  {"type":"transcript", "role": "user|jarvis", "text": str, "source": "voice|typed|hotkey", "final": bool}
+  {"type":"permission", "id": str, "summary": str, "tool": str, "status": "pending|allowed|denied|expired"}
+  {"type":"tasks",      "tasks": [ {id,title,done,due,created} ... ]}
+  {"type":"capabilities","groups": {name: bool}}
+  {"type":"listening",  "paused": bool}
+  {"type":"stop"}                                  # Stop All was triggered
+Any part may add new event types; unknown types must be ignored by listeners.
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import time
+import uuid
+from typing import Any, Awaitable, Callable, Optional
+
+STATES = ("idle", "listening", "thinking", "speaking", "waiting_permission")
+CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "System", "Tasks")
+YES_WORDS = {"yes", "yeah", "yep", "confirm", "confirmed", "do it", "go ahead", "ok", "okay", "allow", "sure"}
+NO_WORDS = {"no", "nope", "don't", "do not", "deny", "cancel", "stop", "never mind"}
+
+Listener = Callable[[dict], None]
+CommandHandler = Callable[[str, str], Awaitable[None]]      # (text, source)
+
+
+class Hub:
+    def __init__(self) -> None:
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.state: str = "idle"
+        self.state_detail: str = ""
+        self.listening_paused: bool = False
+        self.capabilities: dict[str, bool] = {g: True for g in CAPABILITY_GROUPS}
+        self.activity_log: list[dict] = []          # last 200 activity events (for late joiners)
+        self.transcript: list[dict] = []            # last 200 final transcript events
+        self._listeners: list[Listener] = []
+        self._ids = itertools.count(1)
+        self._command_handler: Optional[CommandHandler] = None
+        self._current: Optional[asyncio.Task] = None
+        self._pending: dict[str, asyncio.Future] = {}
+        self._pending_info: dict[str, dict] = {}
+        self._stop_hooks: list[Callable[[], None]] = []
+        self.stop_event = asyncio.Event()           # set while a Stop All is in force
+
+    # ---------------------------------------------------------------- setup
+    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Call once from the main coroutine: hub.bind_loop(asyncio.get_running_loop())"""
+        self.loop = loop
+
+    def subscribe(self, fn: Listener) -> Callable[[], None]:
+        """fn(event_dict) is called on the hub loop for every event. Returns an unsubscribe fn."""
+        self._listeners.append(fn)
+        return lambda: self._listeners.remove(fn) if fn in self._listeners else None
+
+    def on_stop(self, fn: Callable[[], None]) -> None:
+        """Register a fast, non-blocking hook run on Stop All (e.g. kill speech NOW)."""
+        self._stop_hooks.append(fn)
+
+    def set_command_handler(self, fn: CommandHandler) -> None:
+        """The brain registers the coroutine that handles one user command."""
+        self._command_handler = fn
+
+    # ---------------------------------------------------------------- events
+    def emit(self, type: str, **data: Any) -> dict:
+        ev = {"type": type, **data}
+        if type == "activity":
+            self.activity_log.append(ev)
+            del self.activity_log[:-200]
+        elif type == "transcript" and ev.get("final", True):
+            self.transcript.append(ev)
+            del self.transcript[:-200]
+        for fn in list(self._listeners):
+            try:
+                fn(ev)
+            except Exception as e:  # a bad listener must never break the others
+                print(f"[hub] listener error: {e!r}")
+        return ev
+
+    def emit_threadsafe(self, type: str, **data: Any) -> None:
+        if self.loop:
+            self.loop.call_soon_threadsafe(lambda: self.emit(type, **data))
+
+    def set_state(self, state: str, detail: str = "") -> None:
+        assert state in STATES, state
+        self.state, self.state_detail = state, detail
+        self.emit("state", state=state, detail=detail)
+
+    def set_state_threadsafe(self, state: str, detail: str = "") -> None:
+        if self.loop:
+            self.loop.call_soon_threadsafe(self.set_state, state, detail)
+
+    def activity(self, text: str, kind: str = "info", level: Optional[int] = None) -> dict:
+        """One line in the dashboard's live feed, e.g. hub.activity('Opened Safari', 'tool', 2)."""
+        return self.emit("activity", id=next(self._ids), ts=time.time(), text=text, kind=kind, level=level)
+
+    def activity_threadsafe(self, text: str, kind: str = "info", level: Optional[int] = None) -> None:
+        if self.loop:
+            self.loop.call_soon_threadsafe(self.activity, text, kind, level)
+
+    def say(self, role: str, text: str, source: str = "typed", final: bool = True) -> None:
+        """Add a line to the chat transcript (role: 'user' or 'jarvis')."""
+        self.emit("transcript", role=role, text=text, source=source, final=final)
+
+    def snapshot(self) -> dict:
+        """Everything a newly opened dashboard needs."""
+        return {"state": self.state, "detail": self.state_detail,
+                "activity": self.activity_log[-100:], "transcript": self.transcript[-100:],
+                "capabilities": dict(self.capabilities), "listening_paused": self.listening_paused,
+                "permissions": [dict(v) for v in self._pending_info.values()]}
+
+    # ---------------------------------------------------------------- commands
+    def submit(self, text: str, source: str = "typed") -> None:
+        """Hand a user command to the brain. A new command cancels the one in progress
+        (that is what makes 'Jarvis, <new request>' cut off the current reply)."""
+        text = (text or "").strip()
+        if not text:
+            return
+        # A typed/spoken yes or no answers a waiting permission question. It must
+        # not go through interrupt(), which would deny the question first.
+        if self._pending:
+            word = text.lower().strip(" .!,")
+            if word in YES_WORDS or word in NO_WORDS:
+                self.say("user", text, source)
+                self.resolve_permission(None, word in YES_WORDS)
+                return
+        if self._command_handler is None:
+            return
+        self.interrupt(announce=False)
+        self.stop_event.clear()
+        self.say("user", text, source)
+
+        async def _run() -> None:
+            try:
+                await self._command_handler(text, source)
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                self.activity(f"Error: {e}", "error")
+            finally:
+                if self._current is asyncio.current_task():
+                    self._current = None
+                    if self.state != "idle":
+                        self.set_state("idle")
+
+        self._current = asyncio.ensure_future(_run())
+
+    def submit_threadsafe(self, text: str, source: str = "voice") -> None:
+        if self.loop:
+            self.loop.call_soon_threadsafe(self.submit, text, source)
+
+    @property
+    def busy(self) -> bool:
+        return self._current is not None and not self._current.done()
+
+    # ---------------------------------------------------------------- stop / interrupt
+    def interrupt(self, announce: bool = True) -> None:
+        """Stop speech and the running command immediately. Used by 'Jarvis, stop',
+        the Stop button, Option+Space, and by submit() for barge-in."""
+        self.stop_event.set()
+        for fn in list(self._stop_hooks):
+            try:
+                fn()
+            except Exception as e:
+                print(f"[hub] stop hook error: {e!r}")
+        if self._current is not None and not self._current.done():
+            self._current.cancel()
+        self._current = None
+        for pid in list(self._pending):
+            self.resolve_permission(pid, False, status="expired")
+        if announce:
+            self.emit("stop")
+            self.activity("Stopped", "warn")
+            self.set_state("idle")
+
+    def interrupt_threadsafe(self, announce: bool = True) -> None:
+        if self.loop:
+            self.loop.call_soon_threadsafe(self.interrupt, announce)
+
+    # ---------------------------------------------------------------- permission (level 3)
+    async def ask_permission(self, summary: str, tool: str = "", timeout: float = 60.0) -> bool:
+        """Block until the user allows or denies. Shown on the dashboard, and the voice
+        part may resolve it when the user says 'Jarvis, yes' / 'Jarvis, no'."""
+        pid = uuid.uuid4().hex[:8]
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending[pid] = fut
+        self._pending_info[pid] = {"id": pid, "summary": summary, "tool": tool, "status": "pending"}
+        prev = self.state
+        self.set_state("waiting_permission", summary)
+        self.activity(f"Waiting for your OK: {summary}", "ask", 3)
+        self.emit("permission", id=pid, summary=summary, tool=tool, status="pending")
+        try:
+            return bool(await asyncio.wait_for(fut, timeout))
+        except asyncio.TimeoutError:
+            self.resolve_permission(pid, False, status="expired")
+            return False
+        finally:
+            if self.state == "waiting_permission":
+                self.set_state(prev if prev in ("thinking", "speaking") else "thinking")
+
+    def resolve_permission(self, pid: Optional[str], allowed: bool, status: Optional[str] = None) -> bool:
+        """pid=None resolves the oldest pending request (used by voice 'yes'/'no')."""
+        if pid is None:
+            pid = next(iter(self._pending), None)
+        fut = self._pending.pop(pid, None) if pid else None
+        info = self._pending_info.pop(pid, None) if pid else None
+        if fut is None:
+            return False
+        if not fut.done():
+            fut.set_result(allowed)
+        st = status or ("allowed" if allowed else "denied")
+        self.emit("permission", id=pid, summary=(info or {}).get("summary", ""),
+                  tool=(info or {}).get("tool", ""), status=st)
+        self.activity(("Allowed: " if allowed else "Denied: ") + (info or {}).get("summary", ""), "info", 3)
+        return True
+
+    @property
+    def has_pending_permission(self) -> bool:
+        return bool(self._pending)
+
+    # ---------------------------------------------------------------- toggles
+    def set_capability(self, group: str, on: bool) -> None:
+        if group in self.capabilities:
+            self.capabilities[group] = bool(on)
+            self.emit("capabilities", groups=dict(self.capabilities))
+            self.activity(f"{group} turned {'on' if on else 'off'}", "info")
+
+    def set_listening_paused(self, paused: bool) -> None:
+        self.listening_paused = bool(paused)
+        self.emit("listening", paused=self.listening_paused)
+        self.activity("Listening paused" if paused else "Listening resumed", "info")
+
+
+hub = Hub()

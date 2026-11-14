@@ -1,0 +1,172 @@
+"""Local task list (JSON file). Every change emits a "tasks" hub event so the dashboard updates."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import threading
+import time
+import uuid
+from datetime import date, datetime, timedelta
+from typing import Optional
+
+from jarvis import config
+from jarvis.core import hub
+
+_lock = threading.RLock()
+_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+# ---------------------------------------------------------------- storage
+def _load() -> list[dict]:
+    try:
+        data = json.loads(config.TASKS_FILE.read_text(encoding="utf-8"))
+        return [t for t in data if isinstance(t, dict) and "id" in t] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save(tasks: list[dict]) -> None:
+    tmp = config.TASKS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(tasks, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(config.TASKS_FILE)
+
+
+def _notify() -> None:
+    tasks = list_tasks()
+    try:
+        asyncio.get_running_loop()
+        on_loop = True
+    except RuntimeError:
+        on_loop = False
+    try:
+        if on_loop or hub.loop is None or hub.loop.is_closed():
+            hub.emit("tasks", tasks=tasks)
+        else:
+            hub.emit_threadsafe("tasks", tasks=tasks)
+    except Exception as e:  # a dashboard problem must never lose a task
+        print(f"[tasks] could not notify: {e!r}")
+
+
+# ---------------------------------------------------------------- public API
+def list_tasks() -> list[dict]:
+    with _lock:
+        return _load()
+
+
+def add_task(title: str, due: Optional[str] = None) -> dict:
+    """due may be an ISO date or a phrase like 'tomorrow' / 'friday' / '5 Dec'."""
+    title = (title or "").strip()
+    if not title:
+        raise ValueError("A task needs a title.")
+    iso = parse_due(due) if due else None
+    task = {"id": uuid.uuid4().hex[:8], "title": title, "done": False, "due": iso,
+            "created": datetime.now().isoformat(timespec="seconds")}
+    with _lock:
+        tasks = _load()
+        tasks.append(task)
+        _save(tasks)
+    _notify()
+    return task
+
+
+def set_done(task_id: str, done: bool = True) -> bool:
+    with _lock:
+        tasks = _load()
+        for t in tasks:
+            if t["id"] == task_id:
+                t["done"] = bool(done)
+                _save(tasks)
+                break
+        else:
+            return False
+    _notify()
+    return True
+
+
+def delete_task(task_id: str) -> bool:
+    with _lock:
+        tasks = _load()
+        kept = [t for t in tasks if t["id"] != task_id]
+        if len(kept) == len(tasks):
+            return False
+        _save(kept)
+    _notify()
+    return True
+
+
+def find_task(ref: str, open_only: bool = True) -> Optional[dict]:
+    """Find by id, exact title, or title substring (case-insensitive)."""
+    ref = (ref or "").strip().lower()
+    pool = [t for t in list_tasks() if not (open_only and t.get("done"))]
+    for t in pool:
+        if t["id"].lower() == ref or t["title"].lower() == ref:
+            return t
+    hits = [t for t in pool if ref and ref in t["title"].lower()]
+    return hits[0] if len(hits) == 1 else (hits[0] if hits else None)
+
+
+# ---------------------------------------------------------------- due-date parsing
+def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str]:
+    """Best-effort: returns an ISO date string or None."""
+    if not text:
+        return None
+    today = today or date.today()
+    s = text.strip().lower()
+    s = re.sub(r"^(by|due|on|before|until)\s+", "", s)
+    s = re.sub(r"^(this|next|coming)\s+(?=(mon|tue|wed|thu|fri|sat|sun))", "", s)
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        try:
+            return date(int(m[1]), int(m[2]), int(m[3])).isoformat()
+        except ValueError:
+            return None
+    if s in ("today", "tonight", "this evening"):
+        return today.isoformat()
+    if s == "tomorrow":
+        return (today + timedelta(days=1)).isoformat()
+    if s in ("next week",):
+        return (today + timedelta(days=7)).isoformat()
+    m = re.fullmatch(r"in (\d+) days?", s)
+    if m:
+        return (today + timedelta(days=int(m[1]))).isoformat()
+    for i, d in enumerate(_DAYS):
+        if s == d or s == d[:3]:
+            delta = (i - today.weekday()) % 7 or 7
+            return (today + timedelta(days=delta)).isoformat()
+    m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*", s) or \
+        re.fullmatch(r"([a-z]{3})[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?", s)
+    if m:
+        a, b = m[1], m[2]
+        day, mon = (int(a), b) if a.isdigit() else (int(b), a)
+        if mon in _MONTHS:
+            try:
+                d = date(today.year, _MONTHS.index(mon) + 1, day)
+                if d < today:
+                    d = date(today.year + 1, d.month, d.day)
+                return d.isoformat()
+            except ValueError:
+                return None
+    return None
+
+
+_TRAIL = re.compile(
+    r"\s*[,]?\s*\b(?:(?:by|due|on|before)\s+)?"
+    r"(today|tonight|tomorrow|next week|in \d+ days?|(?:this |next )?(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?"
+    r"|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?)\s*$", re.I)
+
+
+def split_due(title: str) -> tuple[str, Optional[str]]:
+    """'finish Prolog lab by friday' -> ('finish Prolog lab', '2026-..'). Leaves title alone if no date."""
+    m = _TRAIL.search(title)
+    if m:
+        # only strip when a real date resulted, and the phrase used a marker or is a plain date word
+        iso = parse_due(m.group(1).replace("tues", "tue").replace("thurs", "thu"))
+        if iso and title[:m.start()].strip():
+            return title[:m.start()].strip(" ,"), iso
+    return title.strip(), None
+
+
+def today_iso() -> str:
+    return date.today().isoformat()

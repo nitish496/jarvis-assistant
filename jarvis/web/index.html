@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%2333c9ff' stroke-width='3'/%3E%3C/svg%3E">
+</head>
+<body data-state="idle">
+<header class="topbar">
+  <div class="brand"><span class="logo-dot"></span>JARVIS</div>
+  <div class="conn" id="conn"><i></i><span>connecting</span></div>
+  <div class="spacer"></div>
+  <button id="ptt" class="btn ghost" title="Hold to talk (or hold Space when no field is focused)">
+    <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg>
+    Hold to talk
+  </button>
+  <label class="toggle pause" title="Pause wake word and microphone">
+    <input type="checkbox" id="pause"><span class="sw"></span><span class="lbl">Pause listening</span>
+  </label>
+  <button id="chatBtn" class="btn ghost" title="Chat ( / or Cmd+K )">Chat <kbd>/</kbd></button>
+  <button id="stop" class="btn stop" title="Stop everything (Esc)">STOP ALL</button>
+</header>
+
+<main class="grid">
+  <section class="panel left">
+    <h2>Capabilities</h2>
+    <div id="caps" class="caps"></div>
+  </section>
+
+  <section class="center">
+    <div id="perms" class="perms"></div>
+    <div class="core-wrap">
+      <canvas id="core" width="640" height="640"></canvas>
+      <div class="core-label">
+        <div id="stateName" class="state-name">IDLE</div>
+        <div id="stateDetail" class="state-detail">Say "Jarvis" or type a command</div>
+      </div>
+    </div>
+    <form id="quick" class="quick" autocomplete="off">
+      <input id="quickInput" placeholder="Type a command and press Enter" aria-label="Command">
+      <button class="btn primary" type="submit">Send</button>
+    </form>
+  </section>
+
+  <section class="panel right">
+    <div class="sub">
+      <h2>System</h2>
+      <div class="gauges" id="gauges"></div>
+    </div>
+    <div class="sub">
+      <h2>Tasks</h2>
+      <ul id="tasks" class="tasks"></ul>
+      <form id="taskForm" class="taskform" autocomplete="off">
+        <input id="taskTitle" placeholder="Add a task" aria-label="New task">
+        <input id="taskDue" type="date" aria-label="Due date">
+        <button class="btn small" type="submit">Add</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="panel feed-panel">
+    <h2>Live activity <span class="count" id="feedCount"></span></h2>
+    <ul id="feed" class="feed"></ul>
+  </section>
+</main>
+
+<aside id="chat" class="chat" aria-hidden="true">
+  <div class="chat-head"><h2>Chat</h2><button id="chatClose" class="btn ghost small" aria-label="Close chat">Close</button></div>
+  <div id="msgs" class="msgs"></div>
+  <form id="chatForm" class="chat-form" autocomplete="off">
+    <input id="chatInput" placeholder="Message Jarvis" aria-label="Message">
+    <button class="btn primary" type="submit">Send</button>
+  </form>
+</aside>
+<script src="/app.js"></script>
+</body>
+</html>

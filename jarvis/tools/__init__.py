@@ -1,0 +1,7 @@
+"""Importing this package registers every tool."""
+from jarvis.tools import registry  # noqa: F401
+from jarvis.tools import apps, files, music, system, tasks_tools, web  # noqa: F401
+
+
+def load_all() -> None:
+    """Kept for readability; the imports above already registered everything."""

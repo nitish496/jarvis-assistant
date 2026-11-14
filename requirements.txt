@@ -1,0 +1,22 @@
+# Top-level packages, pinned to what is installed in .venv (Python 3.12, Apple Silicon).
+# Install: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+anthropic==2.8.0            # Claude API + tool use
+aiohttp==3.14.5             # dashboard server + WebSocket
+numpy==2.5.4
+sounddevice==0.5.6          # microphone input
+psutil==7.2.2               # system stats on the dashboard
+rumps==0.4.0                # menu bar icon
+pywebview==6.2.1            # native dashboard window
+pynput==1.8.2               # Option+Space hotkey
+openwakeword==0.6.0         # offline wake word
+onnxruntime==1.32.0         # runs the wake word model
+mlx-whisper==0.4.3          # local speech-to-text on Apple Silicon
+mlx==0.32.4
+scipy==1.18.1
+# macOS permission checks (permcheck.py)
+pyobjc-framework-Cocoa==13.0
+pyobjc-framework-Quartz==13.0
+pyobjc-framework-ApplicationServices==13.0
+pyobjc-framework-AVFoundation==13.0
+# tests
+pytest==9.2.0

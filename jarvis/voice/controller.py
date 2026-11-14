@@ -1,0 +1,525 @@
+"""VoiceController: mic -> segmenter -> wake gate -> local STT -> hub.
+
+Safety rule: speech is acted on ONLY when
+  (a) push-to-talk is active (Option+Space or the dashboard mic button), or
+  (b) the wake word "Jarvis" is the first word of what was said, or
+  (c) it is the next utterance (within 6 s) after a bare "Jarvis" - and only when no media is
+      playing and Jarvis is not speaking.
+Everything else (songs, TV, people nearby) is dropped without being sent anywhere.
+
+Threads:  mic callback (audio.py) -> frame loop (segmenter, wake scoring, barge-in)
+          -> utterance queue -> STT worker (Whisper + decision) -> hub.*_threadsafe.
+The asyncio loop is never touched except through call_soon_threadsafe.
+"""
+from __future__ import annotations
+
+import collections
+import os
+import queue
+import re
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable, Iterable, Optional
+
+import numpy as np
+
+from ..core import hub as _hub
+from . import media
+from .audio import FRAME, RATE, MicStream
+from .stt import STT
+from .tts import Speaker
+from .wake import WakeWord, strip_wake, wake_anywhere
+
+# ---- tunables. Chosen from measurements (tests/test_voice.py::test_measure_wake_scores prints them):
+#   wake-model peak in the first 1.5 s of speech, synthetic `say` voices (Samantha / Daniel / Rishi-India):
+#     "Jarvis ..." clips    : Samantha 0.997-0.999, Daniel 0.02-0.997, Rishi 0.022-0.997 (cold-start: 0.003)
+#     ordinary sentences    : <= 0.0004 (18 clips); wake word only mid-sentence: <= 0.0004 in that window
+#   Live, `say` through the Mac speakers into the Mac mic: wake phrase 0.009, ordinary sentence 0.0008-0.001.
+#   The model is quite voice/alignment sensitive for non-US voices, so thresholds are deliberately low.
+#   Whisper costs ~0.05 s per clip, so the pre-filter only saves work during music - it is NOT the gate.
+#   The real gate is "transcript starts with the wake word".
+PREFILTER = 0.002           # wake peak needed before Whisper runs (quiet room)  - 5x above non-wake max
+PREFILTER_BUSY = 0.005      # same, while media plays / Jarvis speaks (live speaker->mic: wake 0.009, non-wake 0.001)
+BARGE_THRESHOLD = 0.15      # stop speech immediately on a wake-model hit while speaking
+SILENCE_FRAMES = 8          # 8 x 80 ms = 640 ms of silence ends an utterance
+MAX_FRAMES = 150            # 12 s
+PREROLL = 8                 # frames kept from before speech onset
+FIRST_WINDOW = 19           # ~1.5 s
+FOLLOWUP_SECONDS = 6.0
+PROBE_FRAMES = 30           # 2.4 s window checked for the wake word while Jarvis talks
+PROBE_EVERY = 4             # ... every ~0.32 s
+PROBE_MIN = 10
+MIN_SPEECH_FRAMES = 3
+MIN_RMS = 150.0             # absolute energy floor for "speech"
+LOUD_RUN_FRAMES = 125       # 10 s of unbroken sound = music/TV, even if pmset did not notice
+ACOUSTIC_BUSY_SECONDS = 30.0
+FRAME_SECONDS = FRAME / RATE
+DEBUG = bool(os.getenv("JARVIS_VOICE_DEBUG"))
+
+STOP_SET = {"stop", "wait", "cancel", "quiet", "enough", "be quiet", "shut up", "hold on", "pause"}
+STOP_FILLER = {"please", "now", "it", "jarvis", "talking", "that", "thats", "that's", "is", "up", "ok",
+               "okay", "thanks", "thank", "you", "for", "a", "second", "moment", "just"}
+YES = {"yes", "yeah", "yep", "confirm", "do it", "go ahead", "sure", "okay", "ok", "proceed", "allow"}
+NO = {"no", "nope", "don't", "do not", "cancel", "deny", "never mind", "stop"}
+
+
+def _words(text: str) -> list[str]:
+    return re.sub(r"[^a-z' ]+", " ", text.lower().replace("’", "'")).split()
+
+
+def is_stop(text: str) -> bool:
+    """A bare stop phrase ("stop", "wait please", "be quiet", "that's enough"). "stop the music" is a
+    real request for the brain and is NOT a stop phrase."""
+    w = [x for x in _words(text) if x not in STOP_FILLER or x in STOP_SET]
+    return bool(w) and " ".join(w) in STOP_SET
+
+
+def _answer(text: str, words: set) -> bool:
+    w = _words(text)
+    c = " ".join(w)
+    if c in words:
+        return True
+    return len(w) <= 4 and any(c.startswith(x + " ") for x in words)
+
+
+def frames_from_audio(a: np.ndarray, lead_silence: float = 1.0, tail_silence: float = 1.2):
+    """Yield 1280-sample int16 frames from a file's samples (plus silence around them)."""
+    a = np.concatenate([np.zeros(int(lead_silence * RATE), np.int16), a.astype(np.int16),
+                        np.zeros(int(tail_silence * RATE), np.int16)])
+    n = len(a) // FRAME * FRAME
+    for i in range(0, n, FRAME):
+        yield a[i:i + FRAME]
+
+
+@dataclass
+class Utterance:
+    frames: list
+    scores: list
+    ptt: bool
+    busy: bool                  # media playing or Jarvis speaking at some point
+    speaking: bool
+    t_start: float              # stream clock (seconds of audio seen)
+    t_end: float
+    barge: bool = False         # cut in while Jarvis was talking: wake word may be mid-transcript
+
+
+class VoiceController:
+    def __init__(self, frame_source: Optional[Iterable] = None, speaker: Optional[Speaker] = None,
+                 stt: Optional[STT] = None, wake: Optional[WakeWord] = None, use_hotkey: bool = True,
+                 log: Callable[[str], None] = print, hub=None, chime: bool = True):
+        self.hub = hub or _hub
+        self.log = log
+        self.speaker = speaker or Speaker(hub=self.hub)
+        self.stt = stt or STT()
+        self._wake = wake
+        self._wake_failed = False
+        self.frame_source = frame_source            # injectable: any iterable of 1280-sample int16 arrays
+        self.use_hotkey = use_hotkey and frame_source is None
+        self.chime = chime
+        self.mic: Optional[MicStream] = None
+        self.hotkey = None
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._uq: "queue.Queue[Optional[Utterance]]" = queue.Queue()
+        self.done = threading.Event()               # frame source exhausted AND every utterance handled
+        self._ptt_down = False
+        self._ptt_active = False                    # held, or latched until its utterance ends
+        self._followup_t = 0.0                      # stream time at which a bare "Jarvis" was heard
+        self._followup_any = False
+        self._clock = 0.0
+        self._acoustic_until = 0.0
+        self._floor = 60.0
+        self.media_override: Optional[bool] = None  # tests
+        self.events: list[tuple] = []               # (kind, text) decisions, for tests / live check
+        self.on_decision: Optional[Callable[[str, str], None]] = None
+        self.on_score: Optional[Callable[[float, float, bool], None]] = None   # (wake score, rms, busy)
+        self._unsub = None
+        # Barge-in while Jarvis talks: the last ~2.4 s of mic audio is transcribed every ~0.6 s and
+        # checked for the wake word. (Measured live: the wake MODEL scored only 0.009-0.08 on real
+        # speaker-to-mic audio, far below BARGE_THRESHOLD, so it cannot be the only barge-in path.)
+        self._probe_busy = False
+        self._barge: Optional[tuple] = None         # (frames, clock) set by the worker on a hit
+        self.stats = {"utterances": 0, "transcribed": 0, "submitted": 0, "skipped_prefilter": 0}
+
+    # ------------------------------------------------------------ helpers
+    @property
+    def wake(self) -> Optional[WakeWord]:
+        if self._wake is None and not self._wake_failed:
+            try:
+                self._wake = WakeWord()
+            except Exception as e:
+                self._wake_failed = True
+                self.log(f"[voice] wake model unavailable ({e}); falling back to transcript-only wake word "
+                         "(slower, still safe)")
+        return self._wake
+
+    @property
+    def paused(self) -> bool:
+        return bool(self.hub.listening_paused)
+
+    def _media(self) -> bool:
+        if self.media_override is not None:
+            return self.media_override
+        return media.is_media_playing() or self._clock < self._acoustic_until
+
+    def _decide(self, kind: str, text: str = "") -> None:
+        self.events.append((kind, text))
+        if self.on_decision:
+            try:
+                self.on_decision(kind, text)
+            except Exception:
+                pass
+
+    def _on_event(self, ev: dict) -> None:           # runs on the hub loop
+        if ev.get("type") == "ptt":
+            self.ptt_down() if ev.get("down") else self.ptt_up()
+
+    def _idle_if_listening(self) -> None:
+        loop = self.hub.loop
+        if not loop:
+            return
+
+        def cb():
+            if self.hub.state == "listening" and not self.hub.busy:
+                self.hub.set_state("idle")
+        try:
+            loop.call_soon_threadsafe(cb)
+        except RuntimeError:
+            pass
+
+    def _set_listening(self) -> None:
+        if not self.hub.has_pending_permission:
+            self.hub.set_state_threadsafe("listening")
+
+    # ------------------------------------------------------------ lifecycle
+    def start(self) -> None:
+        """Non-blocking. Safe without a microphone (the mic watcher keeps retrying)."""
+        self._stop.clear()
+        self.done.clear()
+        self._unsub = self.hub.subscribe(self._on_event)
+        for target, name in ((self._stt_worker, "voice-stt"), (self._frame_loop, "voice-frames")):
+            t = threading.Thread(target=target, daemon=True, name=name)
+            t.start()
+            self._threads.append(t)
+        if self.frame_source is None:
+            self.mic = MicStream(self.log)
+            self.mic.start()
+        if self.use_hotkey:
+            try:
+                from .hotkey import Hotkey
+                self.hotkey = Hotkey(self._hotkey_down, self._hotkey_up, self.log)
+                self.hotkey.start()
+            except Exception as e:
+                self.log(f"[voice] hotkey unavailable: {e}")
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._uq.put(None)
+        if self._unsub:
+            self._unsub()
+            self._unsub = None
+        if self.mic:
+            self.mic.stop()
+        if self.hotkey:
+            self.hotkey.stop()
+        self.speaker.stop()
+        for t in self._threads:
+            t.join(3)
+        self._threads = []
+
+    def wait_done(self, timeout: float = 60) -> bool:
+        """Frame-source mode: block until the audio is consumed and all utterances were handled."""
+        return self.done.wait(timeout)
+
+    # ------------------------------------------------------------ push-to-talk
+    def _hotkey_down(self) -> None:
+        # Option+Space while Jarvis talks or works: cut it off, then listen.
+        if self.speaker.is_speaking or self.hub.busy or self.hub.state in ("speaking", "thinking"):
+            self.hub.interrupt_threadsafe()
+            self.speaker.stop()
+        self.ptt_down()
+
+    def _hotkey_up(self) -> None:
+        self.ptt_up()
+
+    def ptt_down(self) -> None:
+        if self.speaker.is_speaking:
+            self.speaker.stop()                 # its own voice must not become the command
+        self._ptt_down = True
+        self._ptt_active = True
+        self._set_listening()
+
+    def ptt_up(self) -> None:
+        self._ptt_down = False                  # _ptt_active stays latched until the utterance ends
+
+    # ------------------------------------------------------------ frame loop (segmenter)
+    def _frames(self):
+        if self.frame_source is not None:
+            yield from self.frame_source
+            return
+        while not self._stop.is_set():
+            f = self.mic.read(0.2) if self.mic else None
+            if f is not None:
+                yield f
+
+    def _frame_loop(self) -> None:
+        try:
+            self._frame_loop_inner()
+        except Exception as e:
+            self.log(f"[voice] frame loop crashed: {e!r}")
+        finally:
+            if self.frame_source is not None:
+                self._uq.put(None)              # tell the worker the source is exhausted
+
+    def _frame_loop_inner(self) -> None:
+        _ = self.wake                           # load the model on this thread, not the caller's
+        preroll: collections.deque = collections.deque(maxlen=PREROLL)
+        cur: list = []
+        scores: list = []
+        in_utt = anchored = False
+        utt_barge = False
+        probe: collections.deque = collections.deque(maxlen=PROBE_FRAMES)
+        probe_n = 0
+        silence = speech_frames = loud_run = gap = 0
+        busy = speaking = utt_ptt = False
+        t_start = 0.0
+        for fr in self._frames():
+            if self._stop.is_set():
+                break
+            self._clock += FRAME_SECONDS
+            fr = np.asarray(fr, dtype=np.int16)
+            if self.paused and not self._ptt_active:
+                preroll.clear()
+                cur, scores, in_utt = [], [], False
+                continue
+            rms = float(np.sqrt(np.mean(fr.astype(np.float32) ** 2)))
+            wk = self.wake
+            try:
+                sc = wk.score(fr) if wk is not None else 0.0
+            except Exception as e:
+                sc = 0.0
+                self.log(f"[voice] wake error: {e}")
+            spk = self.speaker.is_speaking or time.time() < self.speaker.speaking_until
+            med = self._media()
+            thr = max(MIN_RMS, self._floor * 2.6)
+            loud = rms > thr
+            sustain = rms > thr * 0.6
+            if not loud and not in_utt:
+                self._floor = 0.97 * self._floor + 0.03 * rms
+            if self.on_score:
+                try:
+                    self.on_score(sc, rms, spk or med)
+                except Exception:
+                    pass
+            # unbroken sound for 10 s is music/TV even when pmset says nothing
+            if loud:
+                loud_run += 1
+                gap = 0
+            else:
+                gap += 1
+                if gap > 3:
+                    loud_run = 0
+            if loud_run >= LOUD_RUN_FRAMES:
+                self._acoustic_until = self._clock + ACOUSTIC_BUSY_SECONDS
+            # barge-in: kill speech the moment the wake model fires, before any transcript exists
+            if spk and sc >= BARGE_THRESHOLD:
+                self.speaker.stop()
+                spk = True                      # this utterance still counts as "while speaking"
+            # --- barge-in probe while Jarvis is talking
+            if spk and not self._ptt_active:
+                probe.append(fr)
+                probe_n += 1
+                if probe_n >= PROBE_EVERY and len(probe) >= PROBE_MIN and not self._probe_busy \
+                        and self._barge is None:
+                    probe_n = 0
+                    # Only when the window really has sound in it: on near-silence Whisper invents
+                    # words (measured: "What time is it?" from an rms-95 window).
+                    win = np.concatenate(list(probe)[-12:]).astype(np.float32)
+                    if float(np.sqrt(np.mean(win ** 2))) >= max(MIN_RMS * 1.5, self._floor * 2.6):
+                        self._probe_busy = True
+                        self._uq.put(("probe", list(probe), self._clock))
+            elif probe:
+                probe.clear()
+                probe_n = 0
+            hit = self._barge
+            if hit is not None:                 # wake word heard over Jarvis's own voice
+                self._barge = None
+                pframes, pclock = hit
+                since = max(0, int(round((self._clock - pclock) / FRAME_SECONDS)))
+                tail = cur[-since:] if (in_utt and since) else []
+                cur = list(pframes) + tail      # restart the utterance at the probe window
+                scores = [0.0] * len(cur)
+                in_utt, anchored, utt_barge = True, True, True
+                silence = 0
+                speech_frames = MIN_SPEECH_FRAMES
+                busy = speaking = True
+                utt_ptt = False
+                t_start = self._clock - len(cur) * FRAME_SECONDS
+                probe.clear()
+                probe_n = 0
+            if not in_utt:
+                preroll.append((fr, sc))
+                if loud or self._ptt_active:
+                    in_utt, anchored = True, False
+                    cur = [f for f, _ in preroll]
+                    scores = [s for _, s in preroll]
+                    silence = 0
+                    speech_frames = 1 if loud else 0
+                    busy, speaking = spk or med, spk
+                    utt_ptt = self._ptt_active
+                    t_start = self._clock - len(cur) * FRAME_SECONDS
+                    preroll.clear()
+                continue
+            cur.append(fr)
+            scores.append(sc)
+            speech_frames += 1 if loud else 0
+            busy = busy or spk or med
+            speaking = speaking or spk
+            utt_ptt = utt_ptt or self._ptt_active
+            silence = 0 if (sustain or self._ptt_down) else silence + 1
+            # Continuous noise (music / Jarvis's own voice): when the wake model fires deep inside the
+            # utterance, keep only the last ~1.1 s so the wake word is at its start for the transcript.
+            if (spk or med) and not utt_ptt and not anchored and len(cur) > FIRST_WINDOW \
+                    and sc >= BARGE_THRESHOLD:
+                cur, scores = cur[-14:], scores[-14:]
+                anchored = True
+            if silence >= SILENCE_FRAMES or len(cur) >= MAX_FRAMES:
+                if speech_frames >= MIN_SPEECH_FRAMES:
+                    self._uq.put(Utterance(cur, scores, utt_ptt, busy, speaking, t_start, self._clock,
+                                           utt_barge))
+                in_utt, cur, scores = False, [], []
+                utt_barge = False
+                if utt_ptt and not self._ptt_down:
+                    self._ptt_active = False
+        if in_utt and speech_frames >= MIN_SPEECH_FRAMES:
+            self._uq.put(Utterance(cur, scores, utt_ptt, busy, speaking, t_start, self._clock, utt_barge))
+
+    # ------------------------------------------------------------ STT worker (the decision)
+    def _stt_worker(self) -> None:
+        try:
+            self.stt.warm_up()
+        except Exception as e:
+            self.log(f"[voice] whisper warm-up failed: {e}")
+        while not self._stop.is_set():
+            u = self._uq.get()
+            if u is None:
+                if self._stop.is_set() or self.frame_source is not None:
+                    break
+                continue
+            try:
+                if isinstance(u, tuple):
+                    self._probe(u[1], u[2])
+                else:
+                    self._handle(u)
+            except Exception as e:
+                self.log(f"[voice] utterance error: {e!r}")
+            finally:
+                self._idle_if_listening()
+        self.done.set()
+
+    def _probe(self, frames: list, clock: float) -> None:
+        """Jarvis is talking. Did the user say the wake word over it? Jarvis never says its own
+        name, so the word in the mic audio means the user wants to cut in: stop speech NOW."""
+        try:
+            if not (self.speaker.is_speaking or time.time() < self.speaker.speaking_until):
+                return
+            text = self.stt.transcribe(np.concatenate(frames))
+            if DEBUG:
+                self.log(f"[voice] probe: {text!r}")
+            if text and wake_anywhere(text)[0]:
+                self.speaker.stop()
+                self.hub.interrupt_threadsafe(False)    # also cancels the reply still being written
+                self._barge = (frames, clock)
+                self._set_listening()
+                self.log(f"[voice] barge-in: heard {text!r} over speech - stopped talking")
+                self._decide("barge", text)
+        finally:
+            self._probe_busy = False
+
+    def _handle(self, u: Utterance) -> None:
+        self.stats["utterances"] += 1
+        first_peak = max(u.scores[:FIRST_WINDOW] or [0.0])
+        if self._wake_failed:
+            first_peak = 1.0                    # no wake model: rely on the transcript alone
+        followup = (self._followup_t > 0 and ((not u.busy and not u.speaking) or self._followup_any)
+                    and 0 <= u.t_start - self._followup_t <= FOLLOWUP_SECONDS)
+        if followup:
+            self._followup_any = False
+        # No wake-model pre-filter: measured live (speaker -> Mac mic) the wake model scored real wake
+        # phrases at only 0.009-0.03, so it filtered out genuine commands. Whisper costs ~0.15 s per
+        # utterance, so every utterance is transcribed and the transcript is the gate.
+        if u.ptt or followup:
+            self._set_listening()
+        audio = np.concatenate(u.frames)
+        t0 = time.time()
+        text = self.stt.transcribe(audio)
+        self.stats["transcribed"] += 1
+        self.log(f"[voice] heard: {text!r} (wake peak {first_peak:.3f}, whisper {time.time() - t0:.2f}s"
+                 f"{', busy' if u.busy else ''}{', speaking' if u.speaking else ''})")
+        if not text:
+            self._decide("empty")
+            return
+        # Playback-aware: while media plays or Jarvis speaks, only the exact word counts
+        # (no measured mis-hearings), so lyrics have a higher bar to clear.
+        if u.barge or (u.speaking and not u.ptt):   # own voice may come first: take what follows the wake word
+            has_wake, rest = wake_anywhere(text)
+        else:
+            has_wake, rest = strip_wake(text, strict=u.busy and not u.ptt)
+        if u.ptt:
+            self._followup_t = 0.0
+            self._act(rest if has_wake else text, via="ptt")
+            return
+        if has_wake:
+            self._followup_t = 0.0
+            if not rest.strip(" .,!?"):
+                self._followup_t = u.t_end
+                self._followup_any = u.barge    # after a barge-in the next words are the command
+                self._tick()
+                self._set_listening()
+                self._decide("wake-only")
+                return
+            if u.barge or u.speaking:
+                # Spoken over Jarvis's own voice, the middle can come out garbled ("Go everywhere.
+                # Stop." was measured for "Jarvis, stop"). If it ENDS in a stop phrase, it is a stop.
+                tail = re.split(r"[.!?,;]", rest.strip(" .!?,;"))[-1]
+                if is_stop(tail):
+                    rest = tail
+            self._act(rest, via="wake")
+            return
+        if followup:
+            self._followup_t = 0.0
+            self._act(text, via="followup")
+            return
+        self._decide("ignored-nowakeword", text)
+
+    def _act(self, text: str, via: str) -> None:
+        text = text.strip()
+        hub = self.hub
+        if hub.has_pending_permission and hub.loop:
+            if _answer(text, YES):
+                hub.loop.call_soon_threadsafe(hub.resolve_permission, None, True)
+                self._decide("permission-yes", text)
+                return
+            if _answer(text, NO):
+                hub.loop.call_soon_threadsafe(hub.resolve_permission, None, False)
+                self._decide("permission-no", text)
+                return
+        if is_stop(text):
+            self.speaker.stop()
+            hub.interrupt_threadsafe()
+            self._decide("interrupt", text)
+            return
+        self.stats["submitted"] += 1
+        self._decide("submit", text)
+        hub.submit_threadsafe(text, "hotkey" if via == "ptt" else "voice")
+
+    def _tick(self) -> None:
+        if not self.chime:
+            return
+        try:
+            subprocess.Popen(["afplay", "-v", "0.3", "/System/Library/Sounds/Tink.aiff"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass

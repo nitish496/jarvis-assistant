@@ -1,0 +1,264 @@
+"""Jarvis dashboard server: static page + WebSocket mirror of every hub event.
+
+Public API:
+    runner = await start_server()     # aiohttp AppRunner, bound to config.HOST:config.PORT
+    await stop_server(runner)
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from typing import Optional
+
+import aiohttp
+from aiohttp import web
+
+from . import config
+from .core import hub
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+NO_CACHE = {"Cache-Control": "no-store"}
+STATS_INTERVAL = 2.0
+
+
+# ------------------------------------------------------------------ tasks (lazy import + fallback)
+class _MemTasks:
+    """In-memory stand-in with the same four functions as jarvis/tasks.py."""
+
+    def __init__(self) -> None:
+        self.items: list[dict] = []
+        self.next_id = 1
+
+    def _emit(self) -> None:
+        hub.emit("tasks", tasks=self.list_tasks())
+
+    def list_tasks(self) -> list[dict]:
+        return [dict(t) for t in self.items]
+
+    def add_task(self, title: str, due=None) -> dict:
+        t = {"id": self.next_id, "title": title, "done": False, "due": due, "created": time.time()}
+        self.next_id += 1
+        self.items.append(t)
+        self._emit()
+        return dict(t)
+
+    def set_done(self, task_id, done: bool = True) -> bool:
+        for t in self.items:
+            if str(t["id"]) == str(task_id):
+                t["done"] = bool(done)
+                self._emit()
+                return True
+        return False
+
+    def delete_task(self, task_id) -> bool:
+        n = len(self.items)
+        self.items = [t for t in self.items if str(t["id"]) != str(task_id)]
+        if len(self.items) != n:
+            self._emit()
+            return True
+        return False
+
+
+_mem = _MemTasks()
+
+
+def _tasks_mod():
+    try:
+        from . import tasks  # type: ignore
+        for n in ("list_tasks", "add_task", "set_done", "delete_task"):
+            if not hasattr(tasks, n):
+                return _mem
+        return tasks
+    except ImportError:
+        return _mem
+
+
+def _list_tasks() -> list[dict]:
+    try:
+        return list(_tasks_mod().list_tasks())
+    except Exception as e:
+        print(f"[server] list_tasks failed: {e!r}")
+        return []
+
+
+# ------------------------------------------------------------------ stats (lazy import + fallback)
+def _fallback_stats() -> dict:
+    import psutil
+    vm = psutil.virtual_memory()
+    try:
+        b = psutil.sensors_battery()
+    except Exception:
+        b = None
+    du = psutil.disk_usage("/")
+    return {"cpu_percent": psutil.cpu_percent(interval=None),
+            "memory_percent": vm.percent,
+            "memory_used_gb": round(vm.used / 1e9, 1),
+            "memory_total_gb": round(vm.total / 1e9, 1),
+            "battery_percent": b.percent if b else None,
+            "battery_charging": b.power_plugged if b else None,
+            "disk_percent": du.percent,
+            "disk_free_gb": round(du.free / 1e9, 1)}
+
+
+def _get_stats() -> dict:
+    try:
+        from .tools.system import get_stats  # type: ignore
+        return get_stats()
+    except ImportError:
+        pass
+    except Exception as e:
+        print(f"[server] get_stats failed, using fallback: {e!r}")
+    try:
+        return _fallback_stats()
+    except Exception as e:
+        print(f"[server] fallback stats failed: {e!r}")
+        return {}
+
+
+# ------------------------------------------------------------------ server state
+class _State:
+    def __init__(self) -> None:
+        self.clients: set[web.WebSocketResponse] = set()
+        self.unsubscribe = None
+        self.stats_task: Optional[asyncio.Task] = None
+        self.last_stats: dict = {}
+
+
+def _origin_ok(request: web.Request) -> bool:
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return True
+    return origin in (f"http://127.0.0.1:{config.PORT}", f"http://localhost:{config.PORT}")
+
+
+async def _send(ws: web.WebSocketResponse, payload: dict) -> None:
+    try:
+        await ws.send_str(json.dumps(payload, default=str))
+    except Exception:
+        pass
+
+
+def _make_app() -> web.Application:
+    st = _State()
+
+    def broadcast(ev: dict) -> None:
+        if not st.clients:
+            return
+        text = json.dumps(ev, default=str)
+        for ws in list(st.clients):
+            if ws.closed:
+                st.clients.discard(ws)
+                continue
+            asyncio.ensure_future(_safe_send(ws, text))
+
+    async def _safe_send(ws, text):
+        try:
+            await ws.send_str(text)
+        except Exception:
+            st.clients.discard(ws)
+
+    async def stats_loop() -> None:
+        while True:
+            if st.clients:
+                stats = await asyncio.get_running_loop().run_in_executor(None, _get_stats)
+                st.last_stats = stats
+                broadcast({"type": "stats", **stats})
+            await asyncio.sleep(STATS_INTERVAL)
+
+    async def on_startup(app: web.Application) -> None:
+        st.unsubscribe = hub.subscribe(broadcast)
+        st.stats_task = asyncio.ensure_future(stats_loop())
+
+    async def on_cleanup(app: web.Application) -> None:
+        if st.unsubscribe:
+            st.unsubscribe()
+        if st.stats_task:
+            st.stats_task.cancel()
+        for ws in list(st.clients):
+            await ws.close()
+
+    async def index(request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(WEB_DIR / "index.html", headers=NO_CACHE)
+
+    async def health(request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "state": hub.state}, headers=NO_CACHE)
+
+    async def static(request: web.Request) -> web.StreamResponse:
+        name = request.match_info["name"]
+        p = (WEB_DIR / name).resolve()
+        if WEB_DIR.resolve() not in p.parents or not p.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(p, headers=NO_CACHE)
+
+    async def ws_handler(request: web.Request) -> web.StreamResponse:
+        if not _origin_ok(request):
+            raise web.HTTPForbidden(text="bad origin")
+        ws = web.WebSocketResponse(heartbeat=20)
+        await ws.prepare(request)
+        loop = asyncio.get_running_loop()
+        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(),
+                "stats": st.last_stats or await loop.run_in_executor(None, _get_stats)}
+        await _send(ws, snap)
+        st.clients.add(ws)
+        try:
+            async for msg in ws:
+                if msg.type == aiohttp.WSMsgType.TEXT:
+                    try:
+                        data = json.loads(msg.data)
+                        if isinstance(data, dict):
+                            _handle(data)
+                    except Exception as e:
+                        print(f"[server] bad client message: {e!r}")
+                elif msg.type == aiohttp.WSMsgType.ERROR:
+                    break
+        finally:
+            st.clients.discard(ws)
+        return ws
+
+    app = web.Application()
+    app.on_startup.append(on_startup)
+    app.on_cleanup.append(on_cleanup)
+    app.router.add_get("/", index)
+    app.router.add_get("/api/health", health)
+    app.router.add_get("/ws", ws_handler)
+    app.router.add_get("/{name:.+}", static)
+    return app
+
+
+def _handle(d: dict) -> None:
+    t = d.get("type")
+    if t == "command":
+        hub.submit(str(d.get("text", "")), "typed")
+    elif t == "stop":
+        hub.interrupt()
+    elif t == "permission":
+        hub.resolve_permission(str(d.get("id")), bool(d.get("allow")))
+    elif t == "capability":
+        hub.set_capability(str(d.get("group")), bool(d.get("on")))
+    elif t == "listening":
+        hub.set_listening_paused(bool(d.get("paused")))
+    elif t == "ptt":
+        hub.emit("ptt", down=bool(d.get("down")))
+    elif t == "task_add":
+        title = str(d.get("title", "")).strip()
+        if title:
+            _tasks_mod().add_task(title, d.get("due") or None)
+    elif t == "task_done":
+        _tasks_mod().set_done(d.get("id"), bool(d.get("done", True)))
+    elif t == "task_delete":
+        _tasks_mod().delete_task(d.get("id"))
+
+
+async def start_server() -> web.AppRunner:
+    if hub.loop is None:
+        hub.bind_loop(asyncio.get_running_loop())
+    runner = web.AppRunner(_make_app())
+    await runner.setup()
+    await web.TCPSite(runner, config.HOST, config.PORT).start()
+    return runner
+
+
+async def stop_server(runner: web.AppRunner) -> None:
+    await runner.cleanup()

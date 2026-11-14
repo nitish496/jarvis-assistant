@@ -1,0 +1,159 @@
+"""File tools. Anything that deletes, moves or runs commands is level 3 (asks first)."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from pathlib import Path
+
+from jarvis.tools import registry
+from jarvis.tools.registry import Tool, ToolError, aq, register, schema
+
+HOME = Path.home()
+BLOCKED = ["rm -rf /", "rm -rf ~", "rm -rf $home", "rm -fr /", "rm -fr ~", "sudo ", "mkfs",
+           "diskutil erase", "diskutil partition", "dd if=", "dd of=", ":(){", "> /dev/disk",
+           "csrutil", "nvram ", "chmod -r 000", "shutdown", "halt"]
+_RM_RF = re.compile(r"\brm\s+(?:-\w+\s+)*-\w*(?:rf|fr)\w*|\brm\s+(?:-\w+\s+)*-r\s+(?:-\w+\s+)*-f|\bsudo\b")
+PROTECTED = {"/", "/Users", "/System", "/Library", "/Applications", "/private", "/usr", "/bin", "/etc", "/var",
+             str(HOME), str(HOME / "Desktop"), str(HOME / "Documents"), str(HOME / "Downloads"),
+             str(HOME / "Library"), str(HOME / "Movies"), str(HOME / "Music"), str(HOME / "Pictures")}
+
+
+def _p(path: str) -> Path:
+    return Path(os.path.expanduser(path)).expanduser()
+
+
+def _is_protected(p: Path) -> bool:
+    try:
+        r = str(p.resolve())
+    except Exception:
+        r = str(p)
+    return r in PROTECTED or str(p) in PROTECTED or r.rstrip("/") in PROTECTED
+
+
+def is_blocked_command(cmd: str) -> bool:
+    low = " ".join(cmd.lower().split())
+    return any(b in low for b in BLOCKED) or bool(_RM_RF.search(low))
+
+
+async def list_folder(path: str = "~") -> str:
+    p = _p(path)
+    if not p.is_dir():
+        raise ToolError(f"{path} is not a folder.")
+    try:
+        names = sorted(os.listdir(p), key=str.lower)
+    except OSError as e:
+        raise ToolError(str(e))
+    names = [n for n in names if not n.startswith(".")]
+    shown = [n + ("/" if (p / n).is_dir() else "") for n in names[:100]]
+    more = f" (and {len(names) - 100} more)" if len(names) > 100 else ""
+    return (", ".join(shown) or "Empty folder.") + more
+
+
+async def read_text_file(path: str) -> str:
+    p = _p(path)
+    if not p.is_file():
+        raise ToolError(f"{path} is not a file.")
+    try:
+        data = p.read_bytes()[:20000]
+    except OSError as e:
+        raise ToolError(str(e))
+    if b"\0" in data:
+        raise ToolError("That looks like a binary file, not text.")
+    text = data.decode("utf-8", "replace")
+    return text[:2000] + ("\n[truncated]" if len(text) > 2000 or p.stat().st_size > 20000 else "")
+
+
+async def find_files(name: str, folder: str = "") -> str:
+    args = ["mdfind"] + (["-onlyin", str(_p(folder))] if folder else []) + ["-name", name]
+    code, out = await registry.sh(args, timeout=15)
+    if code != 0:
+        raise ToolError(f"Search failed: {out}")
+    lines = [ln for ln in out.splitlines() if ln][:20]
+    return "\n".join(lines) or "No files found."
+
+
+async def create_folder(path: str) -> str:
+    p = _p(path)
+    if p.exists():
+        raise ToolError(f"{path} already exists.")
+    try:
+        p.mkdir(parents=True)
+    except OSError as e:
+        raise ToolError(str(e))
+    return f"Created folder {p}."
+
+
+async def write_text_file(path: str, content: str) -> str:
+    p = _p(path)
+    if p.exists():
+        raise ToolError(f"{path} already exists. I only create new files.")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+    except OSError as e:
+        raise ToolError(str(e))
+    return f"Created {p}."
+
+
+async def move_to_trash(path: str) -> str:
+    p = _p(path)
+    if not p.exists():
+        raise ToolError(f"{path} does not exist.")
+    if _is_protected(p):
+        raise ToolError(f"{path} is a protected folder and cannot be deleted.")
+    code, out = await registry.osa(f'tell application "Finder" to delete POSIX file {aq(str(p.resolve()))}', timeout=20)
+    if code != 0:
+        raise ToolError(f"Could not move it to the Trash: {out}")
+    return f"Moved {p.name} to the Trash. It can be put back from there."
+
+
+async def move_or_rename(source: str, destination: str) -> str:
+    s, d = _p(source), _p(destination)
+    if not s.exists():
+        raise ToolError(f"{source} does not exist.")
+    if _is_protected(s):
+        raise ToolError(f"{source} is a protected folder and cannot be moved.")
+    if d.is_dir():
+        d = d / s.name
+    if d.exists():
+        raise ToolError(f"{d} already exists. I will not overwrite it.")
+    try:
+        shutil.move(str(s), str(d))
+    except OSError as e:
+        raise ToolError(str(e))
+    return f"Moved {s.name} to {d}."
+
+
+async def run_command(command: str) -> str:
+    if is_blocked_command(command):
+        raise ToolError("That command is blocked for safety.")
+    code, out = await registry.zsh(command, timeout=60)
+    out = out[:3000]
+    if code == 124:
+        raise ToolError("The command took too long and was stopped.")
+    return out if code == 0 else f"Exit code {code}. {out}"
+
+
+P = {"type": "string"}
+register(Tool("list_folder", "List files in a folder.", schema({"path": P}), "Files", 1, list_folder,
+              lambda i: f"Listed {i.get('path', '~')}"))
+register(Tool("read_text_file", "Read the first part of a text file.", schema({"path": P}, ["path"]), "Files", 1,
+              read_text_file, lambda i: f"Read {i.get('path', 'a file')}"))
+register(Tool("find_files", "Find files by name with Spotlight. Optional folder to search in.",
+              schema({"name": P, "folder": P}, ["name"]), "Files", 1, find_files,
+              lambda i: f"Searched files for {i.get('name', '')}"))
+register(Tool("create_folder", "Create a new folder.", schema({"path": P}, ["path"]), "Files", 2, create_folder,
+              lambda i: f"Creating folder {i.get('path', '')}"))
+register(Tool("write_text_file", "Create a NEW text file (never overwrites).",
+              schema({"path": P, "content": P}, ["path", "content"]), "Files", 2, write_text_file,
+              lambda i: f"Creating file {i.get('path', '')}"))
+register(Tool("move_to_trash", "Move a file or folder to the Trash (recoverable). Asks the user first.",
+              schema({"path": P}, ["path"]), "Files", 3, move_to_trash,
+              lambda i: f"Move {i.get('path', '')} to the Trash"))
+register(Tool("move_or_rename", "Move or rename a file or folder. Asks the user first.",
+              schema({"source": P, "destination": P}, ["source", "destination"]), "Files", 3, move_or_rename,
+              lambda i: f"Move {i.get('source', '')} to {i.get('destination', '')}"))
+register(Tool("run_command", "Run a shell command (zsh, 60 second limit). Asks the user first. Dangerous "
+              "commands are blocked.", schema({"command": P}, ["command"]), "System", 3, run_command,
+              lambda i: f"Run the command: {i.get('command', '')[:120]}"))
