@@ -40,6 +40,8 @@ GEMINI_MODEL = os.getenv("JARVIS_GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.1-flash-lite,gemini-3.6-flash").split(",") if m]
 # gemini-3.5-flash-lite rejects a zero thinking budget (400), so thinking is left at the model default
 # unless JARVIS_GEMINI_THINKING=off is set for a model that accepts it.
+# Seeing the screen: the stronger model first (it points far more accurately), the fast one as backup.
+VISION_MODELS = [m for m in os.getenv("JARVIS_VISION_MODELS", "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite").split(",") if m]
 GEMINI_THINKING_OFF = os.getenv("JARVIS_GEMINI_THINKING", "").lower() in ("off", "0", "false", "no")
 
 # Extra cloud servers that speak the OpenAI chat format: name -> (address, key name in .env, model,

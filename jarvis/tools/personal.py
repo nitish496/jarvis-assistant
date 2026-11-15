@@ -43,25 +43,41 @@ def _as_date(var: str, d: dt.datetime) -> str:
             f"set time of {var} to {d.hour * 3600 + d.minute * 60}\n")
 
 
-async def calendar_events(day: str = "today", days: int = 1) -> str:
+SKIP_CALENDARS = ("holidays", "birthdays", "siri suggestions", "scheduled reminders")
+CAL_LIMIT = 12.0     # seconds one calendar may take before it is left out
+
+
+async def calendar_events(day: str = "today", days: int = 1, include_holidays: bool = False) -> str:
     start = _parse(day).replace(hour=0, minute=0)
     end = start + dt.timedelta(days=max(1, min(14, int(days or 1))))
-    script = _as_date("d1", start) + _as_date("d2", end) + '''
+    code, names = await registry.osa('tell application "Calendar" to get name of calendars', timeout=20)
+    if code != 0:
+        raise _fail("Calendar", names)
+    cals = [n.strip() for n in names.split(",") if n.strip()]
+    if not include_holidays:
+        cals = [n for n in cals if not any(k in n.lower() for k in SKIP_CALENDARS)] or cals
+    dates = _as_date("d1", start) + _as_date("d2", end)
+
+    async def one(name: str) -> tuple[str, str | None]:
+        script = dates + f'''
 set out to ""
 tell application "Calendar"
-    repeat with c in calendars
-        try
-            repeat with e in (every event of c whose start date ≥ d1 and start date < d2)
-                set out to out & (summary of e) & " | " & ((start date of e) as string) & " | " & (name of c) & linefeed
-            end repeat
-        end try
+    repeat with e in (every event of calendar {aq(name)} whose start date ≥ d1 and start date < d2)
+        set out to out & (summary of e) & " | " & ((start date of e) as string) & " | " & {aq(name)} & linefeed
     end repeat
 end tell
 return out'''
-    code, out = await registry.osa(script, timeout=75)
-    if code != 0:
-        raise _fail("Calendar", out)
-    return out.strip() or "Nothing in the calendar for then."
+        code, out = await registry.osa(script, timeout=CAL_LIMIT)
+        return name, (out.strip() if code == 0 else None)
+
+    # Each calendar is asked on its own, all at once: one slow calendar no longer holds up the rest.
+    results = await asyncio.gather(*(one(n) for n in dict.fromkeys(cals)))
+    rows = [r for _, r in results if r]
+    slow = [n for n, r in results if r is None]
+    text = "\n".join(rows) or "Nothing in the calendar for then."
+    if slow:
+        text += f"\n(These calendars were too slow and are not included: {', '.join(slow)}.)"
+    return text
 
 
 async def add_calendar_event(title: str, start: str, minutes: int = 60, calendar: str = "") -> str:
@@ -195,7 +211,8 @@ async def wait(seconds: float = 2.0) -> str:
 
 G = "Personal"
 register(Tool("calendar_events", "Events in the Calendar app. day is 'today', 'tomorrow' or YYYY-MM-DD; days is "
-              "how many days to cover.", schema({"day": S, "days": {"type": "integer"}}), G, 1, calendar_events,
+              "how many days to cover.", schema({"day": S, "days": {"type": "integer"}, "include_holidays": {"type": "boolean"}}), G, 1,
+              calendar_events,
               lambda i: "Checked the calendar"))
 register(Tool("add_calendar_event", "Add an event to the Calendar app.",
               schema({"title": S, "start": WHEN, "minutes": {"type": "integer"}, "calendar": S}, ["title", "start"]),

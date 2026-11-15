@@ -223,15 +223,16 @@ class VoiceController:
             def fetch() -> None:
                 try:
                     fetch_multi()
+                    self.stt._big = True
                     use("multi")
-                    self.hub.activity_threadsafe("Other languages are ready: I now understand Telugu and Hindi too")
+                    self.hub.activity_threadsafe("Other languages are ready: I now understand about a hundred languages")
                 except Exception as e:  # noqa: BLE001
                     self.hub.activity_threadsafe(f"Could not fetch the language model: {e}", "error")
             threading.Thread(target=fetch, daemon=True, name="voice-fetch-multi").start()
             return ("Fetching my ears for other languages. It is about one and a half gigabytes, so give me a few "
-                    "minutes. Typing in Telugu works already.")
+                    "minutes. Typing in any language works already.")
         use(mode)
-        return ("I now understand Telugu, Hindi and other languages as well as English."
+        return ("I now understand every language I know of, about a hundred, as well as English."
                 if mode == "multi" else "English only again.")
 
     def start(self) -> None:

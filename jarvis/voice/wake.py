@@ -12,7 +12,11 @@ MODELS_DIR = config.ROOT / "models"
 MODEL_NAME = "hey_jarvis"
 
 # Wake words accepted at the START of a transcript. Mis-hearings are only added when measured.
-WAKE_FORMS = ("jarvis", "జార్విస్", "జార్విస", "జార్వీస్", "जार्विस", "जारविस")
+WAKE_FORMS = ("jarvis",
+              # how Whisper writes the name when it hears other languages
+              "జార్విస్", "జార్విస", "జార్వీస్", "जार्विस", "जारविस", "जार्विज़", "ஜார்விஸ்", "ಜಾರ್ವಿಸ್", "ജാർവിസ്",
+              "জার্ভিস", "જાર્વિસ", "ਜਾਰਵਿਸ", "جارفيس", "جاروس", "جارویس", "джарвис", "ジャービス", "자비스",
+              "贾维斯", "賈維斯", "τζάρβις", "ג'רוויס", "จาร์วิส", "yarvis", "jarvís", "žarvis", "dżarwis")
 LEAD_IN = ("hey", "ok", "okay", "hi", "hello", "yo")
 # Mis-hearings MEASURED from Whisper base.en on the Indian-English `say` voice (Rishi), even with the
 # "Jarvis" initial prompt: "Jaramvis", "JARAMVIS", "Jara Mvis", "Jarim Vase", "Jara movies", "Hijaravas".
@@ -76,7 +80,7 @@ class WakeWord:
 
 
 # ------------------------------------------------------------------ transcript matching
-_TOK = re.compile(r"[A-Za-z0-9\u2019'\u0900-\u097F\u0C00-\u0C7F]+")
+_TOK = re.compile(r"[^\s,.!?;:\-\u2014\u3001\u3002\u0964\u061F\u060C\"()\[\]]+")
 
 
 def strip_wake(text: str, strict: bool = False) -> tuple[bool, str]:

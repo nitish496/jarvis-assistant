@@ -113,7 +113,25 @@ def _keys_send(inp: dict) -> bool:
     return not front or any(a in front for a in SENDING_APPS)
 
 
+async def paste_text(text: str) -> None:
+    """Put text into the field in front through the clipboard (works for every language and is
+    instant), then give the user's clipboard back."""
+    import asyncio
+    code, old = await registry.sh(["pbpaste"])
+    p = await asyncio.create_subprocess_exec("pbcopy", stdin=asyncio.subprocess.PIPE)
+    await p.communicate(str(text).encode())
+    code, out = await registry.osa('tell application "System Events" to keystroke "v" using {command down}')
+    await asyncio.sleep(0.35)
+    p = await asyncio.create_subprocess_exec("pbcopy", stdin=asyncio.subprocess.PIPE)
+    await p.communicate(old.encode())
+    if code != 0:
+        raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])
+
+
 async def type_text(text: str) -> str:
+    if len(text) > 60 or not text.isascii() or "\n" in text:
+        await paste_text(text)
+        return "Typed it."
     code, out = await registry.osa(f'tell application "System Events" to keystroke {aq(text)}', timeout=20)
     if code != 0:
         raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])

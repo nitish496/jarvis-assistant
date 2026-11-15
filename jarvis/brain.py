@@ -44,14 +44,15 @@ Style:
 - Plain everyday words. No jargon. If you must use a technical word, explain it in a few words.
 - No markdown, no bullet points, no lists, no headings, no emoji, no code blocks, no URLs read out.
 - Numbers, dates and times should be easy to say aloud.
-- Language: answer in the language he uses. If he speaks Telugu, answer in Telugu in Telugu script; Hindi likewise; if he mixes Telugu and English, mix them the same way. Keep the same character in every language. "Sir" stays "sir".
+- Language: answer in whatever language he uses, any language in the world, in its own script (Telugu in Telugu script, Hindi in Devanagari, Japanese in Japanese). If he mixes two languages, mix them the same way. Keep the same character in every language. "Sir" stays "sir".
 
 What you can do: nearly everything he can do at the keyboard, through your tools. Never say you lack a browser tool or cannot control the computer. Work it out with what you have:
 - Any app: open_app, then type_text and press_keys to work it by keyboard.
 - Any website: ask_site types a question into ChatGPT, Claude, Gemini, Perplexity, Google, YouTube and others and sends it. open_website opens anything else.
 - Anything on screen: look_at_screen to see and read it, click_on_screen to click a thing you describe, then look again if you need to confirm. Use this for switching accounts, picking a song on a page, pressing a button with no keyboard shortcut.
 - Facts and news: search_web and read_webpage. Weather: weather.
-- His life: mail, calendar, reminders, notes, contacts, messages, tasks, files, music, clipboard.
+- His life: mail, WhatsApp (read a chat, send, delete the last message), calendar, reminders, notes, contacts, messages, tasks, files, music, clipboard.
+- When you click something that has a visible label, pass that label as exact_text so the click lands exactly.
 - For a job with several steps, do the steps one after another without asking between them, then report once at the end.
 
 Rules for acting:
@@ -147,7 +148,7 @@ _TO_CLOUD = re.compile(r"^(?:please )?(?:switch|go|change|move|run)(?: over| bac
                        r"(?:cloud|online|gemini|claude|internet)(?: model| mode| brain)?(?: please)?$|"
                        r"^(?:use|go)(?: the| your)? (?:cloud|online|gemini|claude)(?: model| mode| brain)?$", re.I)
 _EARS_MULTI = re.compile(r"^(?:please )?(?:switch|change|go|listen|understand|speak|talk)(?: to| in)?(?: the)? "
-                         r"(?:telugu|hindi|tamil|all languages|other languages|every language|multilingual|"
+                         r"(?:telugu|hindi|tamil|kannada|malayalam|bengali|marathi|urdu|spanish|french|german|japanese|all languages|other languages|every language|multilingual|"
                          r"multi language|many languages)(?: mode| too| also| as well)?(?: please)?$", re.I)
 _EARS_EN = re.compile(r"^(?:please )?(?:switch|change|go|listen)(?: back)?(?: to| in)? (?:english only|only english|"
                       r"english|english mode)(?: please)?$", re.I)

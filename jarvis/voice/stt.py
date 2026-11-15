@@ -18,11 +18,14 @@ JUNK = {"you", "thank you.", "thanks for watching!", "bye.", ".", "thank you"}
 
 
 def multi_ready() -> bool:
-    """Is the many-languages model already on this Mac?"""
+    """Is the many-languages model fully on this Mac? (A half-finished download does not count.)"""
     try:
+        import os
+
         from huggingface_hub import snapshot_download
-        snapshot_download(config.WHISPER_MULTI, local_files_only=True)
-        return True
+        d = snapshot_download(config.WHISPER_MULTI, local_files_only=True)
+        return any(os.path.exists(os.path.join(d, f)) and os.path.getsize(os.path.join(d, f)) > 5e8
+                   for f in ("weights.safetensors", "weights.npz", "model.safetensors"))
     except Exception:
         return False
 
@@ -37,6 +40,7 @@ class STT:
         self.model = model or config.WHISPER_MODEL
         self._lock = threading.Lock()       # one transcription at a time (Metal)
         self.ready = False
+        self._big = None if not model else False   # is the big model on disk? (checked on first use)
         self.mode = "en"                    # "en" or "multi" (set by the voice controller)
 
     def warm_up(self) -> None:
@@ -50,7 +54,11 @@ class STT:
         a = audio_i16.astype(np.float32) / 32768.0
         with self._lock:
             multi = self.mode == "multi"
-            r = mlx_whisper.transcribe(a, path_or_hf_repo=config.WHISPER_MULTI if multi else self.model,
+            if self._big is None:
+                self._big = multi_ready()
+            # The big model hears accents far better than the small English one, so it is used for
+            # English as well whenever it is on this Mac. "multi" also lets it pick the language.
+            r = mlx_whisper.transcribe(a, path_or_hf_repo=config.WHISPER_MULTI if (multi or self._big) else self.model,
                                        language=None if multi else "en",
                                        condition_on_previous_text=False, temperature=0.0,
                                        no_speech_threshold=0.6, verbose=None, fp16=True,

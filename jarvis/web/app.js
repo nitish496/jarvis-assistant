@@ -8,7 +8,7 @@
     Apps: "Open and quit apps, open websites, type for you",
     Web: "Search and read the web, weather, type into ChatGPT and other sites",
     Mail: "Read the inbox, draft mail. Sending asks first",
-    Personal: "Calendar, reminders, notes, contacts, clipboard. Messages ask first",
+    Personal: "WhatsApp, calendar, reminders, notes, contacts. Sending and deleting ask first",
     Screen: "See the screen and click things on it",
     System: "Battery, memory, disk, time, mute",
     Tasks: "Add, list and tick off tasks",
@@ -217,6 +217,14 @@
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const BARS = 96, bars = new Float32Array(BARS), seed = Array.from({ length: BARS }, (_, i) => Math.sin(i * 12.9898) * 43758.5453 % 1);
     let W = 0, H = 0, dpr = 1, st = "idle", level = 0, target = 0, lastLevel = 0, spin = 0, t0 = performance.now(), energy = 0;
+    const col = [87, 207, 255];                               // colour now, eased towards the state's colour
+    const HIST = 180, hist = new Float32Array(HIST); let hi = 0;   // rolling loudness, drawn as a wave ring
+    const waves = [];                                          // shock rings: one on every state change and loud beat
+    const motes = Array.from({ length: 70 }, (_, i) => ({     // dust orbiting the core
+      a: (i * 2.399963) % (Math.PI * 2), r: 1.34 + ((i * 0.6180339) % 1) * .42, s: .05 + ((i * 0.7548776) % 1) * .22,
+      z: .6 + ((i * 0.5698402) % 1) * 1.2, k: (i * 0.4142135) % 1 }));
+    const blips = Array.from({ length: 36 }, () => 0);          // outer data segments that flicker
+    let beat = 0, sweep = 0;
     const P = {   // per state: accent rgb, ring speed, how lively the bars are when no loudness arrives
       idle: { c: [87, 207, 255], speed: .12, base: .04 },
       listening: { c: [120, 235, 255], speed: .3, base: .1 },
@@ -237,13 +245,17 @@
     }
     function frame(now) {
       const dt = Math.min(.05, (now - t0) / 1000); t0 = now;
-      const p = P[st] || P.idle, c = p.c, T = now / 1000;
+      const p = P[st] || P.idle, T = now / 1000;
+      for (let i = 0; i < 3; i++) col[i] += (p.c[i] - col[i]) * Math.min(1, dt * 5);
+      const c = [col[0] | 0, col[1] | 0, col[2] | 0];
       // loudness: real values from the backend while they arrive, otherwise a gentle synthetic pulse
       const fresh = now - lastLevel < 350;
       let want = fresh ? target : (st === "speaking" ? .35 + .3 * Math.abs(Math.sin(T * 7.3) * Math.sin(T * 3.1)) : p.base);
       level += (want - level) * Math.min(1, dt * (want > level ? 22 : 7));
       energy += (level - energy) * Math.min(1, dt * 3);
       spin += dt * p.speed * (1 + energy * 1.6);
+      hist[hi = (hi + 1) % HIST] = level;
+      if (level - energy > .22 && now - beat > 260) { beat = now; waves.push({ t: now, k: .5 }); }   // a loud word
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
       const R = Math.max(60, Math.min(W, H * .92) * .36);
       g.translate(W / 2, H * .43);
@@ -252,6 +264,45 @@
       const glow = g.createRadialGradient(0, 0, R * .1, 0, 0, R * 1.5);
       glow.addColorStop(0, rgba(c, .16 + level * .22)); glow.addColorStop(1, rgba(c, 0));
       g.fillStyle = glow; g.beginPath(); g.arc(0, 0, R * 1.5, 0, 7); g.fill();
+
+      // dust: slow orbit, pushed outward and brightened by the voice, pulled inward while listening
+      const pull = st === "listening" ? -.1 : 0;
+      for (const m of motes) {
+        m.a += dt * m.s * (1 + energy * 3) * (st === "thinking" ? 3.2 : 1);
+        const rr = R * (m.r + pull + level * .28 * m.k + .03 * Math.sin(T * 1.3 + m.k * 9));
+        const x = Math.cos(m.a) * rr, y = Math.sin(m.a) * rr;
+        g.fillStyle = rgba(c, (.18 + .5 * level + .25 * Math.abs(Math.sin(T * 2 + m.k * 20))) * (m.z > 1.2 ? 1 : .6));
+        g.beginPath(); g.arc(x, y, m.z, 0, 7); g.fill();
+        if (st === "thinking" || level > .4) {                    // short comet tails when things get busy
+          g.beginPath(); g.arc(0, 0, rr, m.a - .09 - level * .12, m.a); g.lineWidth = m.z * .8; g.strokeStyle = rgba(c, .16); g.stroke();
+        }
+      }
+
+      // shock rings
+      for (let i = waves.length - 1; i >= 0; i--) {
+        const w = waves[i], q = (now - w.t) / 900;
+        if (q >= 1) { waves.splice(i, 1); continue; }
+        arc(R * (.6 + q * 1.05), 0, 7, 2.2 * (1 - q), rgba(c, w.k * (1 - q)));
+      }
+
+      // radar sweep while thinking, a slow one when idle
+      sweep += dt * (st === "thinking" ? 2.6 : st === "idle" ? .35 : 0);
+      if (st === "thinking" || st === "idle") {
+        const n = 26, span = st === "thinking" ? 1.5 : .8;
+        for (let i = 0; i < n; i++) {
+          const a0 = sweep - (i / n) * span;
+          g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R * 1.2, a0 - span / n, a0); g.closePath();
+          g.fillStyle = rgba(c, (st === "thinking" ? .1 : .035) * (1 - i / n)); g.fill();
+        }
+      }
+
+      // outer data segments: flicker at random, all light up with the voice
+      for (let i = 0; i < blips.length; i++) {
+        if (Math.random() < dt * (.5 + energy * 9 + (st === "thinking" ? 4 : 0))) blips[i] = 1;
+        blips[i] = Math.max(0, blips[i] - dt * 2.2);
+        const a = (i / blips.length) * Math.PI * 2 - spin * .18;
+        arc(R * 1.36, a + .02, a + (Math.PI * 2) / blips.length - .02, 3, rgba(c, .06 + blips[i] * .7));
+      }
 
       // outer scale: 120 ticks, every fifth longer, drifting slowly
       g.save(); g.rotate(spin * .25);
@@ -282,6 +333,22 @@
       }
       arc(R * .58, 0, 7, 1, rgba(c, .5));
 
+      // wave ring: the last three seconds of loudness wrapped around the core, like a scope trace
+      g.beginPath();
+      for (let i = 0; i <= HIST; i++) {
+        const v = hist[(hi + 1 + (i % HIST)) % HIST], a = (i / HIST) * Math.PI * 2 + spin * .4;
+        const r = R * (.99 + v * .11 * (i % 2 ? 1 : -1));
+        i ? g.lineTo(Math.cos(a) * r, Math.sin(a) * r) : g.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.closePath(); g.lineWidth = 1; g.strokeStyle = rgba(c, .25 + level * .6); g.stroke();
+
+      // two triangles turning against each other inside the core
+      for (const [dir, rad, al] of [[1, .5, .5], [-1, .42, .3]]) {
+        g.save(); g.rotate(dir * spin * (1.1 + (st === "thinking" ? 2 : 0))); g.beginPath();
+        for (let k = 0; k < 3; k++) { const a = (k / 3) * Math.PI * 2 - Math.PI / 2, r = R * (rad + level * .05); k ? g.lineTo(Math.cos(a) * r, Math.sin(a) * r) : g.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+        g.closePath(); g.lineWidth = 1; g.strokeStyle = rgba(c, al + level * .4); g.stroke(); g.restore();
+      }
+
       // inner core: breathing disc, sweep line while working
       const breathe = st === "idle" || st === "waiting_permission" ? .03 * Math.sin(T * 1.6) : 0;
       const rc = R * (.34 + level * .1 + breathe);
@@ -291,14 +358,28 @@
       arc(R * .46, 0, 7, 1, rgba(c, .3));
       ring(R * .46, 6, .7, spin * 2.2, 2.5, rgba(c, .8));
       if (st === "thinking") { g.save(); g.rotate(T * 3.2); arc(R * .52, 0, 1.1, 3, rgba([235, 250, 255], .9)); g.restore(); }
-      if (st === "listening") arc(R * (.62 + ((T * .9) % 1) * .5), 0, 7, 1.5, rgba(c, .5 * (1 - ((T * .9) % 1))));
+      if (st === "listening") for (let k = 0; k < 3; k++) {       // rings closing in: it is taking your voice in
+        const q = ((T * .8) + k / 3) % 1;
+        arc(R * (1.2 - q * .6), 0, 7, 1.5, rgba(c, .55 * q * (1 - q) * 3));
+      }
+      if (st === "waiting_permission") {                           // slow amber pulse and a broken ring
+        const q = .5 + .5 * Math.sin(T * 3);
+        ring(R * 1.2, 8, .25, T * .4, 3, rgba(c, .25 + q * .55));
+      }
+      // bright sparks riding the two fast arcs
+      for (const [r, sp] of [[1.12, .9], [.93, -1.4]]) {
+        const a = spin * sp, x = Math.cos(a) * R * r, y = Math.sin(a) * R * r;
+        const sg = g.createRadialGradient(x, y, 0, x, y, R * .06);
+        sg.addColorStop(0, rgba([235, 250, 255], .9)); sg.addColorStop(1, rgba(c, 0));
+        g.fillStyle = sg; g.beginPath(); g.arc(x, y, R * .06, 0, 7); g.fill();
+      }
 
       if (!still) requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
     if (still) setInterval(() => requestAnimationFrame(frame), 250);
     return {
-      setState(s) { st = s; if (s !== "speaking" && s !== "listening") target = 0; },
+      setState(s) { if (s !== st) waves.push({ t: performance.now(), k: .9 }); st = s; if (s !== "speaking" && s !== "listening") target = 0; },
       push(v) { target = Math.max(0, Math.min(1, v)); lastLevel = performance.now(); },
     };
   })();
