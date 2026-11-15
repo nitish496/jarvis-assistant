@@ -28,16 +28,46 @@ LOCAL_PROMPT = """You are the user's personal AI, in the manner of a brilliant, 
 - Never invent a tool result. Never write a tool call or JSON as text. Never claim you did something unless a tool result says so.
 - If a tool fails, say so in a few words. Do not guess.
 - Answer in the language he uses.
+- "Remind me" with a time is add_reminder; add_task is only for his task list. Closing an app is quit_app.
+- For a time in a tool call write "today 18:00", "tomorrow 09:00" or YYYY-MM-DD HH:MM.
+- The earlier turns in this conversation show the right manner. Match them.
 """
+ROUTE_PROMPT = """Decide what a voice assistant on a Mac must do with the user's message. Reply with one word.
+ACT = it needs an action on the computer (open, close, play, type, send, remind, save, set, click) or live or personal information (weather, news, mail, calendar, reminders, notes, files, the screen, battery, the time, prices, scores, anything recent).
+TALK = it can be answered from general knowledge or is conversation: greetings, thanks, jokes, opinions, advice, explanations, definitions, sums, questions about the assistant itself.
+
+good morning -> TALK
+open spotify -> ACT
+what is an api -> TALK
+what's the weather in delhi -> ACT
+i am bored -> TALK
+do i have new mail -> ACT
+what is 18 times 12 -> TALK
+remind me to call mom at six -> ACT
+explain how a for loop works -> TALK
+who won the match yesterday -> ACT
+i think i will skip breakfast to code more -> TALK
+what time is it -> ACT
+you are pretty smart -> TALK
+brief me -> ACT"""
+THINK_PROMPT = """You are planning for a voice assistant that controls a Mac. Do not answer the user. In at most three short lines write: 1) what he really wants, 2) which actions or lookups are needed and in what order (or "none, just answer"), 3) one better way if there is one. Be brief."""
+_BIG = ("and then", "after that", "step by step", "plan", "compare", "figure out", "research", "organise",
+        "organize", "summarise", "summarize", "explain why", "help me", "what should i", "how should i")
 ALWAYS = ("get_time", "open_app", "open_website", "search_web")
 MAX_LOCAL_TOOLS = 12
 _STOPWORDS = set("the a an to of in on for and or is are my me i you it this that what please can could do "
                  "with at from by be was will would have has".split())
 
 
+_ALSO = {"close": "quit", "exit": "quit", "remind": "reminder", "silence": "mute", "quiet": "volume",
+         "louder": "volume", "email": "mail", "emails": "mail", "inbox": "mail", "song": "play", "battery": "stats",
+         "schedule": "calendar", "meeting": "calendar", "text": "message", "headlines": "news", "google": "search"}
+
+
 def _words(text: str) -> set[str]:
     import re
-    return {w for w in re.findall(r"[a-z]{3,}", text.lower()) if w not in _STOPWORDS}
+    found = {w for w in re.findall(r"[a-z]{3,}", text.lower()) if w not in _STOPWORDS}
+    return found | {_ALSO[w] for w in found if w in _ALSO}
 
 
 def pick_tools(text: str, tools: list[dict]) -> list[dict]:
@@ -102,7 +132,29 @@ def ollama_ready() -> tuple[bool, str]:
 
 
 class OllamaBrain(Brain):
+    _act = True          # does the request in hand need tools at all?
+
+    async def _route(self) -> None:
+        """Talk or act? A small model that is handed tools will use one even for "good morning".
+        So it is asked first, in one word, and plain talk is answered with no tools on the table."""
+        import aiohttp
+        self._act = True
+        body = {"model": model_name(), "stream": False, "keep_alive": "30m",
+                "messages": [{"role": "system", "content": ROUTE_PROMPT},
+                             {"role": "user", "content": self._last_user()[:400] + " ->"}],
+                "options": {"num_ctx": config.OLLAMA_CTX, "temperature": 0, "num_predict": 3}}   # same size: no reload
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15, sock_connect=3)) as s:
+                async with s.post(config.OLLAMA_URL + "/api/chat", json=body) as r:
+                    if r.status == 200:
+                        word = ((await r.json()).get("message") or {}).get("content", "")
+                        self._act = "TALK" not in word.upper()
+        except Exception:
+            pass                                     # unsure: keep the tools
+
     def _tools(self) -> list[dict]:
+        if not self._act:
+            return []
         return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
                                                   "parameters": t["input_schema"]}}
                 for t in pick_tools(self._last_user(), self._params())]
@@ -113,17 +165,64 @@ class OllamaBrain(Brain):
                 return m["content"]
         return ""
 
+    examples = True      # show the worked examples (off only to measure what they add)
+    _notes = ""          # private plan for the request in hand
+
     def _system(self) -> str:
+        return LOCAL_PROMPT
+
+    def _now(self) -> str:
+        """What changes from minute to minute. Kept out of the system prompt and placed after the
+        examples, so the long unchanging start of every request stays cached inside Ollama."""
         import datetime
 
         from . import memory
         facts = memory.facts()
-        out = LOCAL_PROMPT + f"\nIt is {datetime.datetime.now().strftime('%A, %H:%M')}.\n"
+        out = f"It is {datetime.datetime.now().strftime('%A %d %B %Y, %H:%M')}."
         if facts:
-            out += "What you know about him: " + " ".join(facts[:8]) + "\n"
-        return out + self.role_note
+            out += " What you know about him: " + " ".join(facts[:8])
+        if self._notes:
+            out += "\nYour private plan for his next request (do not read it out):\n" + self._notes
+        return out + ("\n" + self.role_note if self.role_note else "")
+
+    def _messages(self) -> list[dict]:
+        from .local_examples import EXAMPLES  # noqa: I001
+        history = list(self.history)
+        cut = max((i for i, m in enumerate(history) if m.get("role") == "user"), default=0)
+        return ([{"role": "system", "content": self._system()}] + (EXAMPLES if self.examples else [])
+                + history[:cut] + [{"role": "system", "content": self._now()}] + history[cut:])
+
+    async def _think(self) -> None:
+        """Plan first, on big requests only: a short private pass before the real reply. Small
+        models act much better on a plan they wrote down than on one they had to hold in mind."""
+        self._notes = ""
+        ask = self._last_user()
+        low = ask.lower()
+        if len(low.split()) < 16 and not any(k in low for k in _BIG):
+            return
+        import aiohttp
+        names = ", ".join(t["function"]["name"] for t in self._tools())
+        body = {"model": model_name(), "stream": False, "keep_alive": "30m",
+                "messages": [{"role": "system", "content": THINK_PROMPT + "\nActions available: " + names},
+                             {"role": "user", "content": ask}],
+                "options": {"num_ctx": config.OLLAMA_CTX, "temperature": 0.2, "num_predict": 110}}
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25, sock_connect=3)) as s:
+                async with s.post(config.OLLAMA_URL + "/api/chat", json=body) as r:
+                    if r.status == 200:
+                        self._notes = ((await r.json()).get("message") or {}).get("content", "").strip()[:600]
+        except Exception:
+            pass                                     # no plan is fine: answer without one
+        if self._notes and not self.quiet:
+            hub.activity("Planned: " + " ".join(self._notes.split())[:140], "info")
 
     async def _loop(self) -> None:
+        self._state("thinking")
+        await self._route()
+        if self._act:
+            await self._think()
+        else:
+            self._notes = ""
         for _ in range(MAX_STEPS):
             self._state("thinking")
             text, calls = await self._stream_once()
@@ -150,7 +249,7 @@ class OllamaBrain(Brain):
     async def _stream_once(self) -> tuple[str, list]:
         import aiohttp
         body = {"model": model_name(), "stream": True, "keep_alive": "30m",
-                "messages": [{"role": "system", "content": self._system()}] + list(self.history),
+                "messages": self._messages(),
                 "tools": self._tools(), "options": {"num_ctx": config.OLLAMA_CTX, "temperature": 0.3}}
         chunker = SentenceChunker()
         round_text, calls, leaked = "", [], False

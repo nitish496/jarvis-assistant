@@ -188,3 +188,10 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 .attach-menu button:last-child { border-bottom: 0; }
 .attach-menu button:hover { background: var(--acc); color: #02121c; }
 .pane.drop { outline: 1px dashed var(--acc); outline-offset: -4px; }
+
+/* Chat text can be selected and copied; each message also has its own copy button. */
+.log, .msg .body, .feed .t, .tasks .title { -webkit-user-select: text; user-select: text; cursor: text; }
+::selection { background: rgba(60, 200, 255, .35); color: #fff; }
+.msg .copy { margin-left: auto; background: none; border: 0; padding: 0; color: var(--dim); font: inherit; letter-spacing: inherit; cursor: pointer; opacity: 0; transition: opacity .15s; -webkit-user-select: none; user-select: none; }
+.msg:hover .copy, .msg .copy:focus-visible { opacity: 1; }
+.msg .copy:hover { color: var(--acc); }

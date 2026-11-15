@@ -77,6 +77,14 @@
 
   // ---------------------------------------------------------------- chat
   const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  function copyText(text, btn) {
+    const done = () => { btn.textContent = "COPIED"; setTimeout(() => { btn.textContent = "COPY"; }, 1200); };
+    const old = () => {                           // for windows where the clipboard API is not allowed
+      const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+      document.body.appendChild(t); t.select(); try { document.execCommand("copy"); done(); } catch (_) {} t.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, old); else old();
+  }
   function addMessage(role, text, source, final) {
     const log = $("log"); const empty = log.querySelector(".empty"); if (empty) empty.remove();
     const mine = role === "user";
@@ -87,7 +95,8 @@
       const d = document.createElement("div");
       d.className = `msg ${mine ? "you" : "jarvis"}${final ? "" : " live"}`;
       const via = mine && source && source !== "typed" ? ` · ${source === "hotkey" ? "PUSH TO TALK" : "VOICE"}` : "";
-      d.innerHTML = `<div class="who">${mine ? "YOU" : "JARVIS"}${via}</div><div class="body">${esc(text)}</div>`;
+      d.innerHTML = `<div class="who">${mine ? "YOU" : "JARVIS"}${via}<button class="copy" type="button" title="Copy this message">COPY</button></div><div class="body">${esc(text)}</div>`;
+      d.querySelector(".copy").onclick = (e) => copyText(d.querySelector(".body").textContent, e.target);
       log.appendChild(d); if (!mine && !final) liveMsg = d;
       while (log.children.length > 200) log.firstChild.remove();
     }

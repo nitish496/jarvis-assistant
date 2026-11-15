@@ -20,7 +20,8 @@ class OpenAIBrain(Brain):
         p = config.OPENAI_PROVIDERS.get(provider, ("", "", "", ()))
         self.provider = provider
         self.base = (base or p[0]).rstrip("/")
-        self.key = key or (os.getenv(p[1], "") if p[1] else "")
+        self.keys = [key] if key else config.keys(provider)
+        self.key = self.keys[0] if self.keys else ""
         self.model = model or p[2]
         self.prefs = p[3]
         self._checked = False
@@ -69,7 +70,7 @@ class OpenAIBrain(Brain):
             self._safe_len = len(self.history)
         hub.activity("Stopped after too many steps", "warn")
 
-    async def _stream_once(self, retried: bool = False) -> tuple[str, list]:
+    async def _stream_once(self, retried: bool = False, tries: int = 0) -> tuple[str, list]:
         import aiohttp
         body = {"model": self.model, "stream": True, "temperature": 0.6,
                 "messages": [{"role": "system", "content": self._system()}] + list(self.history)}
@@ -85,8 +86,12 @@ class OpenAIBrain(Brain):
                     err = (await r.text())[:300]
                     if "model" in err.lower():
                         await self._pick_model(s)
-                        return await self._stream_once(retried=True)
+                        return await self._stream_once(True, tries)
                     raise RuntimeError(f"{self.provider} {r.status}: {err}")
+                if r.status in (429, 500, 502, 503) and len(self.keys) > 1 and tries < len(self.keys) - 1:
+                    self.key = self.keys[(self.keys.index(self.key) + 1) % len(self.keys)]
+                    hub.activity(f"{self.provider} busy ({r.status}), switching key", "warn")
+                    return await self._stream_once(retried, tries + 1)
                 if r.status != 200:
                     raise RuntimeError(f"{self.provider} {r.status}: {(await r.text())[:200]}")
                 async for raw in r.content:

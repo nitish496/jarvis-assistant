@@ -28,11 +28,21 @@ class GeminiBrain(Brain):
 
             from google import genai
             from google.genai import types
-            key = os.getenv("GEMINI_API_KEY", "")
-            if not key:
+            keys = config.keys("gemini")
+            if not keys:
                 raise _MissingKey()
-            self._client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=12000))
+            self._key_n = getattr(self, "_key_n", 0) % len(keys)
+            self._client = genai.Client(api_key=keys[self._key_n], http_options=types.HttpOptions(timeout=12000))
         return self._client
+
+    def _next_key(self) -> bool:
+        """Busy or out of quota: move to the next Gemini key, if there is more than one."""
+        n = len(config.keys("gemini"))
+        if n < 2:
+            return False
+        self._key_n = (getattr(self, "_key_n", 0) + 1) % n
+        self._client = None
+        return True
 
     # ---------------------------------------------------------------- request
     def _contents(self) -> list:
@@ -129,7 +139,7 @@ class GeminiBrain(Brain):
         for n, model in enumerate(models):
             started = False
             try:
-                stream = await client.aio.models.generate_content_stream(
+                stream = await self._get_client().aio.models.generate_content_stream(
                     model=model, contents=self._contents(), config=self._gen_config())
                 async for chunk in stream:
                     started = True
@@ -144,6 +154,9 @@ class GeminiBrain(Brain):
                 if started or not retryable:
                     raise
                 last = e
+                if self._next_key():
+                    hub.activity(f"Model busy ({code or type(e).__name__}), switching to key {self._key_n + 1}", "warn")
+                    continue
                 if n >= 1:                            # busy so far: wait a little longer each time
                     await asyncio.sleep(min(4.0, 1.0 + n * 0.6))
                 hub.activity(f"Model busy ({code or type(e).__name__}), trying again", "warn")

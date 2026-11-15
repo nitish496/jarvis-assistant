@@ -74,3 +74,39 @@ def test_risky_clicks_ask_and_plain_ones_do_not():
     assert t.must_ask({"target": "the Send button"}) and t.must_ask({"target": "Pay now"})
     assert not t.must_ask({"target": "the student account in the list"})
     assert registry.REGISTRY["send_message"].must_ask({}) and not registry.REGISTRY["ask_site"].must_ask({})
+
+
+def test_numbered_keys(monkeypatch):
+    from jarvis import config
+    for n in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3"):
+        monkeypatch.delenv(n, raising=False)
+    assert config.keys("gemini") == []
+    monkeypatch.setenv("GEMINI_API_KEY", "a")
+    monkeypatch.setenv("GEMINI_API_KEY_3", "c")
+    monkeypatch.setenv("GEMINI_API_KEY_2", "a")          # a repeat is counted once
+    assert config.keys("gemini") == ["a", "c"]
+
+
+def test_local_talk_gets_no_tools_and_examples_are_valid():
+    import jarvis.tools  # noqa: F401
+    from jarvis.local_examples import EXAMPLES
+    from jarvis.ollama_brain import OllamaBrain
+    from jarvis.tools import registry
+    b = OllamaBrain()
+    b.history = [{"role": "user", "content": "open safari"}]
+    assert any(t["function"]["name"] == "open_app" for t in b._tools())
+    b._act = False
+    assert b._tools() == []
+    msgs = b._messages()
+    assert msgs[0]["role"] == "system" and msgs[-1]["content"] == "open safari" and msgs[-2]["role"] == "system"
+    for m in EXAMPLES:
+        for c in m.get("tool_calls", []):
+            f = c["function"]
+            assert f["name"] in registry.REGISTRY
+            assert set(f["arguments"]) <= set(registry.REGISTRY[f["name"]].input_schema["properties"])
+
+
+def test_spoken_times():
+    from jarvis.tools.personal import _parse
+    assert (_parse("today 18:00").hour, _parse("6 pm").hour, _parse("tomorrow 9 am").hour) == (18, 18, 9)
+    assert _parse("2026-11-20 07:30").minute == 30

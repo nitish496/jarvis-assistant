@@ -27,6 +27,17 @@ def _parse(when: str) -> dt.datetime:
         return today
     if low == "tomorrow":
         return (today + dt.timedelta(days=1)).replace(hour=9, minute=0)
+    import re
+    m = re.fullmatch(r"(today|tomorrow|tonight)?\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", low)
+    if m and (m.group(1) or m.group(3) or m.group(4)):          # "today 18:00", "tomorrow 9 am", "6 pm"
+        hour, minute = int(m.group(2)), int(m.group(3) or 0)
+        if m.group(4) == "pm" and hour < 12 or m.group(1) == "tonight" and hour < 12 and not m.group(4):
+            hour += 12
+        if m.group(4) == "am" and hour == 12:
+            hour = 0
+        if hour < 24 and minute < 60:
+            d = today.replace(hour=hour, minute=minute)
+            return d + dt.timedelta(days=1) if m.group(1) == "tomorrow" else d
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
         try:
             d = dt.datetime.strptime(when, fmt)

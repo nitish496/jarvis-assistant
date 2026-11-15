@@ -77,7 +77,8 @@ def main() -> int:
         return 0
     PID_FILE.write_text(str(os.getpid()))
     try:
-        webview.create_window("Jarvis", url, width=1200, height=800, background_color="#05080f")
+        webview.create_window("Jarvis", url, width=1200, height=800, background_color="#05080f",
+                              text_select=True)      # off by default: nothing could be selected or copied
         webview.start()
     finally:
         try:

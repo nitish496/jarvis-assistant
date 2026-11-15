@@ -58,6 +58,19 @@ OPENAI_PROVIDERS = {
 }
 
 
+_KEY_NAMES = {"gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY"}
+
+
+def keys(provider: str) -> list[str]:
+    """Every key held for a server: NAME, then NAME_2, NAME_3 ... up to NAME_9. With more than
+    one, a busy or used-up key hands over to the next, so the same server can keep answering."""
+    name = OPENAI_PROVIDERS[provider][1] if provider in OPENAI_PROVIDERS else _KEY_NAMES.get(provider, "")
+    if not name:
+        return []
+    found = [os.getenv(name, "")] + [os.getenv(f"{name}_{n}", "") for n in range(2, 10)]
+    return list(dict.fromkeys(k.strip() for k in found if k.strip()))
+
+
 def has_key(provider: str) -> bool:
     if provider in OPENAI_PROVIDERS:
         return bool(os.getenv(OPENAI_PROVIDERS[provider][1]))
