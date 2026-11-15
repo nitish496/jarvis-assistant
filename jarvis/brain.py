@@ -15,7 +15,7 @@ from jarvis.tools import music  # also registers every tool via jarvis.tools.__i
 
 MISSING_KEY = "I need an Anthropic API key. Add it to the dot env file in the project folder."
 MAX_TOKENS = 8192
-MAX_STEPS = 10
+MAX_STEPS = 18
 HISTORY_LIMIT = 30
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
@@ -51,9 +51,22 @@ What you can do: nearly everything he can do at the keyboard, through your tools
 - Any website: ask_site types a question into ChatGPT, Claude, Gemini, Perplexity, Google, YouTube and others and sends it. open_website opens anything else.
 - Anything on screen: look_at_screen to see and read it, click_on_screen to click a thing you describe, then look again if you need to confirm. Use this for switching accounts, picking a song on a page, pressing a button with no keyboard shortcut.
 - Facts and news: search_web and read_webpage. Weather: weather.
-- His life: mail, WhatsApp (read a chat, send, delete the last message), calendar, reminders, notes, contacts, messages, tasks, files, music, clipboard.
+- His life: mail, WhatsApp (read a chat, send a message, delete a message you sent by its text; "myself" is his own chat), calendar, reminders, notes, contacts, messages, tasks, files, music, clipboard.
 - When you click something that has a visible label, pass that label as exact_text so the click lands exactly.
 - For a job with several steps, do the steps one after another without asking between them, then report once at the end.
+
+Big jobs: plan, then work.
+- If a request needs more than about three steps, or you are not sure how to do it, first call make_plan with the goal and the steps. Then carry the plan out step by step without stopping to ask, and adjust it if a step fails.
+- You have helpers. delegate hands one or more self-contained jobs to sub-agents that work at the same time and report back to you: research on several things at once, reading several pages or files, comparing options, drafting something long, checking your own work. Give each a complete brief (what to find or do, and what to report). Use them whenever a job splits into independent parts or needs deeper thought than a quick answer.
+- When the work is done, give him the result first, in a sentence or two, then anything he must decide. Long written results go on the clipboard or into a note or a file, not into speech.
+
+Attachments:
+- When his message ends with [Attached: ...], those are files or folders he attached, given as full paths. Look at them before answering: read_text_file for text and code, list_folder for a folder, view_file for images, PDFs, video and audio (ask it exactly what you need to know).
+
+Briefings and news:
+- "Brief me", "what's new", "what's my day", "catch me up": call daily_briefing, then tell it like a good aide would, in under about a hundred and twenty words: the day and weather, what is on his calendar and due in his tasks, mail in one line, two or three world headlines, two or three AI headlines (new models, launches), and end with what you would do first if you were him.
+- For news on one subject, use news with that topic. Say what happened, not the headline word for word, and never read out links.
+- set_timer for "remind me in ten minutes" and the like: you will speak up when it ends.
 
 Rules for acting:
 - Never say you did something unless a tool result confirms it. If a step fails, say what failed and try another way before giving up.
@@ -84,6 +97,11 @@ def system_prompt() -> str:
     part = ("the small hours of the night" if now.hour < 5 else "morning" if now.hour < 12 else
             "afternoon" if now.hour < 17 else "evening" if now.hour < 22 else "late at night")
     out = SYSTEM_PROMPT + f"\nRight now it is {now.strftime('%A')}, {part}.\n"
+    from jarvis import skills
+    sk = skills.menu()
+    if sk:
+        out += ("\nSkills (written methods). When a request matches one, call use_skill with its name first, then "
+                "follow it:\n" + sk + "\n")
     facts = memory.facts()
     if facts:
         out += "\nWhat you know about the user (use it, do not recite it):\n" + "\n".join(f"- {f}" for f in facts) + "\n"
@@ -169,6 +187,24 @@ class Brain:
         self._parts: list[str] = []         # reply text of the current command
         self._said = ""                     # same, as one string, for partial transcript events
         self.failover = False               # True = on a model failure, hand over to the next server
+        self.quiet = False                  # True = a sub-agent: works silently, nothing spoken or shown
+        self.role_note = ""                 # extra instructions added to the system prompt
+        self.skip_tools: tuple = ()         # tool names this brain may not use
+
+    # ---------------------------------------------------------------- dashboard and prompt hooks
+    def _state(self, state: str, detail: str = "") -> None:
+        if not self.quiet:
+            hub.set_state(state, detail)
+
+    def _partial(self) -> None:
+        if not self.quiet:
+            hub.say("jarvis", self._said.strip(), final=False)
+
+    def _system(self) -> str:
+        return system_prompt() + self.role_note
+
+    def _params(self) -> list[dict]:
+        return [t for t in registry.tool_params() if t["name"] not in self.skip_tools]
 
     # ---------------------------------------------------------------- wiring
     def attach(self) -> None:
@@ -190,7 +226,7 @@ class Brain:
         return config.MODEL.startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
 
     def _tool_list(self) -> list[dict]:
-        tools = [dict(t) for t in registry.tool_params()]
+        tools = [dict(t) for t in self._params()]
         if hub.capabilities.get("Web", True):
             tools.append(dict(WEB_SEARCH))
         if tools:
@@ -201,7 +237,7 @@ class Brain:
         kw: dict = dict(
             model=config.MODEL,
             max_tokens=MAX_TOKENS,
-            system=[{"type": "text", "text": system_prompt(), "cache_control": {"type": "ephemeral"}}],
+            system=[{"type": "text", "text": self._system(), "cache_control": {"type": "ephemeral"}}],
             messages=list(self.history),
             output_config={"effort": config.EFFORT},
         )
@@ -224,7 +260,7 @@ class Brain:
 
     def _finish_reply(self) -> None:
         full = " ".join(p.strip() for p in self._parts if p.strip())
-        if full:
+        if full and not self.quiet:
             hub.say("jarvis", full)
 
     @staticmethod
@@ -238,8 +274,11 @@ class Brain:
 
     async def _reply_short(self, text: str) -> None:
         """A canned reply (fast path, errors): speak it and add it to the transcript."""
+        if self.quiet:
+            self._parts.append(text)
+            return
         text = self._sir(text)
-        hub.set_state("speaking")
+        self._state("speaking")
         self._say_chunk(text, raw=(text == MISSING_KEY))   # the one canned line that names the folder
         hub.say("jarvis", text)
 
@@ -253,8 +292,8 @@ class Brain:
                 return
             await self._chat(text)
         finally:
-            if hub.state != "idle":
-                hub.set_state("idle")
+            if hub.state != "idle" and not self.quiet:
+                self._state("idle")
 
     async def _fast_path(self, text: str) -> bool:
         n = _norm(text)
@@ -291,7 +330,7 @@ class Brain:
         self._safe_len = start
         self._parts, self._said = [], ""
         self.history.append({"role": "user", "content": text})
-        hub.set_state("thinking")
+        self._state("thinking")
         try:
             await self._loop()
         except asyncio.CancelledError:
@@ -334,7 +373,7 @@ class Brain:
 
     async def _loop(self) -> None:
         for _ in range(MAX_STEPS):
-            hub.set_state("thinking")
+            self._state("thinking")
             final = await self._stream_once()
             stop = getattr(final, "stop_reason", None)
             if stop == "refusal":
@@ -379,10 +418,10 @@ class Brain:
                 if not delta:
                     continue
                 if hub.state != "speaking":
-                    hub.set_state("speaking")
+                    self._state("speaking")
                 round_text += delta
                 self._said += delta
-                hub.say("jarvis", self._said.strip(), final=False)
+                self._partial()
                 for sent in chunker.feed(delta):
                     self._say_chunk(sent)
             final = await stream.get_final_message()
@@ -477,7 +516,15 @@ class BrainHost:
         for b in self._brains.values():
             b.speak = fn
 
+    def spawn(self, note: str) -> "Brain":
+        """A silent sub-agent on the server in use now. It uses the stronger model where there is one."""
+        b = make_brain(self.active)
+        b.quiet, b.role_note, b.skip_tools = True, note, ("delegate", "make_plan", "daily_briefing", "set_timer")
+        b.smart = True
+        return b
+
     def attach(self) -> None:
+        hub.spawn_agent = self.spawn
         hub.set_command_handler(self.handle)
         hub.set_provider_handler(self.switch, self.mode, self.label())
 

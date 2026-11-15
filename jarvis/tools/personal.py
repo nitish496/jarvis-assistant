@@ -51,6 +51,10 @@ async def calendar_events(day: str = "today", days: int = 1, include_holidays: b
     start = _parse(day).replace(hour=0, minute=0)
     end = start + dt.timedelta(days=max(1, min(14, int(days or 1))))
     code, names = await registry.osa('tell application "Calendar" to get name of calendars', timeout=20)
+    if code != 0 and "-600" in names:               # Calendar is closed: open it quietly in the background
+        await registry.sh(["open", "-gja", "Calendar"])
+        await asyncio.sleep(3.0)
+        code, names = await registry.osa('tell application "Calendar" to get name of calendars', timeout=20)
     if code != 0:
         raise _fail("Calendar", names)
     cals = [n.strip() for n in names.split(",") if n.strip()]

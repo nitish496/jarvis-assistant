@@ -185,6 +185,12 @@ class VoiceController:
                 pass
 
     def _on_event(self, ev: dict) -> None:           # runs on the hub loop
+        if ev.get("type") == "announce":                 # a timer or other unprompted line: say it aloud
+            try:
+                self.speaker.speak(str(ev.get("text", "")))
+            except Exception:
+                pass
+            return
         if ev.get("type") == "ptt":
             self.ptt_down() if ev.get("down") else self.ptt_up()
 

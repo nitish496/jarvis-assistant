@@ -37,6 +37,7 @@ PROVIDER = os.getenv("JARVIS_PROVIDER", "").lower() or (
 # Measured on this key (4 calls each): gemini-3.5-flash-lite answered every time in 0.5-1.0 s; the
 # other models mostly returned 503/504 "overloaded". The backups are tried only if the first fails.
 GEMINI_MODEL = os.getenv("JARVIS_GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_SMART = os.getenv("JARVIS_GEMINI_SMART", "gemini-3.6-flash")     # for sub-agents and deep work
 GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.1-flash-lite,gemini-3.6-flash").split(",") if m]
 # gemini-3.5-flash-lite rejects a zero thinking budget (400), so thinking is left at the model default
 # unless JARVIS_GEMINI_THINKING=off is set for a model that accepts it.

@@ -138,6 +138,16 @@ class JarvisApp:
                 return
         except Exception:
             pass
+        # The full briefing (calendar, mail, weather, world and AI news) comes from the model.
+        # If that is not possible, fall back to the short offline one built from the task list.
+        if self.brain is not None and not os.getenv("JARVIS_SHORT_BRIEF"):
+            try:
+                marker.write_text(str(time.time()))
+                hub.activity("Daily briefing")
+                await self.brain.handle("Give me my daily briefing.", "system")
+                return
+            except Exception as e:
+                log.error("full briefing failed, using the short one: %r", e)
         try:
             text = await morning_brief()
         except Exception as e:

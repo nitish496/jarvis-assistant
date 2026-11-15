@@ -62,9 +62,16 @@
     </nav>
     <section class="panel grow pane" id="pane-chat">
       <div class="log" id="log"></div>
+      <div class="chips" id="chips"></div>
+      <div class="attach-menu" id="attach-menu" hidden>
+        <button type="button" data-pick="files">FILES, PHOTOS, VIDEOS, DOCUMENTS</button>
+        <button type="button" data-pick="folder">A FOLDER</button>
+        <button type="button" data-pick="upload">UPLOAD FROM THIS WINDOW</button>
+      </div>
+      <input type="file" id="filein" multiple hidden>
       <form id="say" class="entry" autocomplete="off">
-        <span class="prompt">›</span>
-        <input id="text" placeholder="Type to Jarvis" aria-label="Message">
+        <button class="btn plus" type="button" id="attach" title="Attach files, folders, photos, videos, documents (or drop them here)">+</button>
+        <input id="text" placeholder="Type to Jarvis, or drop files here" aria-label="Message">
         <button class="btn" type="submit">SEND</button>
       </form>
     </section>

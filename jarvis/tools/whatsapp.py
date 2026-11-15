@@ -16,6 +16,7 @@ from jarvis.tools.registry import Tool, ToolError, register, schema
 
 S = {"type": "string"}
 APP = "WhatsApp"
+SELF = ("me", "myself", "you", "self", "my own chat", "message yourself")
 
 
 async def _is_front() -> bool:
@@ -47,6 +48,25 @@ async def _paste(text: str) -> None:
     await paste_text(text)
 
 
+async def _window() -> tuple[float, float, float, float]:
+    code, out = await registry.osa('tell application "System Events" to tell process "WhatsApp" to get '
+                                   '{position, size} of front window')
+    n = [float(v) for v in re.findall(r"-?\d+", out)]
+    if code != 0 or len(n) < 4:
+        raise ToolError("I could not find the WhatsApp window.")
+    return n[0], n[1], n[2], n[3]
+
+
+async def _click_words(words: str, right: bool = False, last: bool = False, below: float = 0.0) -> bool:
+    """Click some words inside the WhatsApp window, found by reading the screen. False if not there."""
+    await _guard()
+    hit = await screen.find_text(words, region=await _window(), last=last, below=below)
+    if not hit:
+        return False
+    await asyncio.to_thread(screen._click, hit[0], hit[1], False, right)
+    return True
+
+
 async def _click_box() -> None:
     """Click the message box. WhatsApp does not tell macOS where it is, but it is always at the
     bottom of the chat pane, so its place follows from the window's own position and size."""
@@ -56,7 +76,7 @@ async def _click_box() -> None:
     n = [float(v) for v in re.findall(r"-?\d+", out)]
     if code != 0 or len(n) < 4:
         raise ToolError("I could not find the WhatsApp window.")
-    await asyncio.to_thread(screen._click, n[0] + n[2] * 0.62, n[1] + n[3] - 34)
+    await asyncio.to_thread(screen._click, n[0] + n[2] * 0.78, n[1] + n[3] - 38)
     await asyncio.sleep(0.4)
 
 
@@ -80,27 +100,40 @@ async def _open_chat(to: str) -> str:
         await registry.sh(["open", f"whatsapp://send?phone={digits}"])
         await asyncio.sleep(2.5)
     else:
+        me = to.lower().strip(" ()") in SELF
+        query, want = ("you", "the row whose name ends with (You)") if me else (to, f'the chat or contact named "{to}"')
         await _keys("key code 53")                                   # escape: leave any open search
         await _keys('keystroke "f" using {command down}')
         await asyncio.sleep(0.6)
         await _keys('keystroke "a" using {command down}')            # replace whatever was searched before
-        await _paste(to)
-        await asyncio.sleep(2.2)
-        await _keys("key code 125")                                  # down: first result
-        await asyncio.sleep(0.4)
-        await _keys("key code 36")                                   # return: open it
+        # The search only reacts to real key presses, not to pasted text.
+        if query.isascii():
+            await _keys(f"keystroke {registry.aq(query)}")
+        else:
+            await _paste(query)
+            await _keys('keystroke " "')
+            await _keys("key code 51")
+        # The list takes a few seconds to filter, and the arrow keys do not move into it, so the
+        # row is found by reading the window and clicked. (below: skip the search box itself.)
+        top = (await _window())[1] + 105
+        for wait in (3.0, 2.5, 2.5):
+            await asyncio.sleep(wait)
+            if await _click_words("(You)" if me else to, below=top):
+                break
+        else:
+            await _keys("key code 53")
+            raise ToolError(f"I searched WhatsApp for {query} and could not find {to} in the results.")
         await asyncio.sleep(1.5)
-    seen = await screen._vision(await screen._shot(),
-                                "This is WhatsApp on a Mac. What is the name written in the header at the top "
-                                "of the chat that is open on the right? Reply with only that name, or NONE if "
-                                "no chat is open.")
-    seen = seen.strip().strip('"')
-    if seen.upper() == "NONE" or not seen:
-        raise ToolError(f"I could not open a chat with {to}.")
-    if not digits or re.search(r"[A-Za-z]", to):
-        if not _same(to, seen):
-            raise ToolError(f"The chat that opened is {seen}, not {to}. I stopped, nothing was sent.")
-    return seen
+        if me:
+            to = "(You)"
+    x, y, w, h = await _window()
+    want = "(You)" if to == "(You)" else to
+    if re.search(r"[A-Za-z]", to) or to == "(You)":
+        # The open chat's name is in the header strip at the top of the right-hand pane.
+        head = await screen.find_text(want, region=(x + w * 0.4, y, w * 0.6, 70))
+        if not head:
+            raise ToolError(f"The chat for {to} did not open, so I stopped. Nothing was sent.")
+    return to
 
 
 async def whatsapp_read(to: str) -> str:
@@ -116,45 +149,51 @@ async def whatsapp_send(to: str, text: str) -> str:
     await _click_box()
     await _paste(text)
     await asyncio.sleep(0.6)
-    where = await screen._vision(await screen._shot(),
-                                 f'This is WhatsApp on a Mac. Is the text "{text[:40]}" sitting in the message '
-                                 "typing box at the bottom of the open chat, not yet sent? Answer YES or NO.")
-    if not where.strip().upper().startswith("YES"):
+    x, y, w, h = await _window()
+    probe = " ".join(text.split())[:24]
+    typed = await screen.find_text(probe, region=(x, y, w, h), last=True)
+    if not typed or typed[1] < y + h - 90:
         raise ToolError("The message did not land in the chat's typing box, so I did not send it.")
     await _keys("key code 36")
     await asyncio.sleep(1.0)
     return f"Sent to {seen} on WhatsApp."
 
 
-async def whatsapp_delete_last(to: str, for_everyone: bool = True) -> str:
+async def whatsapp_delete_last(to: str, text: str, for_everyone: bool = True) -> str:
     seen = await _open_chat(to)
-    await screen.click_target("the text of the most recent message that I sent (the lowest message bubble on "
-                              "the right-hand side of the chat)", right=True)
-    await asyncio.sleep(0.8)
-    await screen.click_target('the "Delete" item in the pop-up menu')
-    await asyncio.sleep(1.0)
-    choice = '"Delete for everyone"' if for_everyone else '"Delete for me"'
-    try:
-        await screen.click_target(f"the {choice} button")
-    except ToolError:
-        await screen.click_target('the "Delete for me" button' if for_everyone else 'the "Delete" button')
-        choice = '"Delete for me"'
-    await asyncio.sleep(1.0)
-    left = await screen._vision(await screen._shot(), "Is a delete confirmation dialog or a pop-up menu still "
-                                                      "open on screen? Answer YES or NO.")
-    if left.strip().upper().startswith("YES"):
+    x, y, w, h = await _window()
+    probe = " ".join(text.split())[:24]
+    if not await _click_words(probe, right=True, last=True, below=y + 70):
+        raise ToolError(f"I cannot see a message saying {probe} in the chat with {seen}.")
+    await asyncio.sleep(0.9)
+    await _guard()
+    menu = await screen.find_text("Delete")                      # the pop-up menu can hang outside the window
+    if not menu:
         await _keys("key code 53")
-        raise ToolError("I could not finish deleting it. Nothing more was changed.")
-    return f"Deleted my last message to {seen} ({choice.strip(chr(34))})."
+        raise ToolError("The message menu did not open, so nothing was deleted.")
+    await asyncio.to_thread(screen._click, menu[0], menu[1])
+    await asyncio.sleep(1.2)
+    for words in (["Delete for everyone", "Delete for me"] if for_everyone else ["Delete for me", "Delete"]):
+        hit = await screen.find_text(words)
+        if hit:
+            await _guard()
+            await asyncio.to_thread(screen._click, hit[0], hit[1])
+            await asyncio.sleep(1.2)
+            if await screen.find_text(probe, region=(x, y + 70, w, h - 160)):
+                raise ToolError("I pressed delete but the message is still showing. Please check the chat.")
+            return f"Deleted the message to {seen} ({words.lower()})."
+    await _keys("key code 53")
+    raise ToolError("The delete choices did not appear, so nothing was deleted.")
 
 
 register(Tool("whatsapp_read", "Open a WhatsApp chat (by contact name, group name or phone number with country "
-              "code) and read the latest messages in it.", schema({"to": S}, ["to"]), "Personal", 2, whatsapp_read,
+              "code) and read the latest messages in it. Use 'myself' for the user's own chat.", schema({"to": S}, ["to"]), "Personal", 2, whatsapp_read,
               lambda i: f"Reading WhatsApp chat with {i.get('to', '')}"))
-register(Tool("whatsapp_send", "Send a WhatsApp message to a contact, group or phone number. Asks the user first.",
+register(Tool("whatsapp_send", "Send a WhatsApp message to a contact, group or phone number ('myself' = the user's own chat). Asks the user first.",
               schema({"to": S, "text": S}, ["to", "text"]), "Personal", 3, whatsapp_send,
               lambda i: f"WhatsApp {i.get('to', '')}: {str(i.get('text', ''))[:80]}"))
-register(Tool("whatsapp_delete_last", "Delete the last WhatsApp message the user sent in a chat (for everyone by "
-              "default). Asks the user first.", schema({"to": S, "for_everyone": {"type": "boolean"}}, ["to"]),
+register(Tool("whatsapp_delete_last", "Delete a WhatsApp message the user sent in a chat: give the chat and the "
+              "text of the message (the start of it is enough). For everyone by default. Asks the user first.",
+              schema({"to": S, "text": S, "for_everyone": {"type": "boolean"}}, ["to", "text"]),
               "Personal", 3, whatsapp_delete_last,
-              lambda i: f"Delete my last WhatsApp message to {i.get('to', '')}"))
+              lambda i: f"Delete my WhatsApp message to {i.get('to', '')}: {str(i.get('text', ''))[:50]}"))

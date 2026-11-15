@@ -49,8 +49,8 @@ class GeminiBrain(Brain):
         from google.genai import types
         decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
                                            parameters_json_schema=t["input_schema"])
-                 for t in registry.tool_params()]
-        kw = dict(system_instruction=system_prompt(), max_output_tokens=MAX_TOKENS,
+                 for t in self._params()]
+        kw = dict(system_instruction=self._system(), max_output_tokens=MAX_TOKENS,
                   tools=[types.Tool(function_declarations=decls)] if decls else None)
         if config.GEMINI_THINKING_OFF:
             kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)   # faster first word
@@ -61,7 +61,7 @@ class GeminiBrain(Brain):
         from google.genai import types
         client = self._get_client()
         for _ in range(MAX_STEPS):
-            hub.set_state("thinking")
+            self._state("thinking")
             parts, finish = await self._stream_once(client)
             calls = [p for p in parts if getattr(p, "function_call", None)]
             if finish in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
@@ -105,10 +105,10 @@ class GeminiBrain(Brain):
                 if not delta:
                     continue
                 if hub.state != "speaking":
-                    hub.set_state("speaking")
+                    self._state("speaking")
                 round_text += delta
                 self._said += delta
-                hub.say("jarvis", self._said.strip(), final=False)
+                self._partial()
                 for sent in chunker.feed(delta):
                     self._say_chunk(sent)
         for sent in chunker.flush():
@@ -122,6 +122,9 @@ class GeminiBrain(Brain):
         """Stream from the main model; if it fails with a server error BEFORE sending anything,
         try once more, then the backup models. (Gemini models are often overloaded: 503/504.)"""
         models = [config.GEMINI_MODEL, config.GEMINI_MODEL] + list(config.GEMINI_BACKUPS)
+        models = models + models                        # two full rounds before giving up
+        if getattr(self, "smart", False):               # sub-agents think harder: the stronger model first
+            models = [config.GEMINI_SMART] + models
         last: Exception | None = None
         for n, model in enumerate(models):
             started = False
@@ -136,11 +139,13 @@ class GeminiBrain(Brain):
                 raise
             except Exception as e:  # noqa: BLE001
                 code = getattr(e, "code", None)
-                retryable = code in (500, 502, 503, 504) or "timed out" in str(e).lower() \
+                retryable = code in (429, 500, 502, 503, 504) or "timed out" in str(e).lower() \
                     or isinstance(e, (asyncio.TimeoutError, ConnectionError))
                 if started or not retryable:
                     raise
                 last = e
+                if n >= 1:                            # busy so far: wait a little longer each time
+                    await asyncio.sleep(min(4.0, 1.0 + n * 0.6))
                 hub.activity(f"Model busy ({code or type(e).__name__}), trying again", "warn")
         if last:
             raise last

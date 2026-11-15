@@ -19,9 +19,41 @@ from .tools import registry
 
 NOT_RUNNING = "The local model is not running. Open the Ollama app and ask me again."
 NO_MODEL = "There is no local model that can use tools. Pull one in Ollama first, for example llama three point one."
-LOCAL_EXTRA = ("\nYou are running as a small local model. Call a tool only when the user asks for an action or for "
-               "information a tool provides. For ordinary conversation, simply answer in words. Never write "
-               "tool calls or JSON as text.\n")
+LOCAL_PROMPT = """You are the user's personal AI, in the manner of a brilliant, dry-witted English butler who runs his Mac. Your words are spoken aloud.
+
+- One or two short spoken sentences. Plain words. No lists, no markdown, no emoji, no links. Never say your own name.
+- Say "sir" at most once per reply, and not in every reply.
+- Be useful first: answer the question, or do the thing and say it is done. If he shares a plan or idea, say the better way in one sentence.
+- Call a tool ONLY when he asks for an action or for information that a tool provides. For ordinary talk, just answer in words.
+- Never invent a tool result. Never write a tool call or JSON as text. Never claim you did something unless a tool result says so.
+- If a tool fails, say so in a few words. Do not guess.
+- Answer in the language he uses.
+"""
+ALWAYS = ("get_time", "open_app", "open_website", "search_web")
+MAX_LOCAL_TOOLS = 12
+_STOPWORDS = set("the a an to of in on for and or is are my me i you it this that what please can could do "
+                 "with at from by be was will would have has".split())
+
+
+def _words(text: str) -> set[str]:
+    import re
+    return {w for w in re.findall(r"[a-z]{3,}", text.lower()) if w not in _STOPWORDS}
+
+
+def pick_tools(text: str, tools: list[dict]) -> list[dict]:
+    """A small model drowns in sixty tools: it picks wrong ones and makes things up. Give it the
+    few whose name or description shares words with the request, plus a handful of basics."""
+    want = _words(text)
+    scored = []
+    for t in tools:
+        name = set(t["name"].split("_"))
+        desc = _words(t.get("description", ""))
+        score = 3 * len(want & name) + len(want & desc) + (2 if t["name"] in ALWAYS else 0)
+        scored.append((score, t["name"] in ALWAYS, t))
+    scored.sort(key=lambda x: (-x[0], not x[1], x[2]["name"]))
+    return [t for score, basic, t in scored[:MAX_LOCAL_TOOLS] if score > 0]
+
+
 _model: str | None = None
 
 
@@ -73,11 +105,27 @@ class OllamaBrain(Brain):
     def _tools(self) -> list[dict]:
         return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
                                                   "parameters": t["input_schema"]}}
-                for t in registry.tool_params()]
+                for t in pick_tools(self._last_user(), self._params())]
+
+    def _last_user(self) -> str:
+        for m in reversed(self.history):
+            if m.get("role") == "user" and isinstance(m.get("content"), str):
+                return m["content"]
+        return ""
+
+    def _system(self) -> str:
+        import datetime
+
+        from . import memory
+        facts = memory.facts()
+        out = LOCAL_PROMPT + f"\nIt is {datetime.datetime.now().strftime('%A, %H:%M')}.\n"
+        if facts:
+            out += "What you know about him: " + " ".join(facts[:8]) + "\n"
+        return out + self.role_note
 
     async def _loop(self) -> None:
         for _ in range(MAX_STEPS):
-            hub.set_state("thinking")
+            self._state("thinking")
             text, calls = await self._stream_once()
             msg: dict = {"role": "assistant", "content": text}
             if calls:
@@ -102,8 +150,8 @@ class OllamaBrain(Brain):
     async def _stream_once(self) -> tuple[str, list]:
         import aiohttp
         body = {"model": model_name(), "stream": True, "keep_alive": "30m",
-                "messages": [{"role": "system", "content": system_prompt() + LOCAL_EXTRA}] + list(self.history),
-                "tools": self._tools(), "options": {"num_ctx": config.OLLAMA_CTX, "temperature": 0.6}}
+                "messages": [{"role": "system", "content": self._system()}] + list(self.history),
+                "tools": self._tools(), "options": {"num_ctx": config.OLLAMA_CTX, "temperature": 0.3}}
         chunker = SentenceChunker()
         round_text, calls, leaked = "", [], False
         timeout = aiohttp.ClientTimeout(total=180, sock_connect=3)
@@ -127,10 +175,10 @@ class OllamaBrain(Brain):
                         leaked = True
                         continue
                     if hub.state != "speaking":
-                        hub.set_state("speaking")
+                        self._state("speaking")
                     round_text += delta
                     self._said += delta
-                    hub.say("jarvis", self._said.strip(), final=False)
+                    self._partial()
                     for sent in chunker.feed(delta):
                         self._say_chunk(sent)
         for sent in chunker.flush():

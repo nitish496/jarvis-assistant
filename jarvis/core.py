@@ -57,6 +57,7 @@ class Hub:
         self._pending: dict[str, asyncio.Future] = {}
         self._pending_info: dict[str, dict] = {}
         self._stop_hooks: list[Callable[[], None]] = []
+        self.spawn_agent: Optional[Callable[[str], Any]] = None   # set by the brain host: makes a sub-agent
         self.ears: str = "en"                       # "en" = English only, "multi" = Telugu, Hindi and others
         self._ears_handler: Optional[Callable[[str], str]] = None
         self.provider: str = "cloud"                # "cloud" or "local" (Ollama on this Mac)

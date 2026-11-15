@@ -6,6 +6,7 @@ Public API:
 """
 from __future__ import annotations
 
+import os
 import asyncio
 import json
 import time
@@ -222,6 +223,27 @@ def _make_app() -> web.Application:
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/", index)
     app.router.add_get("/api/health", health)
+    async def upload(request: web.Request) -> web.Response:
+        """Files dropped or pasted onto the chat: saved on this Mac, the paths go back to the page."""
+        folder = config.DATA_DIR / "uploads"
+        folder.mkdir(exist_ok=True)
+        paths = []
+        async for part in (await request.multipart()):
+            if not part.filename:
+                continue
+            name = os.path.basename(part.filename).replace("/", "_") or "file"
+            dest = folder / f"{int(time.time())}_{name}"
+            size = 0
+            with open(dest, "wb") as f:
+                while chunk := await part.read_chunk(1 << 20):
+                    size += len(chunk)
+                    if size > 500 * 1024 * 1024:
+                        break
+                    f.write(chunk)
+            paths.append(str(dest))
+        return web.json_response({"paths": paths})
+
+    app.router.add_post("/api/upload", upload)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name:.+}", static)
     return app
@@ -230,7 +252,13 @@ def _make_app() -> web.Application:
 def _handle(d: dict) -> None:
     t = d.get("type")
     if t == "command":
-        hub.submit(str(d.get("text", "")), "typed")
+        text = str(d.get("text", "")).strip()
+        files = [str(p) for p in (d.get("attachments") or []) if os.path.exists(os.path.expanduser(str(p)))][:20]
+        if files:
+            text = (text or "Take a look at what I attached.") + "\n[Attached: " + ", ".join(files) + "]"
+        hub.submit(text, "typed")
+    elif t == "pick":
+        asyncio.ensure_future(_pick(str(d.get("kind", "files"))))
     elif t == "stop":
         hub.interrupt()
     elif t == "permission":
@@ -254,6 +282,30 @@ def _handle(d: dict) -> None:
         _tasks_mod().set_done(d.get("id"), bool(d.get("done", True)))
     elif t == "task_delete":
         _tasks_mod().delete_task(d.get("id"))
+
+
+async def _pick(kind: str) -> None:
+    """Open the Mac's own file or folder chooser and send what was chosen back to the dashboard.
+    This gives real paths, so folders and huge videos need no upload."""
+    what = ('choose folder with prompt "Attach a folder to Jarvis" with multiple selections allowed'
+            if kind == "folder" else
+            'choose file with prompt "Attach files to Jarvis" with multiple selections allowed')
+    script = f'''
+tell application "System Events" to activate
+tell application "System Events"
+    set picked to {what}
+end tell
+set out to ""
+repeat with p in picked
+    set out to out & (POSIX path of p) & linefeed
+end repeat
+return out'''
+    proc = await asyncio.create_subprocess_exec("osascript", "-e", script, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await proc.communicate()
+    paths = [p for p in out.decode().splitlines() if p.strip()]
+    if paths:
+        hub.emit("picked", paths=paths)
 
 
 async def start_server() -> web.AppRunner:

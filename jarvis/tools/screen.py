@@ -157,6 +157,71 @@ async def locate(target: str) -> tuple[float, float, str]:
         _rm(full, small, crop)
 
 
+def _ocr(path: str) -> list[tuple[str, object]]:
+    """Every line of text in an image, read by macOS itself (on this Mac, no internet)."""
+    import Quartz
+    import Vision
+    from Foundation import NSURL
+    src = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(path), None)
+    img = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)
+    req = Vision.VNRecognizeTextRequest.alloc().init()
+    req.setRecognitionLevel_(0)                  # accurate
+    req.setUsesLanguageCorrection_(False)
+    Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(img, None).performRequests_error_([req], None)
+    out = []
+    for o in req.results() or []:
+        c = o.topCandidates_(1)
+        if c:
+            out.append((str(c[0].string()), c[0]))
+    return out
+
+
+def _ocr_hits(path: str, text: str) -> list[tuple[float, float, str]]:
+    """Centres (0-1 across, 0-1 down) of every place the words appear, whole-line matches first."""
+    want = " ".join(text.lower().split())
+    exact, part = [], []
+    for line, cand in _ocr(path):
+        low = line.lower()
+        i = low.find(want)
+        if i < 0:
+            continue
+        try:
+            box, _ = cand.boundingBoxForRange_error_((i, len(want)), None)
+            b = box.boundingBox()
+        except Exception:
+            continue
+        hit = (b.origin.x + b.size.width / 2, 1 - (b.origin.y + b.size.height / 2), line)
+        (exact if low.strip() == want else part).append(hit)
+    return exact + part
+
+
+async def find_text(text: str, region: tuple[float, float, float, float] | None = None,
+                    last: bool = False, below: float = 0.0) -> tuple[float, float, str] | None:
+    """Exact screen position (in points) of some visible words. region = (x, y, w, h) in points
+    limits the search to one window. last=True takes the lowest match instead of the best one."""
+    path = os.path.join(tempfile.gettempdir(), f"jarvis_ocr_{os.getpid()}_{id(object())}.png")
+    cmd = ["screencapture", "-x", "-t", "png"]
+    if region:
+        cmd += ["-R", ",".join(str(int(v)) for v in region)]
+    code, out = await registry.sh(cmd + [path], timeout=10)
+    if code != 0 or not os.path.exists(path):
+        raise ToolError(NO_SCREEN)
+    try:
+        hits = await asyncio.to_thread(_ocr_hits, path, text)
+    finally:
+        _rm(path)
+    if region:
+        x0, y0, w, h = region
+    else:
+        x0, y0 = 0.0, 0.0
+        w, h = _screen_size()
+    pts = [(x0 + nx * w, y0 + ny * h, line) for nx, ny, line in hits]
+    pts = [p for p in pts if p[1] >= below]                 # below = ignore matches above this height
+    if not pts:
+        return None
+    return max(pts, key=lambda p: p[1]) if last else pts[0]
+
+
 async def _ax_find(text: str) -> tuple[float, float] | None:
     """Exact position of a control with this exact name in the app in front, from macOS itself
     (menu bar items, buttons, links, tabs). None if there is no such control or it takes too long."""
@@ -189,6 +254,9 @@ async def click_target(target: str, double: bool = False, right: bool = False, e
         q = re.search(r'["\u201c]([^"\u201d]{1,40})["\u201d]', target)
         exact_text = q.group(1) if q else ""
     hit = await _ax_find(exact_text) if exact_text else None
+    if not hit and exact_text:                           # not a control macOS knows: read the screen for the words
+        seen = await find_text(exact_text)
+        hit = (seen[0], seen[1]) if seen else None
     if hit:
         x, y, label = hit[0], hit[1], exact_text
     else:
@@ -218,6 +286,54 @@ async def current_page() -> str:
     raise ToolError("No browser window is open.")
 
 
+MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+        ".heic": "image/heic", ".gif": "image/gif", ".pdf": "application/pdf", ".mp4": "video/mp4",
+        ".mov": "video/quicktime", ".webm": "video/webm", ".m4v": "video/mp4", ".mp3": "audio/mp3",
+        ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg"}
+INLINE_MAX = 18 * 1024 * 1024
+
+
+async def view_file(path: str, question: str = "") -> str:
+    p = os.path.expanduser(path)
+    if not os.path.isfile(p):
+        raise ToolError(f"There is no file at {path}.")
+    mime = MIME.get(os.path.splitext(p)[1].lower())
+    if not mime:
+        raise ToolError("I can view images, PDFs, video and audio. For text or code use read_text_file.")
+    key = os.getenv("GEMINI_API_KEY", "")
+    if not key:
+        raise ToolError("Viewing files needs the Gemini key.")
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=120000))
+    q = (question or "Describe this in detail: what it is and what it says or shows.") + \
+        "\nAnswer in plain sentences. Quote exact text when asked for it."
+    if os.path.getsize(p) <= INLINE_MAX:
+        part = types.Part.from_bytes(data=_read(p), mime_type=mime)
+    else:                                           # big files (long videos) go up first, then are read
+        f = await client.aio.files.upload(file=p, config=types.UploadFileConfig(mime_type=mime))
+        for _ in range(60):
+            if getattr(f.state, "name", str(f.state)) != "PROCESSING":
+                break
+            await asyncio.sleep(2)
+            f = await client.aio.files.get(name=f.name)
+        part = types.Part.from_uri(file_uri=f.uri, mime_type=mime)
+    last: Exception | None = None
+    for model in config.VISION_MODELS:
+        try:
+            r = await client.aio.models.generate_content(model=model, contents=[part, q])
+            return (r.text or "").strip()[:4000] or "I could not make anything of it."
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            last = e
+    raise ToolError(f"The model could not read the file: {str(last)[:120]}")
+
+
+register(Tool("view_file", "Look at a file and answer a question about it: images and photos, PDFs, videos, "
+              "audio recordings. Give the full path. Use for anything the user attached that is not plain text.",
+              schema({"path": S, "question": S}, ["path"]), "Files", 1, view_file,
+              lambda i: f"Viewed {os.path.basename(str(i.get('path', '')))}"))
 register(Tool("look_at_screen", "Look at the user's screen and answer a question about it (what is open, read "
               "text on a page or in an app, what an error says, where something is). Use it whenever you need "
               "to SEE something, including the content of a web page that is open.",

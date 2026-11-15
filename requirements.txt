@@ -21,3 +21,5 @@ pyobjc-framework-AVFoundation==13.0
 # tests
 pytest==9.2.0
 google-genai==3.3.0
+pyobjc-framework-Vision==13.0       # reads text on screen for exact clicks
+pyobjc-framework-EventKit==13.0

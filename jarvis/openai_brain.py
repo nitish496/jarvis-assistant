@@ -31,7 +31,7 @@ class OpenAIBrain(Brain):
     def _tools(self) -> list[dict]:
         return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
                                                   "parameters": t["input_schema"]}}
-                for t in registry.tool_params()]
+                for t in self._params()]
 
     async def _pick_model(self, session) -> None:
         """The wanted model is gone: take the best one this server lists."""
@@ -49,7 +49,7 @@ class OpenAIBrain(Brain):
         if not self.key:
             raise _MissingKey()
         for _ in range(MAX_STEPS):
-            hub.set_state("thinking")
+            self._state("thinking")
             text, calls = await self._stream_once()
             msg: dict = {"role": "assistant", "content": text or None}
             if calls:
@@ -72,7 +72,7 @@ class OpenAIBrain(Brain):
     async def _stream_once(self, retried: bool = False) -> tuple[str, list]:
         import aiohttp
         body = {"model": self.model, "stream": True, "temperature": 0.6,
-                "messages": [{"role": "system", "content": system_prompt()}] + list(self.history)}
+                "messages": [{"role": "system", "content": self._system()}] + list(self.history)}
         tools = self._tools()
         if tools:
             body["tools"] = tools
@@ -111,10 +111,10 @@ class OpenAIBrain(Brain):
                     if not piece:
                         continue
                     if hub.state != "speaking":
-                        hub.set_state("speaking")
+                        self._state("speaking")
                     round_text += piece
                     self._said += piece
-                    hub.say("jarvis", self._said.strip(), final=False)
+                    self._partial()
                     for sent in chunker.feed(piece):
                         self._say_chunk(sent)
         for sent in chunker.flush():

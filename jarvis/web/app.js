@@ -54,6 +54,7 @@
       case "tasks": setTasks(ev.tasks || []); break;
       case "capabilities": setCaps(ev.groups || {}); break;
       case "provider": setBrain(ev); break;
+      case "picked": addFiles(ev.paths || []); break;
       case "ears": setEars(ev.mode); break;
       case "listening": setListening(!!ev.paused); break;
       case "stats": setStats(ev); break;
@@ -125,6 +126,42 @@
       box.appendChild(row);
     });
   }
+  // ---------------------------------------------------------------- attachments
+  const attached = [];
+  const KIND = [[/\.(png|jpe?g|gif|webp|heic)$/i, "IMG"], [/\.(mp4|mov|webm|m4v)$/i, "VID"], [/\.(mp3|wav|m4a|aac|ogg)$/i, "AUD"], [/\.pdf$/i, "PDF"], [/\/$/, "DIR"]];
+  function drawChips() {
+    const box = $("chips"); box.innerHTML = "";
+    attached.forEach((p, i) => {
+      const name = p.replace(/\/$/, "").split("/").pop().replace(/^\d{10}_/, "");
+      const kind = (KIND.find(([re]) => re.test(p)) || [0, "FILE"])[1];
+      const c = document.createElement("span"); c.className = "chip"; c.title = p;
+      c.innerHTML = `<b>${kind}</b><i></i><button type="button" aria-label="Remove">×</button>`;
+      c.querySelector("i").textContent = name;
+      c.querySelector("button").onclick = () => { attached.splice(i, 1); drawChips(); };
+      box.appendChild(c);
+    });
+  }
+  function addFiles(paths) { paths.forEach((p) => { if (!attached.includes(p)) attached.push(p); }); drawChips(); $("text").focus(); }
+  async function upload(files) {
+    if (!files || !files.length) return;
+    const fd = new FormData(); [...files].forEach((f) => fd.append("file", f, f.name));
+    $("chips").classList.add("busy");
+    try { const r = await fetch("/api/upload", { method: "POST", body: fd }); addFiles((await r.json()).paths || []); }
+    catch (e) { console.error(e); }
+    $("chips").classList.remove("busy");
+  }
+  $("attach").onclick = (e) => { e.stopPropagation(); $("attach-menu").hidden = !$("attach-menu").hidden; };
+  document.addEventListener("click", () => { $("attach-menu").hidden = true; });
+  $("attach-menu").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    if (b.dataset.pick === "upload") $("filein").click(); else send({ type: "pick", kind: b.dataset.pick });
+  });
+  $("filein").onchange = (e) => { upload(e.target.files); e.target.value = ""; };
+  const pane = $("pane-chat");
+  pane.addEventListener("dragover", (e) => { e.preventDefault(); pane.classList.add("drop"); });
+  pane.addEventListener("dragleave", () => pane.classList.remove("drop"));
+  pane.addEventListener("drop", (e) => { e.preventDefault(); pane.classList.remove("drop"); upload(e.dataTransfer.files); });
+  $("text").addEventListener("paste", (e) => { const f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); upload(f); } });
+
   let earsMode = "en";
   function setEars(m) {
     earsMode = m === "multi" ? "multi" : "en";
@@ -185,8 +222,8 @@
 
   // ---------------------------------------------------------------- controls
   $("say").onsubmit = (e) => {
-    e.preventDefault(); const v = $("text").value.trim(); if (!v) return;
-    send({ type: "command", text: v }); $("text").value = "";
+    e.preventDefault(); const v = $("text").value.trim(); if (!v && !attached.length) return;
+    send({ type: "command", text: v, attachments: attached.slice() }); $("text").value = ""; attached.length = 0; drawChips();
   };
   $("stop").onclick = () => send({ type: "stop" });
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {

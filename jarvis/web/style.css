@@ -170,3 +170,21 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 /* Top bar has many buttons now: let it wrap instead of pushing STOP off the screen. */
 .controls { flex-wrap: wrap; justify-content: flex-end; }
 @media (max-width: 1300px) { .bar { flex-wrap: wrap; row-gap: 8px; } .brand .sub { display: none; } }
+
+/* Attachments: chips above the chat box, a small menu on the plus button, a drop target. */
+.pane { position: relative; }
+.btn.plus { padding: 2px 9px; font-size: 16px; line-height: 1.2; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chips:empty { display: none; }
+.chips.busy::after { content: "UPLOADING"; font: 10px var(--mono); color: var(--warn); letter-spacing: .12em; align-self: center; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px solid var(--line); padding: 3px 4px 3px 6px; font: 11px var(--mono); }
+.chip b { color: var(--acc); font-weight: 500; letter-spacing: .08em; }
+.chip i { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+.chip button { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 3px; }
+.chip button:hover { color: var(--bad); }
+.attach-menu { position: absolute; left: 12px; bottom: 52px; z-index: 5; display: flex; flex-direction: column; border: 1px solid var(--acc); background: #06121c; }
+.attach-menu[hidden] { display: none; }
+.attach-menu button { background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; text-align: left; padding: 8px 12px; font: 11px var(--mono); letter-spacing: .1em; cursor: pointer; }
+.attach-menu button:last-child { border-bottom: 0; }
+.attach-menu button:hover { background: var(--acc); color: #02121c; }
+.pane.drop { outline: 1px dashed var(--acc); outline-offset: -4px; }
