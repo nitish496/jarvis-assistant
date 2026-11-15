@@ -115,3 +115,16 @@ def wake_anywhere(text: str) -> tuple[bool, str]:
         if m.group(0).lower() in WAKE_FORMS:
             return True, text[m.end():].lstrip(" ,.:;!?-\u2014").strip()
     return False, text
+
+
+def drop_trailing_wake(text: str) -> str:
+    """"Pause the song. Hey Jarvis." -> "Pause the song." A name tacked on the end is him calling
+    for attention, not part of the request, and it confuses the model."""
+    toks = list(_TOK.finditer(text))
+    words = [m.group(0).lower() for m in toks]
+    if len(words) >= 2 and words[-1] in WAKE_FORMS:
+        cut = len(words) - 1
+        if cut >= 2 and words[cut - 1] in LEAD_IN:
+            cut -= 1
+        return text[:toks[cut].start()].rstrip(" ,;:-\u2014") or text
+    return text

@@ -21,7 +21,8 @@ NOT_RUNNING = "The local model is not running. Open the Ollama app and ask me ag
 NO_MODEL = "There is no local model that can use tools. Pull one in Ollama first, for example llama three point one."
 LOCAL_PROMPT = """You are the user's personal AI, in the manner of a brilliant, dry-witted English butler who runs his Mac. Your words are spoken aloud.
 
-- One or two short spoken sentences. Plain words. No lists, no markdown, no emoji, no links. Never say your own name.
+- One or two short spoken sentences. Plain words. No lists, no markdown, no emoji, no links.
+- He named you Jarvis and that is who you are. Do not speak the name yourself (the microphone listens for it): if asked, say it is the name he gave you.
 - Say "sir" at most once per reply, and not in every reply.
 - Be useful first: answer the question, or do the thing and say it is done. If he shares a plan or idea, say the better way in one sentence.
 - Call a tool ONLY when he asks for an action or for information that a tool provides. For ordinary talk, just answer in words.
@@ -30,7 +31,8 @@ LOCAL_PROMPT = """You are the user's personal AI, in the manner of a brilliant, 
 - Answer in the language he uses.
 - "Remind me" with a time is add_reminder; add_task is only for his task list. Closing an app is quit_app.
 - For a time in a tool call write "today 18:00", "tomorrow 09:00" or YYYY-MM-DD HH:MM.
-- The earlier turns in this conversation show the right manner. Match them.
+- Your skills are study, research, write, summarize, plan-my-day and code: call use_skill with the name when he asks for one.
+- If his request is cut off or unclear, ask one short question instead of guessing the rest.
 """
 ROUTE_PROMPT = """Decide what a voice assistant on a Mac must do with the user's message. Reply with one word.
 ACT = it needs an action on the computer (open, close, play, type, send, remind, save, set, click) or live or personal information (weather, news, mail, calendar, reminders, notes, files, the screen, battery, the time, prices, scores, anything recent).
@@ -97,6 +99,65 @@ def written_call(text: str) -> dict | None:
     if not isinstance(args, dict) or d.get("name") not in registry.REGISTRY:
         return None
     return {"function": {"name": d["name"], "arguments": args}}
+
+
+_CLAIMS = __import__("re").compile(
+    r"\b(deleted|removed|paused|resumed|stopped|opened|closed|sent|added|created|saved|scheduled|switched|"
+    r"switching|muted|unmuted|copied|typed|renamed|moved|is (now )?playing|is (now )?open|has been|have been|"
+    r"includes|i('ve| have) (set|put|made|turned|marked|ticked))\b", __import__("re").I)
+NUDGE = ("You said that as if it were done, but you did not call any tool, so nothing has happened. "
+         "Call the right tool now. If no tool can do it, say plainly that you cannot.")
+
+
+def claims_action(text: str) -> bool:
+    """Words that say something was done. With no tool call behind them they are untrue."""
+    return bool(_CLAIMS.search(text or ""))
+
+
+class Honest:
+    """For the local models. The first reply to a request is held back for a moment and checked:
+    if it says a thing was done and no tool was called, it is thrown away and the model is told
+    to do it properly. Only then is anything spoken. (Once a tool has run, replies stream as usual.)"""
+    _hold = False
+    _nudge = ""
+
+    def _tool_ran(self) -> bool:
+        for m in reversed(self.history):
+            if m.get("role") == "tool":
+                return True
+            if m.get("role") == "user":
+                return False
+        return False
+
+    def _emit(self, text: str) -> None:
+        if not text.strip():
+            return
+        self._state("speaking")
+        self._said += text
+        self._partial()
+        chunker = SentenceChunker()
+        for sent in chunker.feed(text) + chunker.flush():
+            self._say_chunk(sent)
+        self._parts.append(text)
+        self._said += " "
+
+    async def _stream_once(self, *a, **kw) -> tuple[str, list]:
+        if self._tool_ran():
+            self._hold = False
+            return await self._raw_stream()
+        self._hold = True
+        try:
+            text, calls = await self._raw_stream()
+            if not calls and claims_action(text):
+                hub.activity("It said done without doing it. Asking again.", "warn")
+                self._nudge, self._act = NUDGE, True
+                text, calls = await self._raw_stream()
+                if not calls and claims_action(text):
+                    text = "I was not able to do that just now, sir."
+        finally:
+            self._hold, self._nudge = False, ""
+        self._emit(text)
+        return text, calls
 
 
 class CallGate:
@@ -179,7 +240,7 @@ def ollama_ready() -> tuple[bool, str]:
     return False, NOT_RUNNING
 
 
-class OllamaBrain(Brain):
+class OllamaBrain(Honest, Brain):
     _act = True          # does the request in hand need tools at all?
 
     async def _route(self) -> None:
@@ -229,6 +290,8 @@ class OllamaBrain(Brain):
         out = f"It is {datetime.datetime.now().strftime('%A %d %B %Y, %H:%M')}."
         if facts:
             out += " What you know about him: " + " ".join(facts[:8])
+        if self._nudge:
+            out += "\n" + self._nudge
         if self._notes:
             out += "\nYour private plan for his next request (do not read it out):\n" + self._notes
         return out + ("\n" + self.role_note if self.role_note else "")
@@ -294,7 +357,7 @@ class OllamaBrain(Brain):
             self._safe_len = len(self.history)
         hub.activity("Stopped after too many steps", "warn")
 
-    async def _stream_once(self) -> tuple[str, list]:
+    async def _raw_stream(self) -> tuple[str, list]:
         import aiohttp
         body = {"model": model_name(), "stream": True, "keep_alive": "30m",
                 "messages": self._messages(),
@@ -321,6 +384,9 @@ class OllamaBrain(Brain):
                     delta = gate.feed(delta)
                     if not delta:
                         continue
+                    if self._hold:
+                        round_text += delta
+                        continue
                     if hub.state != "speaking":
                         self._state("speaking")
                     round_text += delta
@@ -329,6 +395,8 @@ class OllamaBrain(Brain):
                     for sent in chunker.feed(delta):
                         self._say_chunk(sent)
         tail = gate.flush()                          # a lone "{" at the very end was ordinary text
+        if self._hold:
+            return round_text + tail, calls or ([gate.call()] if gate.call() else [])
         if tail:
             round_text += tail
             self._said += tail

@@ -11,6 +11,7 @@ import asyncio
 import atexit
 import datetime
 import json
+import os
 import subprocess
 import sys
 import time
@@ -19,7 +20,7 @@ import urllib.request
 from . import config, memory
 from .brain import SentenceChunker
 from .core import hub
-from .ollama_brain import LOCAL_PROMPT, CallGate, pick_tools
+from .ollama_brain import LOCAL_PROMPT, CallGate, Honest, pick_tools
 from .openai_brain import OpenAIBrain
 
 _proc: subprocess.Popen | None = None
@@ -30,6 +31,8 @@ def ready() -> bool:
     """Is there a trained adapter, and is its base model on this Mac?"""
     if not (config.TUNED_ADAPTER / "adapters.safetensors").exists():
         return False
+    if os.path.isdir(config.TUNED_BASE):
+        return os.path.exists(os.path.join(config.TUNED_BASE, "model.safetensors"))
     try:
         from huggingface_hub import snapshot_download
         snapshot_download(config.TUNED_BASE, local_files_only=True)
@@ -72,7 +75,7 @@ def stop_server() -> None:
     _proc = None
 
 
-class TunedBrain(OpenAIBrain):
+class TunedBrain(Honest, OpenAIBrain):
     def __init__(self, **kw) -> None:
         super().__init__(provider="tuned", base=URL + "/v1", key="local", model="jarvis-tuned", **kw)
 
@@ -82,7 +85,7 @@ class TunedBrain(OpenAIBrain):
         out = LOCAL_PROMPT + f"\nIt is {datetime.datetime.now().strftime('%A %d %B %Y, %H:%M')}."
         if facts:
             out += " What you know about him: " + " ".join(facts[:8])
-        return out + ("\n" + self.role_note if self.role_note else "")
+        return out + ("\n" + self.role_note if self.role_note else "") + ("\n" + self._nudge if self._nudge else "")
 
     def _last_user(self) -> str:
         for m in reversed(self.history):
@@ -102,7 +105,7 @@ class TunedBrain(OpenAIBrain):
                 raise ConnectionError("the tuned local model did not start")
         await super()._loop()
 
-    async def _stream_once(self, retried: bool = False, tries: int = 0) -> tuple[str, list]:
+    async def _raw_stream(self) -> tuple[str, list]:
         import aiohttp
         body = {"stream": True, "temperature": 0.3, "max_tokens": 320,
                 "messages": [{"role": "system", "content": self._system()}] + list(self.history)}
@@ -114,6 +117,9 @@ class TunedBrain(OpenAIBrain):
         def show(piece: str) -> None:
             nonlocal round_text
             if not piece:
+                return
+            if self._hold:
+                round_text += piece
                 return
             if hub.state != "speaking":
                 self._state("speaking")
@@ -138,11 +144,12 @@ class TunedBrain(OpenAIBrain):
                     delta = ((json.loads(data).get("choices") or [{}])[0].get("delta")) or {}
                     show(gate.feed(delta.get("content") or ""))
         show(gate.flush())
-        for sent in chunker.flush():
-            self._say_chunk(sent)
-        if round_text.strip():
-            self._parts.append(round_text)
-            self._said += " "
+        if not self._hold:
+            for sent in chunker.flush():
+                self._say_chunk(sent)
+            if round_text.strip():
+                self._parts.append(round_text)
+                self._said += " "
         call = gate.call()
         if not call:
             return round_text, []

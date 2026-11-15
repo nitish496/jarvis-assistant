@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 PYTHONPATH=. .venv/bin/python scripts/make_trainset.py
 ollama stop llama3.1 2>/dev/null || true          # free the memory the plain model holds
 .venv/bin/python -m mlx_lm lora --train \
-  --model "${JARVIS_TUNED_BASE:-mlx-community/Meta-Llama-3.1-8B-Instruct-4bit}" \
+  --model "$(.venv/bin/python -c 'from jarvis import config; print(config.TUNED_BASE)')" \
   --data models/train --adapter-path models/jarvis-lora \
   --mask-prompt --batch-size 4 --iters "${ITERS:-600}" --num-layers 16 --learning-rate 1e-4 \
   --max-seq-length 2048 --steps-per-report 20 --steps-per-eval 100 --val-batches 10 --save-every 100 --seed 3

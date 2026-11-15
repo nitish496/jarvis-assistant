@@ -31,7 +31,7 @@ from .audio import FRAME, RATE, MicStream
 from .. import config
 from .stt import STT
 from .tts import Speaker
-from .wake import WakeWord, strip_wake, wake_anywhere
+from .wake import WakeWord, drop_trailing_wake, strip_wake, wake_anywhere
 
 # ---- tunables. Chosen from measurements (tests/test_voice.py::test_measure_wake_scores prints them):
 #   wake-model peak in the first 1.5 s of speech, synthetic `say` voices (Samantha / Daniel / Rishi-India):
@@ -554,6 +554,7 @@ class VoiceController:
         self._decide("ignored-nowakeword", text)
 
     def _act(self, text: str, via: str) -> None:
+        text = drop_trailing_wake(text)
         text = text.strip()
         hub = self.hub
         if hub.has_pending_permission and hub.loop:

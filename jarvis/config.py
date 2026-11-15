@@ -100,7 +100,9 @@ OLLAMA_CTX = int(os.getenv("JARVIS_OLLAMA_CTX", "8192"))
 
 # The trained local model: base weights from Hugging Face plus the adapter made by scripts/train_local.sh.
 # JARVIS_LOCAL=ollama goes back to the plain Ollama model.
-TUNED_BASE = os.getenv("JARVIS_TUNED_BASE", "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit")
+_BASE_DIR = Path(__file__).resolve().parent.parent / "models" / "llama31-4bit"      # a copy kept in the project
+TUNED_BASE = os.getenv("JARVIS_TUNED_BASE") or (str(_BASE_DIR) if (_BASE_DIR / "model.safetensors").exists()
+                                                else "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit")
 TUNED_ADAPTER = Path(os.getenv("JARVIS_TUNED_ADAPTER", str(Path(__file__).resolve().parent.parent / "models" / "jarvis-lora")))
 TUNED_PORT = int(os.getenv("JARVIS_TUNED_PORT", "8766"))
 LOCAL_ENGINE = os.getenv("JARVIS_LOCAL", "auto").lower()      # auto | tuned | ollama
