@@ -27,6 +27,19 @@ class Tool:
     level: int                                   # 1 automatic, 2 logged, 3 asks first
     handler: Callable[..., Awaitable[str]]
     summary: Callable[[dict], str] = field(default=lambda i: "")
+    # Level 3 only. None = always ask. Otherwise ask only when this says the call is risky;
+    # a call it clears runs as level 2 (logged, no question).
+    ask: Optional[Callable[[dict], bool]] = None
+
+    def must_ask(self, inp: dict) -> bool:
+        if self.level < 3:
+            return False
+        if self.ask is None:
+            return True
+        try:
+            return bool(self.ask(inp))
+        except Exception:
+            return True
 
     def describe(self, inp: dict) -> str:
         try:
@@ -69,28 +82,30 @@ async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
         actionlog.log(name, inp, t.level, "off", OFF_MESSAGE)
         hub.activity(f"{t.group} is off: skipped {summary}", "warn", t.level)
         return False, OFF_MESSAGE
-    if t.level >= 3:
+    asks = t.must_ask(inp)
+    level = t.level if (asks or t.level < 3) else 2
+    if asks:
         allowed = await hub.ask_permission(summary, tool=name)
         if not allowed:
-            actionlog.log(name, inp, t.level, "denied", DENIED_MESSAGE)
+            actionlog.log(name, inp, level, "denied", DENIED_MESSAGE)
             return False, DENIED_MESSAGE
     try:
         result = await t.handler(**inp)
         result = str(result)
     except asyncio.CancelledError:
-        actionlog.log(name, inp, t.level, "cancelled", "")
+        actionlog.log(name, inp, level, "cancelled", "")
         raise
     except ToolError as e:
-        actionlog.log(name, inp, t.level, "error", str(e))
-        hub.activity(f"Could not: {summary}", "warn", t.level)
+        actionlog.log(name, inp, level, "error", str(e))
+        hub.activity(f"Could not: {summary}", "warn", level)
         return False, str(e)
     except Exception as e:  # noqa: BLE001
         msg = f"{type(e).__name__}: {e}"
-        actionlog.log(name, inp, t.level, "error", msg)
-        hub.activity(f"Failed: {summary}", "error", t.level)
+        actionlog.log(name, inp, level, "error", msg)
+        hub.activity(f"Failed: {summary}", "error", level)
         return False, f"Error: {msg}"
-    actionlog.log(name, inp, t.level, "ok", result)
-    hub.activity(summary, "tool", t.level)
+    actionlog.log(name, inp, level, "ok", result)
+    hub.activity(summary, "tool", level)
     return True, result[:MAX_RESULT]
 
 

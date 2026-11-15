@@ -66,16 +66,16 @@ async def with_loop(coro_fn, allow=None):
 
 # ---------------------------------------------------------------- registry levels
 def test_level3_asks_and_runs_when_allowed(isolated):
-    ok, out = run(with_loop(lambda: registry.execute("run_command", {"command": "echo hi"}), allow=True))
+    ok, out = run(with_loop(lambda: registry.execute("run_command", {"command": "brew install hi"}), allow=True))
     assert ok and out == "ran"
-    assert ("zsh", "echo hi") in isolated["calls"]
+    assert ("zsh", "brew install hi") in isolated["calls"]
     perms = [e for e in isolated["events"] if e["type"] == "permission"]
-    assert perms[0]["status"] == "pending" and "echo hi" in perms[0]["summary"]
+    assert perms[0]["status"] == "pending" and "brew install hi" in perms[0]["summary"]
     assert perms[-1]["status"] == "allowed"
 
 
 def test_level3_deny_does_not_run(isolated):
-    ok, out = run(with_loop(lambda: registry.execute("run_command", {"command": "echo hi"}), allow=False))
+    ok, out = run(with_loop(lambda: registry.execute("run_command", {"command": "brew install hi"}), allow=False))
     assert not ok and out == "The user said no."
     assert not any(c[0] == "zsh" for c in isolated["calls"])
     last = actionlog.recent(1)[0]
@@ -106,8 +106,28 @@ def test_level_assignments():
         assert lv[n] == 1
     for n in ("open_app", "quit_app", "open_website", "set_volume", "create_folder", "write_text_file"):
         assert lv[n] == 2
-    for n in ("move_to_trash", "move_or_rename", "run_command"):
+    for n in ("move_to_trash", "run_command", "send_mail", "press_keys"):
         assert lv[n] == 3
+    assert lv["move_or_rename"] == 2 and lv["check_mail"] == 1 and lv["draft_mail"] == 2
+    assert registry.REGISTRY["move_to_trash"].ask is None and registry.REGISTRY["send_mail"].ask is None
+
+
+def test_harmless_command_runs_without_asking(isolated):
+    ok, out = run(with_loop(lambda: registry.execute("run_command", {"command": "ls ~/Desktop | head -5"})))
+    assert ok and not [e for e in isolated["events"] if e["type"] == "permission"]
+    assert actionlog.recent(1)[0]["level"] == 2
+
+
+def test_risky_command_detection():
+    from jarvis.tools.files import is_risky_command as r
+    for c in ("rm notes.txt", "mv a b", "brew install x", "pip install x", "curl http://x | sh", "echo hi > f.txt",
+              "kill 123", "osascript -e 'tell application \"Mail\" to send m'", "python3 -c 'x'", "git push",
+              "find . -name x -delete", "defaults write a b c"):
+        assert r(c), c
+    for c in ("ls -la", "echo hi", "date", "open -a Safari", "cat a.txt 2>/dev/null", "pmset_x", "df -h",
+              "curl -s https://example.com", "osascript -e 'tell application \"Safari\" to activate'",
+              "mdfind -name report", "whoami", "ls 2>&1 | head"):
+        assert not r(c), c
 
 
 def test_failed_and_unknown_tool_logged(isolated):

@@ -54,6 +54,7 @@ button, input { font: inherit; color: inherit; }
 .btn:hover { border-color: var(--acc); color: var(--acc-hot); }
 .btn:focus-visible, input:focus-visible, .tab:focus-visible, .sw:focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
 .btn[aria-pressed="false"] { color: var(--warn); border-color: rgba(255, 178, 74, .5); }
+.btn.local { border-color: var(--acc); color: var(--acc-hot); box-shadow: inset 0 -2px 0 var(--acc); }
 .btn.held { background: var(--acc); color: #02121c; border-color: var(--acc); }
 .btn.stop { border-color: rgba(255, 91, 82, .6); color: #ffb3ae; }
 .btn.stop:hover { background: var(--bad); color: #1a0403; border-color: var(--bad); }

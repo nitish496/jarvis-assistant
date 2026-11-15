@@ -33,7 +33,7 @@ import uuid
 from typing import Any, Awaitable, Callable, Optional
 
 STATES = ("idle", "listening", "thinking", "speaking", "waiting_permission")
-CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "System", "Tasks")
+CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "System", "Tasks")
 YES_WORDS = {"yes", "yeah", "yep", "confirm", "confirmed", "do it", "go ahead", "ok", "okay", "allow", "sure"}
 NO_WORDS = {"no", "nope", "don't", "do not", "deny", "cancel", "stop", "never mind"}
 
@@ -57,6 +57,9 @@ class Hub:
         self._pending: dict[str, asyncio.Future] = {}
         self._pending_info: dict[str, dict] = {}
         self._stop_hooks: list[Callable[[], None]] = []
+        self.provider: str = "cloud"                # "cloud" or "local" (Ollama on this Mac)
+        self.provider_model: str = ""
+        self._provider_handler: Optional[Callable[[str], tuple]] = None
         self.stop_event = asyncio.Event()           # set while a Stop All is in force
 
     # ---------------------------------------------------------------- setup
@@ -76,6 +79,23 @@ class Hub:
     def set_command_handler(self, fn: CommandHandler) -> None:
         """The brain registers the coroutine that handles one user command."""
         self._command_handler = fn
+
+    def set_provider_handler(self, fn: Callable[[str], tuple], mode: str, model: str) -> None:
+        """The brain host registers how to switch between the cloud and the local model."""
+        self._provider_handler, self.provider, self.provider_model = fn, mode, model
+
+    def set_provider(self, mode: str) -> str:
+        """Switch the thinking model ("cloud" or "local"). Returns one line to say to the user."""
+        if self._provider_handler is None:
+            return "The model cannot be switched right now."
+        before = self.provider
+        self.provider, self.provider_model, line = self._provider_handler(mode)
+        self.emit("provider", mode=self.provider, model=self.provider_model)
+        if self.provider != before:
+            self.activity(f"Thinking with the {self.provider} model ({self.provider_model})", "info")
+        else:
+            self.activity(line, "warn" if mode != before else "info")
+        return line
 
     # ---------------------------------------------------------------- events
     def emit(self, type: str, **data: Any) -> dict:
@@ -122,7 +142,8 @@ class Hub:
         """Everything a newly opened dashboard needs."""
         return {"state": self.state, "detail": self.state_detail,
                 "activity": self.activity_log[-100:], "transcript": self.transcript[-100:],
-                "capabilities": dict(self.capabilities), "listening_paused": self.listening_paused,
+                "capabilities": dict(self.capabilities),
+                "provider": {"mode": self.provider, "model": self.provider_model}, "listening_paused": self.listening_paused,
                 "permissions": [dict(v) for v in self._pending_info.values()]}
 
     # ---------------------------------------------------------------- commands

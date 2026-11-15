@@ -13,8 +13,8 @@ from __future__ import annotations
 import asyncio
 
 from . import config
-from .brain import (HISTORY_LIMIT, MAX_STEPS, MAX_TOKENS, SYSTEM_PROMPT, Brain, SentenceChunker,
-                    _MissingKey, _Refused, _Truncated)
+from .brain import (HISTORY_LIMIT, MAX_STEPS, MAX_TOKENS, Brain, SentenceChunker,
+                    _MissingKey, _Refused, _Truncated, system_prompt)
 from .core import hub
 from .tools import registry
 
@@ -50,7 +50,7 @@ class GeminiBrain(Brain):
         decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
                                            parameters_json_schema=t["input_schema"])
                  for t in registry.tool_params()]
-        kw = dict(system_instruction=SYSTEM_PROMPT, max_output_tokens=MAX_TOKENS,
+        kw = dict(system_instruction=system_prompt(), max_output_tokens=MAX_TOKENS,
                   tools=[types.Tool(function_declarations=decls)] if decls else None)
         if config.GEMINI_THINKING_OFF:
             kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)   # faster first word

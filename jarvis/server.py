@@ -237,6 +237,9 @@ def _handle(d: dict) -> None:
         hub.resolve_permission(str(d.get("id")), bool(d.get("allow")))
     elif t == "capability":
         hub.set_capability(str(d.get("group")), bool(d.get("on")))
+    elif t == "provider":
+        line = hub.set_provider(str(d.get("mode")))
+        hub.say("jarvis", line)
     elif t == "listening":
         hub.set_listening_paused(bool(d.get("paused")))
     elif t == "ptt":

@@ -177,7 +177,7 @@ def test_level3_tool_denied_goes_back_as_error(isolated):
         hub.bind_loop(asyncio.get_running_loop())
         hub.subscribe(lambda ev: hub.loop.call_soon(hub.resolve_permission, ev["id"], False)
                       if ev["type"] == "permission" and ev["status"] == "pending" else None)
-        turns = [{"chunks": [], "content": [tool_block("t1", "run_command", {"command": "ls"})], "stop": "tool_use"},
+        turns = [{"chunks": [], "content": [tool_block("t1", "run_command", {"command": "rm x"})], "stop": "tool_use"},
                  {"chunks": ["Okay, I will not."], "content": [text_block("Okay, I will not.")]}]
         b, spoken = make(turns)
         await b.handle("run ls", "typed")

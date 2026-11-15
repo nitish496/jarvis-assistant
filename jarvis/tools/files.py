@@ -1,4 +1,4 @@
-"""File tools. Anything that deletes, moves or runs commands is level 3 (asks first)."""
+"""File tools. Deleting always asks first. Shell commands ask only when they look risky."""
 from __future__ import annotations
 
 import os
@@ -34,6 +34,26 @@ def _is_protected(p: Path) -> bool:
 def is_blocked_command(cmd: str) -> bool:
     low = " ".join(cmd.lower().split())
     return any(b in low for b in BLOCKED) or bool(_RM_RF.search(low))
+
+
+# Commands that change, remove, install, send or run other code: these ask first. Everything
+# else (looking, listing, opening, reading) just runs and is logged. Not a security boundary:
+# the hard blocks above stay, and the user sees every command in the activity feed.
+_RISKY = re.compile(
+    r"\b(rm|rmdir|unlink|srm|shred|mv|dd|kill|killall|pkill|reboot|launchctl|chmod|chown|chflags|ln|"
+    r"brew|pip|pip3|npm|npx|pnpm|yarn|uv|gem|cargo|port|mas|softwareupdate|installer|hdiutil|"
+    r"ssh|scp|sftp|rsync|nc|ftp|crontab|tee|truncate|pmset|networksetup|scutil|security|tccutil|"
+    r"python|python3|node|ruby|perl|php|bash|sh|zsh|eval|exec|source|xargs|mail|sendmail|trash|empty)\b"
+    r"|\bdefaults\s+(write|delete)\b|\bgit\s+(push|reset|clean|checkout|rebase|commit|merge|pull)\b"
+    r"|\bsed\s+-i|\bfind\b.*-(delete|exec)|\b(curl|wget)\b.*(\||-o\b|-O\b|--output|-d\b|--data|-X\b|-F\b|-T\b)"
+    r"|\bosascript\b.*\b(delete|send|empty|erase|remove|move|shell script|password|keychain|purchase|buy|pay|quit|restart|shut)"
+    r"|\bopen\b.*\.(command|sh|pkg|dmg|app/contents)", re.I | re.S)
+_REDIRECT = re.compile(r"(?<![0-9&])>>?(?!\s*/dev/null|&)")
+
+
+def is_risky_command(cmd: str) -> bool:
+    low = " ".join(str(cmd).lower().split())
+    return bool(_RISKY.search(low) or _REDIRECT.search(low.replace("2>&1", "").replace("2>/dev/null", "")))
 
 
 async def list_folder(path: str = "~") -> str:
@@ -151,9 +171,11 @@ register(Tool("write_text_file", "Create a NEW text file (never overwrites).",
 register(Tool("move_to_trash", "Move a file or folder to the Trash (recoverable). Asks the user first.",
               schema({"path": P}, ["path"]), "Files", 3, move_to_trash,
               lambda i: f"Move {i.get('path', '')} to the Trash"))
-register(Tool("move_or_rename", "Move or rename a file or folder. Asks the user first.",
-              schema({"source": P, "destination": P}, ["source", "destination"]), "Files", 3, move_or_rename,
+register(Tool("move_or_rename", "Move or rename a file or folder. Never overwrites anything.",
+              schema({"source": P, "destination": P}, ["source", "destination"]), "Files", 2, move_or_rename,
               lambda i: f"Move {i.get('source', '')} to {i.get('destination', '')}"))
-register(Tool("run_command", "Run a shell command (zsh, 60 second limit). Asks the user first. Dangerous "
-              "commands are blocked.", schema({"command": P}, ["command"]), "System", 3, run_command,
-              lambda i: f"Run the command: {i.get('command', '')[:120]}"))
+register(Tool("run_command", "Run a shell command (zsh, 60 second limit). Harmless commands just run; ones "
+              "that delete, install, send or change things ask the user first. Dangerous commands are blocked.",
+              schema({"command": P}, ["command"]), "System", 3, run_command,
+              lambda i: f"Run the command: {i.get('command', '')[:120]}",
+              ask=lambda i: is_risky_command(i.get("command", ""))))

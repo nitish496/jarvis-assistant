@@ -4,9 +4,10 @@
   const $ = (id) => document.getElementById(id);
   const CAPS = {
     Music: "Play a song, pause, skip, change the volume",
-    Files: "Find, read and create files. Deleting asks first",
-    Apps: "Open and quit apps, open websites",
+    Files: "Find, read, create and move files. Deleting asks first",
+    Apps: "Open and quit apps, open websites, type for you",
     Web: "Search the web",
+    Mail: "Read the inbox, draft mail. Sending asks first",
     System: "Battery, memory, disk, time, mute",
     Tasks: "Add, list and tick off tasks",
   };
@@ -37,7 +38,7 @@
         (ev.activity || []).forEach(addActivity);
         (ev.transcript || []).forEach((t) => addMessage(t.role, t.text, t.source, true));
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Nothing said yet. Type below, or just talk.</p>';
-        setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused);
+        setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {});
         setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         setState(ev.state || "idle", ev.detail || "");
@@ -50,6 +51,7 @@
         showAsk(); break;
       case "tasks": setTasks(ev.tasks || []); break;
       case "capabilities": setCaps(ev.groups || {}); break;
+      case "provider": setBrain(ev); break;
       case "listening": setListening(!!ev.paused); break;
       case "stats": setStats(ev); break;
       case "level": core.push(ev.v || 0, ev.source); break;
@@ -120,6 +122,15 @@
       box.appendChild(row);
     });
   }
+  let brainMode = "cloud";
+  function setBrain(p) {
+    brainMode = p.mode === "local" ? "local" : "cloud";
+    const b = $("brain"); b.textContent = brainMode === "local" ? "BRAIN: LOCAL" : "BRAIN: CLOUD";
+    b.classList.toggle("local", brainMode === "local");
+    b.title = `Thinking with ${p.model || brainMode}. Click to switch to ${brainMode === "local" ? "the cloud model" : "the local model on this Mac"}`;
+    $("provider").textContent = (p.model || "PERSONAL SYSTEM").toUpperCase();
+  }
+  $("brain").onclick = () => send({ type: "provider", mode: brainMode === "local" ? "cloud" : "local" });
   function setListening(paused) {
     const b = $("listen"); b.setAttribute("aria-pressed", String(!paused)); b.textContent = paused ? "MIC PAUSED" : "MIC ON";
   }

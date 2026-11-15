@@ -42,6 +42,11 @@ GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.1-flas
 # unless JARVIS_GEMINI_THINKING=off is set for a model that accepts it.
 GEMINI_THINKING_OFF = os.getenv("JARVIS_GEMINI_THINKING", "").lower() in ("off", "0", "false", "no")
 
+# Local model (Ollama on this Mac). Empty model = the first installed model that can call tools.
+OLLAMA_URL = os.getenv("JARVIS_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("JARVIS_OLLAMA_MODEL", "")
+OLLAMA_CTX = int(os.getenv("JARVIS_OLLAMA_CTX", "8192"))
+
 # Butler persona: address the user as "sir". JARVIS_SIR=0 turns it off.
 PERSONA_SIR = os.getenv("JARVIS_SIR", "1").lower() not in ("0", "false", "no", "off")
 
@@ -63,4 +68,5 @@ HOTKEY = "<alt>+<space>"                           # Option+Space: push-to-talk 
 # Files
 TASKS_FILE = DATA_DIR / "tasks.json"
 ACTION_LOG = DATA_DIR / "actions.jsonl"
-SETTINGS_FILE = DATA_DIR / "settings.json"
+SETTINGS_FILE = Path(os.getenv("JARVIS_SETTINGS_FILE", "") or DATA_DIR / "settings.json")
+MEMORY_FILE = Path(os.getenv("JARVIS_MEMORY_FILE", "") or DATA_DIR / "memory.json")

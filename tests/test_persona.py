@@ -17,4 +17,4 @@ def test_sir_can_be_switched_off(monkeypatch):
 
 
 def test_prompt_has_the_butler_persona():
-    assert '"sir"' in SYSTEM_PROMPT and "dry wit" in SYSTEM_PROMPT
+    assert '"sir"' in SYSTEM_PROMPT and "dry wit" in SYSTEM_PROMPT.lower()

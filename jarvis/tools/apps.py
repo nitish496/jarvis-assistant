@@ -88,6 +88,63 @@ async def open_website(url: str) -> str:
     return f"Opened {url}."
 
 
+KEY_CODES = {"return": 36, "enter": 36, "tab": 48, "space": 49, "escape": 53, "esc": 53, "delete": 51,
+             "backspace": 51, "up": 126, "down": 125, "left": 123, "right": 124, "home": 115, "end": 119,
+             "pageup": 116, "pagedown": 121}
+MODS = {"cmd": "command down", "command": "command down", "shift": "shift down", "alt": "option down",
+        "option": "option down", "opt": "option down", "ctrl": "control down", "control": "control down"}
+# Pressing Return in these apps sends a message, so that asks first.
+SENDING_APPS = ("messages", "whatsapp", "mail", "slack", "telegram", "discord", "signal", "teams", "outlook")
+NO_ACCESS = ("macOS is not letting me type. Allow Jarvis in System Settings, Privacy and Security, "
+             "Accessibility, then try again.")
+
+
+def _front_app() -> str:
+    code, out = registry._sh_sync(["osascript", "-e", 'tell application "System Events" to get name of first '
+                                   'process whose frontmost is true'], 3, None)
+    return out.lower() if code == 0 else ""
+
+
+def _keys_send(inp: dict) -> bool:
+    keys = str(inp.get("keys", "")).lower().replace(" ", "")
+    if keys.split("+")[-1] not in ("return", "enter"):
+        return False
+    front = _front_app()
+    return not front or any(a in front for a in SENDING_APPS)
+
+
+async def type_text(text: str) -> str:
+    code, out = await registry.osa(f'tell application "System Events" to keystroke {aq(text)}', timeout=20)
+    if code != 0:
+        raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])
+    return "Typed it."
+
+
+async def press_keys(keys: str) -> str:
+    parts = [p for p in str(keys).lower().replace(" ", "").split("+") if p]
+    if not parts:
+        raise ToolError("No key given.")
+    key, mods = parts[-1], [MODS[m] for m in parts[:-1] if m in MODS]
+    using = f" using {{{', '.join(mods)}}}" if mods else ""
+    if key in KEY_CODES:
+        cmd = f"key code {KEY_CODES[key]}{using}"
+    elif len(key) == 1:
+        cmd = f"keystroke {aq(key)}{using}"
+    else:
+        raise ToolError(f"I do not know the key {key}.")
+    code, out = await registry.osa(f'tell application "System Events" to {cmd}', timeout=10)
+    if code != 0:
+        raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])
+    return f"Pressed {keys}."
+
+
+register(Tool("type_text", "Type text with the keyboard into whatever app is in front (open or focus the app "
+              "first). Does not press Return.", schema({"text": {"type": "string"}}, ["text"]), "Apps", 2,
+              type_text, lambda i: f"Typing: {str(i.get('text', ''))[:60]}"))
+register(Tool("press_keys", "Press one key or shortcut in the app in front, e.g. 'return', 'cmd+t', 'cmd+shift+n', "
+              "'tab', 'escape', 'down'. Return inside a chat or mail app asks the user first.",
+              schema({"keys": {"type": "string"}}, ["keys"]), "Apps", 3, press_keys,
+              lambda i: f"Press {i.get('keys', '')}", ask=_keys_send))
 register(Tool("open_app", "Open a Mac app by name (fuzzy match, e.g. 'chrome').",
               schema({"name": {"type": "string"}}, ["name"]), "Apps", 2, open_app,
               lambda i: f"Opening {i.get('name', 'an app')}"))
