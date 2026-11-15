@@ -465,6 +465,10 @@ def make_brain(provider: Optional[str] = None, **kw) -> "Brain":
     (groq, cerebras, openrouter). Default: config.PROVIDER."""
     provider = provider or config.PROVIDER
     if provider == "local":
+        if config.LOCAL_ENGINE != "ollama":
+            from . import tuned_brain
+            if tuned_brain.ready():
+                return tuned_brain.TunedBrain(**kw)
         from .ollama_brain import OllamaBrain
         return OllamaBrain(**kw)
     if provider == "gemini":
@@ -530,6 +534,8 @@ class BrainHost:
 
     def label(self) -> str:
         if self.active == "local":
+            if getattr(self._brains.get("local"), "provider", "") == "tuned":
+                return "llama3.1 jarvis-tuned"
             from .ollama_brain import model_name
             return model_name()
         more = len(self._chain()) - 1

@@ -28,6 +28,12 @@ def _parse(when: str) -> dt.datetime:
     if low == "tomorrow":
         return (today + dt.timedelta(days=1)).replace(hour=9, minute=0)
     import re
+    days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    m = re.fullmatch(r"(?:on\s+|next\s+)?(" + "|".join(days) + r")\s*(.*)", low)
+    if m:                                                        # "friday 17:00": the next such day
+        ahead = (days.index(m.group(1)) - today.weekday()) % 7 or 7
+        base = _parse(m.group(2)) if m.group(2) else today.replace(hour=9, minute=0)
+        return base.replace(year=today.year, month=today.month, day=today.day) + dt.timedelta(days=ahead)
     m = re.fullmatch(r"(today|tomorrow|tonight)?\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", low)
     if m and (m.group(1) or m.group(3) or m.group(4)):          # "today 18:00", "tomorrow 9 am", "6 pm"
         hour, minute = int(m.group(2)), int(m.group(3) or 0)

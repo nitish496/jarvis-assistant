@@ -1,6 +1,7 @@
 """Mail tools: read the inbox of the Mac's Mail app, open a draft, send (sending always asks)."""
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 
 from jarvis.tools import registry
@@ -135,3 +136,41 @@ register(Tool("draft_mail", "Open a new mail draft in the Mail app, filled in bu
 register(Tool("send_mail", "Send an email now from the Mail app. Asks the user first.",
               schema({"to": S, "subject": S, "body": S}, ["to", "subject", "body"]), "Mail", 3, send_mail,
               lambda i: f"Send mail to {i.get('to', '')}: {i.get('subject', '')}"))
+
+
+async def open_gmail(account: str = "") -> str:
+    """Gmail on the web, in the browser, on the Google account he names."""
+    import re
+
+    from jarvis import memory
+    from jarvis.tools import screen
+    account = str(account or "").strip()
+    email = account if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]+", account, re.I) else ""
+    if account and not email:                         # a name: an address he told me to remember?
+        for fact in memory.facts():
+            m = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", fact)
+            if m and account.lower() in fact.lower():
+                email = m.group(0)
+                break
+    if email:
+        await registry.sh(["open", "https://mail.google.com/mail/u/?authuser=" + email])
+        return f"Opened Gmail on {email}."
+    if not account:
+        await registry.sh(["open", "https://mail.google.com/mail/"])
+        return "Opened Gmail in the browser."
+    # Only a name is known: open Google's account chooser and pick the row with that name on it.
+    await registry.sh(["open", "https://accounts.google.com/AccountChooser?continue=https://mail.google.com/mail/"])
+    for wait in (3.0, 2.5):
+        await asyncio.sleep(wait)
+        hit = await screen.find_text(account)
+        if hit:
+            await asyncio.to_thread(screen._click, hit[0], hit[1])
+            return f"Opened Gmail and chose the account {hit[2] or account}."
+    return (f"Gmail's account list is open in the browser, but I cannot see an account called {account} on it. "
+            "He can click the right one, or tell me its email address so I remember it.")
+
+
+register(Tool("open_gmail", "Open Gmail on the web in the browser, on a chosen Google account: give the account's "
+              "name or email address (empty = the current one). Use this when he says Gmail, Google mail, another "
+              "mail id, or 'switch account'. The check_mail tool only reads the Mail app.",
+              schema({"account": S}), "Mail", 1, open_gmail, lambda i: f"Opening Gmail {i.get('account', '')}".strip()))

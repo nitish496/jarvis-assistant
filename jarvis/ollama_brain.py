@@ -84,6 +84,54 @@ def pick_tools(text: str, tools: list[dict]) -> list[dict]:
     return [t for score, basic, t in scored[:MAX_LOCAL_TOOLS] if score > 0]
 
 
+def written_call(text: str) -> dict | None:
+    """A tool call the model wrote as text, turned back into a real one. None if it is not valid."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        d, _ = json.JSONDecoder().raw_decode(text[start:])
+    except Exception:
+        return None
+    args = d.get("parameters", d.get("arguments", {})) if isinstance(d, dict) else None
+    if not isinstance(args, dict) or d.get("name") not in registry.REGISTRY:
+        return None
+    return {"function": {"name": d["name"], "arguments": args}}
+
+
+class CallGate:
+    """Stands between the model's words and the user. A small model sometimes writes a tool call
+    out as text; nothing from a "{" onward is let through until it is clear that it is not one."""
+
+    def __init__(self) -> None:
+        self.held, self.raw, self.leaked = "", "", False
+
+    def feed(self, delta: str) -> str:
+        self.raw += delta
+        if self.leaked:
+            return ""
+        self.held += delta
+        cut = self.held.find("{")
+        if cut < 0:
+            out, self.held = self.held, ""
+            return out
+        tail = "".join(self.held[cut:].split())
+        if tail.startswith('{"name"'):
+            self.leaked, out, self.held = True, self.held[:cut], ""
+        elif '{"name"'.startswith(tail):
+            out, self.held = self.held[:cut], self.held[cut:]        # could still become one: wait
+        else:
+            out, self.held = self.held, ""
+        return out
+
+    def flush(self) -> str:
+        out, self.held = ("" if self.leaked else self.held), ""
+        return out
+
+    def call(self) -> dict | None:
+        return written_call(self.raw) if self.leaked else None
+
+
 _model: str | None = None
 
 
@@ -252,7 +300,7 @@ class OllamaBrain(Brain):
                 "messages": self._messages(),
                 "tools": self._tools(), "options": {"num_ctx": config.OLLAMA_CTX, "temperature": 0.3}}
         chunker = SentenceChunker()
-        round_text, calls, leaked = "", [], False
+        round_text, calls, gate = "", [], CallGate()
         timeout = aiohttp.ClientTimeout(total=180, sock_connect=3)
         async with aiohttp.ClientSession(timeout=timeout) as s:
             async with s.post(config.OLLAMA_URL + "/api/chat", json=body) as r:
@@ -268,10 +316,10 @@ class OllamaBrain(Brain):
                     m = d.get("message") or {}
                     calls.extend(m.get("tool_calls") or [])
                     delta = m.get("content") or ""
-                    if not delta or leaked:
+                    if not delta:
                         continue
-                    if '{"name"' in round_text + delta:      # a small model writing a tool call as words
-                        leaked = True
+                    delta = gate.feed(delta)
+                    if not delta:
                         continue
                     if hub.state != "speaking":
                         self._state("speaking")
@@ -280,11 +328,20 @@ class OllamaBrain(Brain):
                     self._partial()
                     for sent in chunker.feed(delta):
                         self._say_chunk(sent)
+        tail = gate.flush()                          # a lone "{" at the very end was ordinary text
+        if tail:
+            round_text += tail
+            self._said += tail
+            self._partial()
+            for sent in chunker.feed(tail):
+                self._say_chunk(sent)
         for sent in chunker.flush():
             self._say_chunk(sent)
         if round_text.strip():
             self._parts.append(round_text)
             self._said += " "
+        if not calls and gate.call():                # run the call it meant to make
+            calls.append(gate.call())
         return round_text, calls
 
     async def _explain_error(self, e: Exception) -> None:

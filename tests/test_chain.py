@@ -110,3 +110,34 @@ def test_spoken_times():
     from jarvis.tools.personal import _parse
     assert (_parse("today 18:00").hour, _parse("6 pm").hour, _parse("tomorrow 9 am").hour) == (18, 18, 9)
     assert _parse("2026-11-20 07:30").minute == 30
+
+
+def test_call_gate_hides_and_recovers_written_tool_calls():
+    import jarvis.tools  # noqa: F401
+    from jarvis.ollama_brain import CallGate
+
+    def run(pieces):
+        g = CallGate()
+        return "".join(g.feed(p) for p in pieces) + g.flush(), g.call()
+
+    shown, call = run(["Checking for new mail... ", '{"na', 'me": "check_mail", "param', 'eters": {"account": "Google"}}'])
+    assert shown == "Checking for new mail... " and call["function"]["name"] == "check_mail"
+    assert run(["Use {curly} braces", " like {this}."]) == ("Use {curly} braces like {this}.", None)
+    assert run(["ends with {"]) == ("ends with {", None)
+    assert run(['{"name": "no_such_tool", "parameters": {}}']) == ("", None)
+
+
+def test_lessons_use_real_tools_and_local_falls_back_without_adapter(monkeypatch, tmp_path):
+    import sys
+    sys.path.insert(0, "scripts")
+    import jarvis.tools  # noqa: F401
+    from jarvis import brain, config
+    from jarvis.tools import registry
+    from train_data import FLOWS, TALK, TOOLS
+    assert len(TALK) > 120 and "open_gmail" in registry.REGISTRY
+    for name, asks, args, result, replies in TOOLS:
+        assert name in registry.REGISTRY and set(args) <= set(registry.REGISTRY[name].input_schema["properties"])
+    for flow in FLOWS:
+        assert flow[-1][0] == "a"
+    monkeypatch.setattr(config, "TUNED_ADAPTER", tmp_path)          # no adapter here
+    assert type(brain.make_brain("local")).__name__ == "OllamaBrain"

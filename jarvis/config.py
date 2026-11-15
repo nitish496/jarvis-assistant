@@ -98,6 +98,13 @@ OLLAMA_URL = os.getenv("JARVIS_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/"
 OLLAMA_MODEL = os.getenv("JARVIS_OLLAMA_MODEL", "")
 OLLAMA_CTX = int(os.getenv("JARVIS_OLLAMA_CTX", "8192"))
 
+# The trained local model: base weights from Hugging Face plus the adapter made by scripts/train_local.sh.
+# JARVIS_LOCAL=ollama goes back to the plain Ollama model.
+TUNED_BASE = os.getenv("JARVIS_TUNED_BASE", "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit")
+TUNED_ADAPTER = Path(os.getenv("JARVIS_TUNED_ADAPTER", str(Path(__file__).resolve().parent.parent / "models" / "jarvis-lora")))
+TUNED_PORT = int(os.getenv("JARVIS_TUNED_PORT", "8766"))
+LOCAL_ENGINE = os.getenv("JARVIS_LOCAL", "auto").lower()      # auto | tuned | ollama
+
 # Butler persona: address the user as "sir". JARVIS_SIR=0 turns it off.
 PERSONA_SIR = os.getenv("JARVIS_SIR", "1").lower() not in ("0", "false", "no", "off")
 
