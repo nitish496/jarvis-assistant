@@ -1,295 +1,286 @@
-"use strict";
+/* Jarvis dashboard: live link to the backend + the animated core. No libraries. */
 (() => {
-const $ = (id) => document.getElementById(id);
-const GROUPS = {
-  Music:  ["Play a song or playlist", "Pause, resume, skip", "Change the volume"],
-  Files:  ["Find files by name", "Read and summarize files", "Create new files", "Delete files (asks first)"],
-  Apps:   ["Open any app", "Quit apps"],
-  Web:    ["Search the web", "Open websites"],
-  System: ["Check CPU, battery and disk", "Set the system volume"],
-  Tasks:  ["Add tasks", "List what is due", "Mark tasks complete"],
-};
-const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const S = { state: "idle", detail: "", paused: false, caps: {}, tasks: [], perms: {}, ws: null, retry: 0, talking: false, partial: null };
-
-/* ---------------------------------------------------------------- websocket */
-function connect() {
-  const ws = new WebSocket(`ws://${location.host}/ws`);
-  S.ws = ws;
-  ws.onopen = () => { S.retry = 0; setConn("ok", "connected"); };
-  ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onEvent(m); };
-  ws.onclose = () => {
-    if (S.ws !== ws) return;
-    setConn("bad", "reconnecting");
-    const delay = Math.min(8000, 400 * 2 ** S.retry++);
-    setTimeout(connect, delay);
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const CAPS = {
+    Music: "Play a song, pause, skip, change the volume",
+    Files: "Find, read and create files. Deleting asks first",
+    Apps: "Open and quit apps, open websites",
+    Web: "Search the web",
+    System: "Battery, memory, disk, time, mute",
+    Tasks: "Add, list and tick off tasks",
   };
-  ws.onerror = () => { try { ws.close(); } catch {} };
-}
-function send(obj) { if (S.ws && S.ws.readyState === 1) { S.ws.send(JSON.stringify(obj)); return true; } return false; }
-function setConn(cls, text) { const c = $("conn"); c.className = "conn " + cls; c.querySelector("span").textContent = text; }
+  const STATE_TEXT = {
+    idle: ["STANDING BY", 'Say "Jarvis", or hold Option+Space'],
+    listening: ["LISTENING", "Go ahead"],
+    thinking: ["WORKING", ""],
+    speaking: ["SPEAKING", 'Say "Jarvis, stop" to cut in'],
+    waiting_permission: ["AWAITING YOUR OK", ""],
+  };
+  let ws = null, retry = 500, state = "idle", tasks = [], asks = new Map(), liveMsg = null;
 
-function onEvent(m) {
-  switch (m.type) {
-    case "snapshot":
-      $("feed").innerHTML = ""; $("msgs").innerHTML = ""; $("perms").innerHTML = ""; S.perms = {}; S.partial = null;
-      setState(m.state, m.detail);
-      (m.activity || []).forEach((a) => addActivity(a, true));
-      (m.transcript || []).forEach((t) => addTranscript(t));
-      renderCaps(m.capabilities || {});
-      setPaused(!!m.listening_paused);
-      renderTasks(m.tasks || []);
-      (m.permissions || []).forEach(onPermission);
-      if (m.stats) renderStats(m.stats);
-      break;
-    case "state": setState(m.state, m.detail); break;
-    case "activity": addActivity(m); break;
-    case "transcript": addTranscript(m); break;
-    case "permission": onPermission(m); break;
-    case "tasks": renderTasks(m.tasks || []); break;
-    case "capabilities": renderCaps(m.groups || {}); break;
-    case "listening": setPaused(!!m.paused); break;
-    case "stats": renderStats(m); break;
-    case "stop": S.partial = null; break;
+  // ---------------------------------------------------------------- link
+  const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onopen = () => { retry = 500; $("link").classList.add("on"); $("link").lastElementChild.textContent = "LINKED"; };
+    ws.onclose = () => {
+      $("link").classList.remove("on"); $("link").lastElementChild.textContent = "OFFLINE";
+      setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
+    };
+    ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
   }
-}
-
-/* ---------------------------------------------------------------- state */
-const NAMES = { idle: "IDLE", listening: "LISTENING", thinking: "THINKING", speaking: "SPEAKING", waiting_permission: "NEEDS YOUR OK" };
-const DEFAULT_DETAIL = { idle: 'Say "Jarvis" or type a command', listening: "I'm listening...", thinking: "Working on it...", speaking: "", waiting_permission: "" };
-function setState(state, detail) {
-  S.state = state || "idle"; S.detail = detail || "";
-  document.body.dataset.state = S.state;
-  $("stateName").textContent = NAMES[S.state] || S.state.toUpperCase();
-  $("stateDetail").textContent = S.detail || DEFAULT_DETAIL[S.state] || "";
-  if (reduceMotion) drawCore(0);
-}
-
-/* ---------------------------------------------------------------- activity feed */
-const ICONS = { info: "•", tool: "⚙", warn: "⚠", error: "✖", ask: "?" };
-function hms(ts) { const d = new Date((ts || Date.now() / 1000) * 1000); return d.toTimeString().slice(0, 8); }
-function addActivity(a, bulk) {
-  const li = document.createElement("li");
-  const kind = ICONS[a.kind] ? a.kind : "info";
-  li.className = "k-" + kind;
-  const ts = document.createElement("span"); ts.className = "ts"; ts.textContent = hms(a.ts);
-  const ic = document.createElement("span"); ic.className = "ic"; ic.textContent = ICONS[kind];
-  const tx = document.createElement("span"); tx.className = "tx"; tx.textContent = a.text || "";
-  li.append(ts, ic, tx);
-  if (a.level) { const lv = document.createElement("span"); lv.className = "lv l" + a.level; lv.textContent = "L" + a.level; lv.title = "Permission level " + a.level; li.append(lv); }
-  if (bulk) li.style.animation = "none";
-  const feed = $("feed");
-  feed.prepend(li);   // snapshot arrives oldest-first, so prepending keeps newest on top
-  while (feed.children.length > 200) feed.lastChild.remove();
-  $("feedCount").textContent = feed.children.length + " events";
-}
-
-/* ---------------------------------------------------------------- permissions */
-function onPermission(p) {
-  const box = $("perms");
-  const old = S.perms[p.id];
-  if (p.status !== "pending") { if (old) { old.remove(); delete S.perms[p.id]; } return; }
-  if (old) return;
-  const card = document.createElement("div"); card.className = "perm"; card.setAttribute("role", "alertdialog");
-  const q = document.createElement("div"); q.className = "q"; q.textContent = "Jarvis needs your permission" + (p.tool ? " · " + p.tool : "");
-  const s = document.createElement("div"); s.className = "s"; s.textContent = p.summary;
-  const row = document.createElement("div"); row.className = "row";
-  const a = document.createElement("button"); a.className = "btn allow"; a.textContent = "Allow";
-  const d = document.createElement("button"); d.className = "btn deny"; d.textContent = "Deny";
-  a.onclick = () => send({ type: "permission", id: p.id, allow: true });
-  d.onclick = () => send({ type: "permission", id: p.id, allow: false });
-  row.append(a, d); card.append(q, s, row); box.append(card); S.perms[p.id] = card;
-  a.focus({ preventScroll: true });
-}
-
-/* ---------------------------------------------------------------- capabilities */
-function renderCaps(groups) {
-  S.caps = groups;
-  const box = $("caps");
-  if (!box.children.length) {
-    for (const g of Object.keys(GROUPS)) {
-      const d = document.createElement("div"); d.className = "cap"; d.dataset.g = g;
-      d.innerHTML = `<div class="cap-head"><span></span><label class="toggle"><input type="checkbox" aria-label="${g}"><span class="sw"></span></label></div><ul></ul>`;
-      d.querySelector("span").textContent = g;
-      GROUPS[g].forEach((t) => { const li = document.createElement("li"); li.textContent = t; d.querySelector("ul").append(li); });
-      d.querySelector("input").onchange = (e) => send({ type: "capability", group: g, on: e.target.checked });
-      box.append(d);
+  function handle(ev) {
+    switch (ev.type) {
+      case "snapshot":
+        $("feed").innerHTML = ""; $("log").innerHTML = ""; asks.clear(); liveMsg = null;
+        (ev.activity || []).forEach(addActivity);
+        (ev.transcript || []).forEach((t) => addMessage(t.role, t.text, t.source, true));
+        if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Nothing said yet. Type below, or just talk.</p>';
+        setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused);
+        setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
+        (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
+        setState(ev.state || "idle", ev.detail || "");
+        break;
+      case "state": setState(ev.state, ev.detail || ""); break;
+      case "activity": addActivity(ev); break;
+      case "transcript": addMessage(ev.role, ev.text, ev.source, ev.final !== false); break;
+      case "permission":
+        if (ev.status === "pending") asks.set(ev.id, ev); else asks.delete(ev.id);
+        showAsk(); break;
+      case "tasks": setTasks(ev.tasks || []); break;
+      case "capabilities": setCaps(ev.groups || {}); break;
+      case "listening": setListening(!!ev.paused); break;
+      case "stats": setStats(ev); break;
+      case "level": core.push(ev.v || 0, ev.source); break;
+      case "stop": core.push(0, "voice"); break;
     }
   }
-  box.querySelectorAll(".cap").forEach((d) => {
-    const on = groups[d.dataset.g] !== false;
-    d.querySelector("input").checked = on; d.classList.toggle("off", !on);
-  });
-}
-function setPaused(p) { S.paused = p; $("pause").checked = p; }
 
-/* ---------------------------------------------------------------- tasks */
-function renderTasks(tasks) {
-  S.tasks = tasks;
-  const ul = $("tasks"); ul.innerHTML = "";
-  if (!tasks.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "No tasks yet."; ul.append(li); return; }
-  const today = new Date().toISOString().slice(0, 10);
-  for (const t of tasks) {
-    const li = document.createElement("li"); if (t.done) li.className = "done";
-    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!t.done; cb.setAttribute("aria-label", "Done: " + t.title);
-    cb.onchange = () => send({ type: "task_done", id: t.id, done: cb.checked });
-    const tt = document.createElement("span"); tt.className = "t"; tt.textContent = t.title;
-    li.append(cb, tt);
-    if (t.due) { const du = document.createElement("span"); du.className = "due" + (!t.done && String(t.due).slice(0, 10) < today ? " over" : ""); du.textContent = String(t.due).slice(0, 10); li.append(du); }
-    const x = document.createElement("button"); x.className = "del"; x.textContent = "×"; x.title = "Delete"; x.setAttribute("aria-label", "Delete " + t.title);
-    x.onclick = () => send({ type: "task_delete", id: t.id });
-    li.append(x); ul.append(li);
+  // ---------------------------------------------------------------- state + captions
+  function setState(s, detail) {
+    state = s; document.body.dataset.state = s;
+    const [label, hint] = STATE_TEXT[s] || [s.toUpperCase(), ""];
+    $("state").textContent = label;
+    $("detail").textContent = s === "waiting_permission" ? "" : (detail || hint);
+    core.setState(s);
   }
-}
-
-/* ---------------------------------------------------------------- stats gauges */
-const GAUGES = [["cpu", "CPU"], ["mem", "Memory"], ["bat", "Battery"], ["disk", "Disk"]];
-const R = 34, C = 2 * Math.PI * R;
-function buildGauges() {
-  const box = $("gauges");
-  for (const [k, name] of GAUGES) {
-    const d = document.createElement("div"); d.className = "gauge"; d.id = "g-" + k;
-    d.innerHTML = `<svg viewBox="0 0 84 84"><circle class="track" cx="42" cy="42" r="${R}"/><circle class="val" cx="42" cy="42" r="${R}" transform="rotate(-90 42 42)" stroke-dasharray="${C}" stroke-dashoffset="${C}"/><text x="42" y="49">--</text></svg><div class="name">${name}</div><div class="sub-t">&nbsp;</div>`;
-    box.append(d);
+  function caption(text, who) {
+    const c = $("caption"); c.textContent = text || ""; c.classList.toggle("you", who === "user");
   }
-}
-function gauge(k, pct, sub, invert) {
-  const d = $("g-" + k), v = d.querySelector(".val"), t = d.querySelector("text");
-  if (pct == null || isNaN(pct)) { t.textContent = "--"; v.style.strokeDashoffset = C; d.querySelector(".sub-t").textContent = sub || "n/a"; return; }
-  pct = Math.max(0, Math.min(100, pct));
-  v.style.strokeDashoffset = C * (1 - pct / 100);
-  const bad = invert ? 100 - pct : pct;
-  v.setAttribute("class", "val" + (bad >= 90 ? " crit" : bad >= 75 ? " warn" : ""));
-  t.textContent = Math.round(pct) + "%"; d.querySelector(".sub-t").textContent = sub || "";
-}
-function renderStats(s) {
-  gauge("cpu", s.cpu_percent, "");
-  gauge("mem", s.memory_percent, s.memory_used_gb != null ? `${s.memory_used_gb} / ${s.memory_total_gb} GB` : "");
-  gauge("bat", s.battery_percent, s.battery_percent == null ? "no battery" : (s.battery_charging ? "charging" : "on battery"), true);
-  gauge("disk", s.disk_percent, s.disk_free_gb != null ? `${s.disk_free_gb} GB free` : "");
-}
 
-/* ---------------------------------------------------------------- chat */
-function addTranscript(t) {
-  const msgs = $("msgs");
-  const role = t.role === "user" ? "user" : "jarvis";
-  if (role === "jarvis" && S.partial) { S.partial.remove(); S.partial = null; }   // final (or newer partial) replaces the old partial
-  const b = document.createElement("div"); b.className = "bubble " + role + (t.final === false ? " partial" : "");
-  b.textContent = t.text;
-  if (t.source && role === "user" && t.source !== "typed") { const sm = document.createElement("small"); sm.textContent = t.source; b.append(sm); }
-  msgs.append(b);
-  if (t.final === false && role === "jarvis") S.partial = b;
-  while (msgs.children.length > 200) msgs.firstChild.remove();
-  msgs.scrollTop = msgs.scrollHeight;
-}
-function openChat(open) {
-  const c = $("chat"); c.classList.toggle("open", open); c.setAttribute("aria-hidden", String(!open));
-  if (open) { setTimeout(() => $("chatInput").focus(), 120); $("msgs").scrollTop = $("msgs").scrollHeight; }
-}
-function sendCommand(input) {
-  const v = input.value.trim(); if (!v) return;
-  if (send({ type: "command", text: v })) input.value = "";
-}
-
-/* ---------------------------------------------------------------- the core (canvas HUD) */
-const cv = $("core"), cx = cv.getContext("2d");
-const COL = { idle: [51, 161, 255], listening: [63, 240, 255], thinking: [90, 150, 255], speaking: [63, 220, 255], waiting_permission: [255, 178, 63] };
-let col = COL.idle.slice(), level = 0, spin = 0, last = 0, t0 = performance.now();
-function rgba(c, a) { return `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
-function arc(r, a0, a1, w, c, a) { cx.beginPath(); cx.arc(0, 0, r, a0, a1); cx.lineWidth = w; cx.strokeStyle = rgba(c, a); cx.stroke(); }
-function drawCore(now) {
-  const dpr = Math.min(2, window.devicePixelRatio || 1), size = cv.clientWidth || 460;
-  if (cv.width !== size * dpr) { cv.width = cv.height = size * dpr; }
-  const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
-  const t = reduceMotion ? 0 : (now - t0) / 1000;
-  const target = COL[S.state] || COL.idle;
-  for (let i = 0; i < 3; i++) col[i] += (target[i] - col[i]) * Math.min(1, dt * 6);
-  const st = S.state;
-  const lvTarget = st === "listening" ? 1 : st === "speaking" ? 0.8 : st === "thinking" ? 0.5 : st === "waiting_permission" ? 0.4 : 0.2;
-  level += (lvTarget - level) * Math.min(1, dt * 4);
-  if (!reduceMotion) spin += dt * (st === "thinking" ? 2.4 : 0.25);
-  cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, size, size);
-  cx.translate(size / 2, size / 2);
-  const u = size / 460;                      // design units
-  cx.scale(u, u);
-  cx.lineCap = "round";
-  let breath = 0;
-  if (st === "idle") breath = Math.sin(t * 1.1) * 0.5 + 0.5;
-  else if (st === "waiting_permission") breath = Math.sin(t * 1.6) * 0.5 + 0.5;
-  else if (st === "listening") breath = Math.sin(t * 5) * 0.5 + 0.5;
-  else if (st === "speaking") breath = (Math.sin(t * 9) * Math.sin(t * 5.3) * 0.5 + 0.5);
-  else breath = Math.sin(t * 2.5) * 0.5 + 0.5;
-  const dim = st === "idle" ? 0.55 : 1;
-  // outer glow
-  const g = cx.createRadialGradient(0, 0, 40, 0, 0, 215);
-  g.addColorStop(0, rgba(col, 0.22 * dim + 0.12 * breath)); g.addColorStop(1, rgba(col, 0));
-  cx.fillStyle = g; cx.beginPath(); cx.arc(0, 0, 215, 0, 7); cx.fill();
-  // tick ring
-  cx.save(); cx.rotate(spin * 0.4);
-  for (let i = 0; i < 72; i++) { const a = i / 72 * Math.PI * 2, big = i % 6 === 0; cx.beginPath();
-    cx.moveTo(Math.cos(a) * 200, Math.sin(a) * 200); cx.lineTo(Math.cos(a) * (big ? 190 : 194), Math.sin(a) * (big ? 190 : 194));
-    cx.lineWidth = big ? 2 : 1; cx.strokeStyle = rgba(col, (big ? 0.5 : 0.25) * dim); cx.stroke(); }
-  cx.restore();
-  arc(182, 0, 7, 1.5, col, 0.25 * dim);
-  // rotating segments (thinking: fast and bold)
-  const segs = st === "thinking" ? 3 : 4, segA = st === "thinking" ? 0.95 : 0.35;
-  for (let i = 0; i < segs; i++) { const a = spin * (st === "thinking" ? 1 : -0.6) + i * (Math.PI * 2 / segs); arc(164, a, a + segA, st === "thinking" ? 5 : 2, col, (st === "thinking" ? 0.95 : 0.35) * dim); }
-  if (st === "thinking") for (let i = 0; i < 3; i++) { const a = -spin * 1.6 + i * 2.09; arc(142, a, a + 0.6, 3, col, 0.7); }
-  else arc(142, 0, 7, 1, col, 0.2 * dim);
-  // ripple rings (listening pulses outward, speaking waveform)
-  if (st === "listening" || st === "speaking") {
-    for (let k = 0; k < 3; k++) { const p = ((t * (st === "listening" ? 0.7 : 0.5) + k / 3) % 1);
-      arc(60 + p * 100, 0, 7, 2, col, (1 - p) * 0.6); }
+  // ---------------------------------------------------------------- chat
+  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  function addMessage(role, text, source, final) {
+    const log = $("log"); const empty = log.querySelector(".empty"); if (empty) empty.remove();
+    const mine = role === "user";
+    if (!mine && liveMsg) {                       // a streaming reply grows in place
+      liveMsg.querySelector(".body").textContent = text;
+      if (final) { liveMsg.classList.remove("live"); liveMsg = null; }
+    } else {
+      const d = document.createElement("div");
+      d.className = `msg ${mine ? "you" : "jarvis"}${final ? "" : " live"}`;
+      const via = mine && source && source !== "typed" ? ` · ${source === "hotkey" ? "PUSH TO TALK" : "VOICE"}` : "";
+      d.innerHTML = `<div class="who">${mine ? "YOU" : "JARVIS"}${via}</div><div class="body">${esc(text)}</div>`;
+      log.appendChild(d); if (!mine && !final) liveMsg = d;
+      while (log.children.length > 200) log.firstChild.remove();
+    }
+    log.scrollTop = log.scrollHeight;
+    caption(text, role);
   }
-  // core disc
-  const pulse = st === "idle" ? 4 * breath : st === "listening" ? 8 * breath : st === "waiting_permission" ? 7 * breath : st === "speaking" ? 7 * breath : 3 * breath;
-  const r = 66 + pulse;
-  const cg = cx.createRadialGradient(0, -r * 0.3, 4, 0, 0, r);
-  cg.addColorStop(0, rgba([255, 255, 255], 0.55 * dim)); cg.addColorStop(0.35, rgba(col, 0.75 * dim)); cg.addColorStop(1, rgba(col, 0.12));
-  cx.fillStyle = cg; cx.beginPath(); cx.arc(0, 0, r, 0, 7); cx.fill();
-  cx.shadowColor = rgba(col, 0.9); cx.shadowBlur = 20; arc(r, 0, 7, 2.5, col, 0.9 * dim); cx.shadowBlur = 0;
-  // speaking waveform across the core
-  if (st === "speaking" || st === "listening") {
-    cx.beginPath();
-    for (let x = -50; x <= 50; x += 2) { const env = 1 - (x / 50) ** 2, amp = (st === "speaking" ? 22 : 8) * env * (0.5 + 0.5 * Math.sin(t * 7 + x * 0.12) * Math.sin(t * 3.1 + x * 0.05));
-      const y = Math.sin(t * 12 + x * 0.22) * amp; x === -50 ? cx.moveTo(x, y) : cx.lineTo(x, y); }
-    cx.lineWidth = 2.5; cx.strokeStyle = "rgba(255,255,255,.9)"; cx.stroke();
-  } else if (st === "waiting_permission") {
-    cx.fillStyle = "rgba(255,255,255,.9)"; cx.font = "600 54px -apple-system,Helvetica,sans-serif"; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.fillText("?", 0, 3);
-  }
-}
-function loop(now) { drawCore(now); if (!reduceMotion) requestAnimationFrame(loop); }
 
-/* ---------------------------------------------------------------- wiring */
-function pttDown() { if (S.talking) return; S.talking = true; $("ptt").classList.add("talking"); send({ type: "ptt", down: true }); }
-function pttUp() { if (!S.talking) return; S.talking = false; $("ptt").classList.remove("talking"); send({ type: "ptt", down: false }); }
-function init() {
-  buildGauges(); renderCaps({}); renderTasks([]);
-  $("stop").onclick = () => send({ type: "stop" });
-  $("pause").onchange = (e) => send({ type: "listening", paused: e.target.checked });
-  const p = $("ptt");
-  p.addEventListener("pointerdown", (e) => { e.preventDefault(); p.setPointerCapture(e.pointerId); pttDown(); });
-  p.addEventListener("pointerup", pttUp); p.addEventListener("pointercancel", pttUp); p.addEventListener("lostpointercapture", pttUp);
-  $("chatBtn").onclick = () => openChat(!$("chat").classList.contains("open"));
-  $("chatClose").onclick = () => openChat(false);
-  $("quick").onsubmit = (e) => { e.preventDefault(); sendCommand($("quickInput")); };
-  $("chatForm").onsubmit = (e) => { e.preventDefault(); sendCommand($("chatInput")); };
-  $("taskForm").onsubmit = (e) => {
-    e.preventDefault(); const t = $("taskTitle").value.trim(); if (!t) return;
-    if (send({ type: "task_add", title: t, due: $("taskDue").value || null })) { $("taskTitle").value = ""; $("taskDue").value = ""; }
+  // ---------------------------------------------------------------- activity
+  function addActivity(a) {
+    const li = document.createElement("li"); li.className = `k-${a.kind || "info"}`;   // prefixed: "ask" is also the permission card's class
+    const t = new Date((a.ts || Date.now() / 1000) * 1000).toTimeString().slice(0, 8);
+    li.innerHTML = `<time>${t}</time><span class="t">${esc(a.text)}${a.level ? `<span class="lv">L${a.level}</span>` : ""}</span>`;
+    const feed = $("feed"); feed.prepend(li);
+    while (feed.children.length > 200) feed.lastChild.remove();
+    $("actcount").textContent = feed.children.length;
+  }
+
+  // ---------------------------------------------------------------- permission
+  function showAsk() {
+    const first = asks.values().next().value;
+    $("ask").hidden = !first;
+    if (first) { $("ask-t").textContent = first.summary; $("ask").dataset.id = first.id; }
+  }
+  $("ask-yes").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: true });
+  $("ask-no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
+
+  // ---------------------------------------------------------------- capabilities, system, tasks
+  function setCaps(groups) {
+    const box = $("caps"); box.innerHTML = "";
+    Object.keys(CAPS).forEach((g) => {
+      const on = groups[g] !== false;
+      const row = document.createElement("div"); row.className = `cap${on ? "" : " off"}`;
+      row.innerHTML = `<span class="name">${g.toUpperCase()}</span>
+        <button class="sw" role="switch" aria-checked="${on}" aria-label="${g}"></button><span class="what">${CAPS[g]}</span>`;
+      row.querySelector(".sw").onclick = () => send({ type: "capability", group: g, on: !on });
+      box.appendChild(row);
+    });
+  }
+  function setListening(paused) {
+    const b = $("listen"); b.setAttribute("aria-pressed", String(!paused)); b.textContent = paused ? "MIC PAUSED" : "MIC ON";
+  }
+  $("listen").onclick = () => send({ type: "listening", paused: $("listen").getAttribute("aria-pressed") === "true" });
+  function meter(k, pct, text, hot) {
+    const m = document.querySelector(`.meter[data-k="${k}"]`); if (!m) return;
+    m.querySelector("i").style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
+    m.querySelector("b").textContent = text; m.classList.toggle("hot", !!hot);
+  }
+  function setStats(s) {
+    meter("cpu", s.cpu_percent, `${Math.round(s.cpu_percent || 0)}%`, s.cpu_percent > 85);
+    meter("mem", s.memory_percent, `${Math.round(s.memory_percent || 0)}%`, s.memory_percent > 88);
+    if (s.battery_percent == null) meter("bat", 0, "n/a");
+    else meter("bat", s.battery_percent, `${Math.round(s.battery_percent)}%`, s.battery_percent < 20 && !s.battery_charging);
+    meter("disk", s.disk_percent, `${Math.round(s.disk_percent || 0)}%`, s.disk_percent > 90);
+    const bits = [];
+    if (s.memory_used_gb != null) bits.push(`${s.memory_used_gb.toFixed(1)} of ${Math.round(s.memory_total_gb)} GB memory`);
+    if (s.disk_free_gb != null) bits.push(`${Math.round(s.disk_free_gb)} GB free`);
+    if (s.battery_charging) bits.push("charging");
+    $("statnote").textContent = bits.join(" · ");
+  }
+  function setTasks(list) {
+    tasks = list; const ul = $("tasks"); ul.innerHTML = "";
+    const today = new Date().toISOString().slice(0, 10);
+    const open = list.filter((t) => !t.done).length;
+    $("taskcount").textContent = open ? open : "";
+    if (!list.length) { ul.innerHTML = '<li class="empty" style="display:block">No tasks. Say "Jarvis, add task ..."</li>'; return; }
+    [...list].sort((a, b) => (a.done - b.done) || String(a.due || "9").localeCompare(String(b.due || "9"))).forEach((t) => {
+      const li = document.createElement("li"); if (t.done) li.className = "done";
+      const cls = !t.due || t.done ? "" : t.due < today ? " late" : t.due === today ? " today" : "";
+      li.innerHTML = `<button class="box" aria-label="Done"></button><span class="title">${esc(t.title)}</span>
+        <span class="due${cls}">${t.due ? (t.due === today ? "TODAY" : t.due.slice(5)) : ""}</span><button class="x" aria-label="Delete">×</button>`;
+      li.querySelector(".box").onclick = () => send({ type: "task_done", id: t.id, done: !t.done });
+      li.querySelector(".x").onclick = () => send({ type: "task_delete", id: t.id });
+      ul.appendChild(li);
+    });
+  }
+  $("addtask").onsubmit = (e) => {
+    e.preventDefault(); const v = $("tasktitle").value.trim(); if (!v) return;
+    send({ type: "task_add", title: v, due: $("taskdue").value || null }); $("tasktitle").value = ""; $("taskdue").value = "";
   };
-  document.addEventListener("keydown", (e) => {
-    const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement && document.activeElement.tagName);
-    if (e.key === "Escape") { openChat(false); send({ type: "stop" }); return; }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openChat(!$("chat").classList.contains("open")); return; }
-    if (e.key === "/" && !typing) { e.preventDefault(); openChat(true); return; }
-    if (e.code === "Space" && !typing && !e.repeat && document.activeElement === document.body) { e.preventDefault(); pttDown(); }
+
+  // ---------------------------------------------------------------- controls
+  $("say").onsubmit = (e) => {
+    e.preventDefault(); const v = $("text").value.trim(); if (!v) return;
+    send({ type: "command", text: v }); $("text").value = "";
+  };
+  $("stop").onclick = () => send({ type: "stop" });
+  document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
+    $("pane-chat").hidden = t.dataset.tab !== "chat"; $("pane-tasks").hidden = t.dataset.tab !== "tasks";
+  }));
+  let held = false;
+  const ptt = (down) => { if (down === held) return; held = down; $("ptt").classList.toggle("held", down); send({ type: "ptt", down }); };
+  $("ptt").onpointerdown = () => ptt(true);
+  window.addEventListener("pointerup", () => ptt(false));
+  const typing = () => /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { send({ type: "stop" }); $("text").blur(); }
+    else if (e.key === "/" && !typing()) { e.preventDefault(); document.querySelector('.tab[data-tab="chat"]').click(); $("text").focus(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("text").focus(); }
+    else if (e.code === "Space" && !typing() && !e.repeat) { e.preventDefault(); ptt(true); }
   });
-  document.addEventListener("keyup", (e) => { if (e.code === "Space") pttUp(); });
-  window.addEventListener("blur", pttUp);
-  setConn("", "connecting"); connect();
-  if (reduceMotion) { drawCore(0); window.addEventListener("resize", () => drawCore(0)); } else requestAnimationFrame(loop);
-}
-init();
-window.__jarvis = { S, onEvent };   // debugging / tests
+  window.addEventListener("keyup", (e) => { if (e.code === "Space" && held) ptt(false); });
+  setInterval(() => {
+    const d = new Date();
+    $("clock").textContent = d.toTimeString().slice(0, 8);
+    $("date").textContent = d.toLocaleDateString(undefined, { weekday: "short", day: "2-digit", month: "short" }).toUpperCase();
+  }, 500);
+
+  // ---------------------------------------------------------------- the core (canvas)
+  const core = (() => {
+    const cv = $("core"), g = cv.getContext("2d");
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const BARS = 96, bars = new Float32Array(BARS), seed = Array.from({ length: BARS }, (_, i) => Math.sin(i * 12.9898) * 43758.5453 % 1);
+    let W = 0, H = 0, dpr = 1, st = "idle", level = 0, target = 0, lastLevel = 0, spin = 0, t0 = performance.now(), energy = 0;
+    const P = {   // per state: accent rgb, ring speed, how lively the bars are when no loudness arrives
+      idle: { c: [87, 207, 255], speed: .12, base: .04 },
+      listening: { c: [120, 235, 255], speed: .3, base: .1 },
+      thinking: { c: [200, 240, 255], speed: 1.5, base: .14 },
+      speaking: { c: [87, 207, 255], speed: .45, base: .0 },
+      waiting_permission: { c: [255, 178, 74], speed: .08, base: .05 },
+    };
+    function size() {
+      const r = cv.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1);
+      W = r.width; H = r.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    }
+    new ResizeObserver(size).observe(cv); size();
+    const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+    function arc(r, a0, a1, w, col) { g.beginPath(); g.arc(0, 0, r, a0, a1); g.lineWidth = w; g.strokeStyle = col; g.stroke(); }
+    function ring(r, segs, gap, rot, w, col) {
+      const step = (Math.PI * 2) / segs;
+      for (let i = 0; i < segs; i++) arc(r, rot + i * step + gap / 2, rot + (i + 1) * step - gap / 2, w, col);
+    }
+    function frame(now) {
+      const dt = Math.min(.05, (now - t0) / 1000); t0 = now;
+      const p = P[st] || P.idle, c = p.c, T = now / 1000;
+      // loudness: real values from the backend while they arrive, otherwise a gentle synthetic pulse
+      const fresh = now - lastLevel < 350;
+      let want = fresh ? target : (st === "speaking" ? .35 + .3 * Math.abs(Math.sin(T * 7.3) * Math.sin(T * 3.1)) : p.base);
+      level += (want - level) * Math.min(1, dt * (want > level ? 22 : 7));
+      energy += (level - energy) * Math.min(1, dt * 3);
+      spin += dt * p.speed * (1 + energy * 1.6);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+      const R = Math.max(60, Math.min(W, H * .92) * .36);
+      g.translate(W / 2, H * .43);
+
+      // soft glow that swells with the voice
+      const glow = g.createRadialGradient(0, 0, R * .1, 0, 0, R * 1.5);
+      glow.addColorStop(0, rgba(c, .16 + level * .22)); glow.addColorStop(1, rgba(c, 0));
+      g.fillStyle = glow; g.beginPath(); g.arc(0, 0, R * 1.5, 0, 7); g.fill();
+
+      // outer scale: 120 ticks, every fifth longer, drifting slowly
+      g.save(); g.rotate(spin * .25);
+      for (let i = 0; i < 120; i++) {
+        const a = (i / 120) * Math.PI * 2, long = i % 5 === 0, r1 = R * 1.22, r2 = r1 + (long ? R * .05 : R * .022);
+        g.beginPath(); g.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); g.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
+        g.lineWidth = 1; g.strokeStyle = rgba(c, long ? .55 : .22); g.stroke();
+      }
+      g.restore();
+      arc(R * 1.3, 0, 7, 1, rgba(c, .12));
+
+      // segmented rings turning against each other
+      ring(R * 1.12, 3, .5, spin * .9, 2, rgba(c, .75));
+      ring(R * 1.04, 12, .1, -spin * .55, 5, rgba(c, .16));
+      ring(R * .93, 2, 1.9, -spin * 1.4, 1.5, rgba(c, .9));
+      ring(R * .93, 40, .06, spin * .3, 1, rgba(c, .22));
+
+      // the voice: bars around the core, driven by loudness
+      for (let i = 0; i < BARS; i++) {
+        const wob = .5 + .5 * Math.sin(T * (5 + seed[i] * 9) + i * .7) * Math.sin(T * 2.3 + i * .21);
+        const mirror = i < BARS / 2 ? i : BARS - i;                       // left-right symmetric
+        const shape = .35 + .65 * Math.abs(Math.sin(mirror * .19 + T * 1.7));
+        const v = Math.max(.035, level * wob * shape + p.base * .6 * wob);
+        bars[i] += (v - bars[i]) * Math.min(1, dt * 24);
+        const a = (i / BARS) * Math.PI * 2 - Math.PI / 2, r1 = R * .6, r2 = r1 + bars[i] * R * .3;
+        g.beginPath(); g.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); g.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
+        g.lineWidth = Math.max(1.2, R * .012); g.strokeStyle = rgba(c, .35 + bars[i] * .65); g.stroke();
+      }
+      arc(R * .58, 0, 7, 1, rgba(c, .5));
+
+      // inner core: breathing disc, sweep line while working
+      const breathe = st === "idle" || st === "waiting_permission" ? .03 * Math.sin(T * 1.6) : 0;
+      const rc = R * (.34 + level * .1 + breathe);
+      const disc = g.createRadialGradient(0, 0, 0, 0, 0, rc);
+      disc.addColorStop(0, rgba([235, 250, 255], .85 + level * .15)); disc.addColorStop(.35, rgba(c, .55)); disc.addColorStop(1, rgba(c, .04));
+      g.fillStyle = disc; g.beginPath(); g.arc(0, 0, rc, 0, 7); g.fill();
+      arc(R * .46, 0, 7, 1, rgba(c, .3));
+      ring(R * .46, 6, .7, spin * 2.2, 2.5, rgba(c, .8));
+      if (st === "thinking") { g.save(); g.rotate(T * 3.2); arc(R * .52, 0, 1.1, 3, rgba([235, 250, 255], .9)); g.restore(); }
+      if (st === "listening") arc(R * (.62 + ((T * .9) % 1) * .5), 0, 7, 1.5, rgba(c, .5 * (1 - ((T * .9) % 1))));
+
+      if (!still) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    if (still) setInterval(() => requestAnimationFrame(frame), 250);
+    return {
+      setState(s) { st = s; if (s !== "speaking" && s !== "listening") target = 0; },
+      push(v) { target = Math.max(0, Math.min(1, v)); lastLevel = performance.now(); },
+    };
+  })();
+
+  connect();
 })();

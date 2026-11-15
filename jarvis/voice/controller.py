@@ -307,6 +307,13 @@ class VoiceController:
                 cur, scores, in_utt = [], [], False
                 continue
             rms = float(np.sqrt(np.mean(fr.astype(np.float32) ** 2)))
+            # Mic loudness for the dashboard core while it is listening (every other frame, ~6 Hz).
+            self._lvl_n = getattr(self, "_lvl_n", 0) + 1
+            if self._lvl_n % 2 == 0 and self.hub.loop and self.hub.state == "listening":
+                try:
+                    self.hub.emit_threadsafe("level", source="mic", v=round(min(1.0, rms / 3000.0), 3))
+                except Exception:
+                    pass
             wk = self.wake
             try:
                 sc = wk.score(fr) if wk is not None else 0.0

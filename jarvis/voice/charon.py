@@ -33,6 +33,7 @@ READER = ("You are a text-to-speech engine. The user sends text. Read it aloud E
 class CharonSpeaker(Speaker):
     def __init__(self, *a, **kw):
         self._buf = bytearray()
+        self._level_t = 0.0
         self._buf_lock = threading.Lock()
         self._out = None                    # sounddevice output stream
         self._session = None
@@ -120,6 +121,16 @@ class CharonSpeaker(Speaker):
         if len(chunk) < need:
             chunk += b"\x00" * (need - len(chunk))
         outdata[:] = chunk
+        # Loudness of what is being spoken, for the dashboard's moving core (about 16 times a second).
+        now = time.time()
+        if now - self._level_t > 0.06:
+            self._level_t = now
+            try:
+                import array
+                peak = max((abs(v) for v in array.array("h", chunk)), default=0)
+                self.hub.emit_threadsafe("level", source="voice", v=round(min(1.0, peak / 14000.0), 3))
+            except Exception:
+                pass
 
     def _open_out(self) -> bool:
         if self._out is not None:
@@ -201,10 +212,14 @@ class CharonSpeaker(Speaker):
                 fut = self._submit(self._synth(gen, text, got))
                 if got.wait(FIRST_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
                     ok = True
-                    while not fut.done() and gen == self._gen:
-                        time.sleep(0.02)
-                    while self._buffered() > 0 and gen == self._gen:    # let the tail play out
-                        time.sleep(0.02)
+                    n = 0
+                    while (not fut.done() or self._buffered() > 0) and gen == self._gen:
+                        time.sleep(0.02)                    # stream in, then let the tail play out
+                        n += 1
+                        # The brain marks itself idle when the TEXT is finished; the voice is often
+                        # still talking. Keep the dashboard on "speaking" until the sound ends.
+                        if n % 10 == 0 and self.use_hub and self.hub.state == "idle":
+                            self._to_speaking()
                     if fut.done() and fut.exception() is not None and gen == self._gen:
                         print(f"[voice] charon stream error: {fut.exception()!r}")
                         self._submit(self._reset_session())
