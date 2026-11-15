@@ -6,8 +6,10 @@
     Music: "Play a song, pause, skip, change the volume",
     Files: "Find, read, create and move files. Deleting asks first",
     Apps: "Open and quit apps, open websites, type for you",
-    Web: "Search the web",
+    Web: "Search and read the web, weather, type into ChatGPT and other sites",
     Mail: "Read the inbox, draft mail. Sending asks first",
+    Personal: "Calendar, reminders, notes, contacts, clipboard. Messages ask first",
+    Screen: "See the screen and click things on it",
     System: "Battery, memory, disk, time, mute",
     Tasks: "Add, list and tick off tasks",
   };
@@ -38,7 +40,7 @@
         (ev.activity || []).forEach(addActivity);
         (ev.transcript || []).forEach((t) => addMessage(t.role, t.text, t.source, true));
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Nothing said yet. Type below, or just talk.</p>';
-        setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {});
+        setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {}); setEars(ev.ears || "en");
         setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         setState(ev.state || "idle", ev.detail || "");
@@ -52,6 +54,7 @@
       case "tasks": setTasks(ev.tasks || []); break;
       case "capabilities": setCaps(ev.groups || {}); break;
       case "provider": setBrain(ev); break;
+      case "ears": setEars(ev.mode); break;
       case "listening": setListening(!!ev.paused); break;
       case "stats": setStats(ev); break;
       case "level": core.push(ev.v || 0, ev.source); break;
@@ -122,6 +125,13 @@
       box.appendChild(row);
     });
   }
+  let earsMode = "en";
+  function setEars(m) {
+    earsMode = m === "multi" ? "multi" : "en";
+    const b = $("ears"); b.textContent = earsMode === "multi" ? "EARS: ALL" : "EARS: EN";
+    b.classList.toggle("local", earsMode === "multi");
+  }
+  $("ears").onclick = () => send({ type: "ears", mode: earsMode === "multi" ? "en" : "multi" });
   let brainMode = "cloud";
   function setBrain(p) {
     brainMode = p.mode === "local" ? "local" : "cloud";

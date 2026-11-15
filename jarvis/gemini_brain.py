@@ -40,7 +40,7 @@ class GeminiBrain(Brain):
         out = []
         for m in self.history:
             if isinstance(m, dict):
-                out.append(types.Content(role="user", parts=[types.Part(text=str(m["content"]))]))
+                out.append(types.Content(role="model" if m.get("role") == "assistant" else "user", parts=[types.Part(text=str(m["content"]))]))
             else:
                 out.append(m)
         return out

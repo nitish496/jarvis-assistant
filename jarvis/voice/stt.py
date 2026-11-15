@@ -17,11 +17,27 @@ PROMPT = "Jarvis, open Safari. Hey Jarvis, what time is it?"
 JUNK = {"you", "thank you.", "thanks for watching!", "bye.", ".", "thank you"}
 
 
+def multi_ready() -> bool:
+    """Is the many-languages model already on this Mac?"""
+    try:
+        from huggingface_hub import snapshot_download
+        snapshot_download(config.WHISPER_MULTI, local_files_only=True)
+        return True
+    except Exception:
+        return False
+
+
+def fetch_multi() -> None:
+    from huggingface_hub import snapshot_download
+    snapshot_download(config.WHISPER_MULTI)
+
+
 class STT:
     def __init__(self, model: str | None = None):
         self.model = model or config.WHISPER_MODEL
         self._lock = threading.Lock()       # one transcription at a time (Metal)
         self.ready = False
+        self.mode = "en"                    # "en" or "multi" (set by the voice controller)
 
     def warm_up(self) -> None:
         t = time.time()
@@ -33,7 +49,9 @@ class STT:
         import mlx_whisper
         a = audio_i16.astype(np.float32) / 32768.0
         with self._lock:
-            r = mlx_whisper.transcribe(a, path_or_hf_repo=self.model, language="en",
+            multi = self.mode == "multi"
+            r = mlx_whisper.transcribe(a, path_or_hf_repo=config.WHISPER_MULTI if multi else self.model,
+                                       language=None if multi else "en",
                                        condition_on_previous_text=False, temperature=0.0,
                                        no_speech_threshold=0.6, verbose=None, fp16=True,
                                        initial_prompt=PROMPT)

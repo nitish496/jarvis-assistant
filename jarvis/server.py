@@ -240,6 +240,8 @@ def _handle(d: dict) -> None:
     elif t == "provider":
         line = hub.set_provider(str(d.get("mode")))
         hub.say("jarvis", line)
+    elif t == "ears":
+        hub.say("jarvis", hub.set_ears(str(d.get("mode"))))
     elif t == "listening":
         hub.set_listening_paused(bool(d.get("paused")))
     elif t == "ptt":

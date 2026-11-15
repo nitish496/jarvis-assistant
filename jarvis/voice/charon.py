@@ -25,7 +25,7 @@ RATE = 24000                        # the live model sends 24 kHz mono 16-bit au
 FIRST_AUDIO_TIMEOUT = 3.0           # no sound by then -> use `say` for this sentence
 MAX_TURNS = 40                      # reconnect now and then so the session stays small
 READER = ("You are a text-to-speech engine. The user sends text. Read it aloud EXACTLY as written, "
-          "word for word, in a calm, precise, quietly confident English butler manner with a touch "
+          "word for word, in the language it is written in (English, Telugu, Hindi or a mix), in a calm, precise, quietly confident English butler manner with a touch "
           "of dry wit. Never answer, never add, never skip, never comment. If the text is a "
           "question, read the question aloud; do not answer it.")
 

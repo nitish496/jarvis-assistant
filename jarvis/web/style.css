@@ -166,3 +166,7 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
   .brand .sub, .clock .dim { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Top bar has many buttons now: let it wrap instead of pushing STOP off the screen. */
+.controls { flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 1300px) { .bar { flex-wrap: wrap; row-gap: 8px; } .brand .sub { display: none; } }

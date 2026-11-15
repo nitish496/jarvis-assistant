@@ -42,6 +42,41 @@ GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.1-flas
 # unless JARVIS_GEMINI_THINKING=off is set for a model that accepts it.
 GEMINI_THINKING_OFF = os.getenv("JARVIS_GEMINI_THINKING", "").lower() in ("off", "0", "false", "no")
 
+# Extra cloud servers that speak the OpenAI chat format: name -> (address, key name in .env, model,
+# words to look for if that model is gone). A server joins in as soon as its key is in .env.
+OPENAI_PROVIDERS = {
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY",
+             os.getenv("JARVIS_GROQ_MODEL", "openai/gpt-oss-120b"),
+             ("gpt-oss-120b", "llama-3.3-70b", "kimi-k2", "qwen", "gpt-oss-20b", "llama")),
+    "cerebras": ("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY",
+                 os.getenv("JARVIS_CEREBRAS_MODEL", "gpt-oss-120b"), ("gpt-oss-120b", "qwen", "llama")),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY",
+                   os.getenv("JARVIS_OPENROUTER_MODEL", "openai/gpt-oss-120b"), ("gpt-oss-120b", "llama-3.3-70b")),
+}
+
+
+def has_key(provider: str) -> bool:
+    if provider in OPENAI_PROVIDERS:
+        return bool(os.getenv(OPENAI_PROVIDERS[provider][1]))
+    return bool(os.getenv({"gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY"}.get(provider, "")))
+
+
+def cloud_chain() -> list[str]:
+    """Cloud servers in the order they are tried. If one is busy or fails, the next one answers.
+    JARVIS_CHAIN=groq,gemini sets the order by hand; otherwise: Groq (fastest), the main provider,
+    then the rest - each only if its key is present."""
+    names = [n.strip() for n in os.getenv("JARVIS_CHAIN", "").lower().split(",") if n.strip()] or \
+        ["groq", PROVIDER, "gemini", "claude", "cerebras", "openrouter"]
+    out = [n for n in dict.fromkeys(names) if has_key(n)]
+    return out or [PROVIDER]
+
+
+def model_of(provider: str) -> str:
+    if provider in OPENAI_PROVIDERS:
+        return OPENAI_PROVIDERS[provider][2]
+    return GEMINI_MODEL if provider == "gemini" else MODEL
+
+
 # Local model (Ollama on this Mac). Empty model = the first installed model that can call tools.
 OLLAMA_URL = os.getenv("JARVIS_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("JARVIS_OLLAMA_MODEL", "")
@@ -54,6 +89,9 @@ PERSONA_SIR = os.getenv("JARVIS_SIR", "1").lower() not in ("0", "false", "no", "
 WAKE_WORD = "jarvis"
 # small.en: measured on real speaker-to-mic audio, it hears "Jarvis" right where base.en did not
 # ("Jarl Lewis"). About 0.15 s per command on Apple Silicon.
+# Ears for other languages (Telugu, Hindi, ...): a bigger model that hears many languages. It is
+# downloaded (about 1.6 GB) the first time "all languages" is switched on.
+WHISPER_MULTI = os.getenv("JARVIS_WHISPER_MULTI", "mlx-community/whisper-large-v3-turbo")
 WHISPER_MODEL = os.getenv("JARVIS_WHISPER_MODEL", "mlx-community/whisper-small.en-mlx")
 # Speech engine: "charon" = the Gemini live voice the earlier Jarvis had (needs GEMINI_API_KEY and
 # internet); "say" = the built-in Mac voice (offline). Default: charon when a Gemini key exists.

@@ -33,7 +33,7 @@ import uuid
 from typing import Any, Awaitable, Callable, Optional
 
 STATES = ("idle", "listening", "thinking", "speaking", "waiting_permission")
-CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "System", "Tasks")
+CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "Personal", "Screen", "System", "Tasks")
 YES_WORDS = {"yes", "yeah", "yep", "confirm", "confirmed", "do it", "go ahead", "ok", "okay", "allow", "sure"}
 NO_WORDS = {"no", "nope", "don't", "do not", "deny", "cancel", "stop", "never mind"}
 
@@ -57,6 +57,8 @@ class Hub:
         self._pending: dict[str, asyncio.Future] = {}
         self._pending_info: dict[str, dict] = {}
         self._stop_hooks: list[Callable[[], None]] = []
+        self.ears: str = "en"                       # "en" = English only, "multi" = Telugu, Hindi and others
+        self._ears_handler: Optional[Callable[[str], str]] = None
         self.provider: str = "cloud"                # "cloud" or "local" (Ollama on this Mac)
         self.provider_model: str = ""
         self._provider_handler: Optional[Callable[[str], tuple]] = None
@@ -83,6 +85,22 @@ class Hub:
     def set_provider_handler(self, fn: Callable[[str], tuple], mode: str, model: str) -> None:
         """The brain host registers how to switch between the cloud and the local model."""
         self._provider_handler, self.provider, self.provider_model = fn, mode, model
+
+    def set_ears_handler(self, fn: Callable[[str], str], mode: str) -> None:
+        self._ears_handler, self.ears = fn, mode
+
+    def set_ears(self, mode: str) -> str:
+        """Which languages the microphone understands: "en" or "multi". Returns a line to say."""
+        mode = "multi" if mode == "multi" else "en"
+        if self._ears_handler is None:
+            return "The voice part is not running, so there are no ears to switch."
+        line = self._ears_handler(mode)
+        self.activity(line, "info")
+        return line
+
+    def ears_changed(self, mode: str) -> None:
+        self.ears = mode
+        self.emit("ears", mode=mode)
 
     def set_provider(self, mode: str) -> str:
         """Switch the thinking model ("cloud" or "local"). Returns one line to say to the user."""
@@ -143,7 +161,7 @@ class Hub:
         return {"state": self.state, "detail": self.state_detail,
                 "activity": self.activity_log[-100:], "transcript": self.transcript[-100:],
                 "capabilities": dict(self.capabilities),
-                "provider": {"mode": self.provider, "model": self.provider_model}, "listening_paused": self.listening_paused,
+                "provider": {"mode": self.provider, "model": self.provider_model}, "ears": self.ears, "listening_paused": self.listening_paused,
                 "permissions": [dict(v) for v in self._pending_info.values()]}
 
     # ---------------------------------------------------------------- commands

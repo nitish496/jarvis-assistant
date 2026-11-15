@@ -1,0 +1,76 @@
+"""Server failover, the provider chain, wake word in other scripts, and the risky-click gate."""
+import asyncio
+
+from jarvis import brain as B
+from jarvis import config
+from jarvis.core import hub
+from jarvis.tools import registry
+from jarvis.voice.wake import strip_wake
+
+
+class Fake(B.Brain):
+    def __init__(self, name, fail, **kw):
+        super().__init__(**kw)
+        self.name, self.fail = name, fail
+
+    async def _loop(self):
+        if self.fail:
+            raise RuntimeError("503 busy")
+        self._parts.append(f"{self.name} here.")
+        self.history.append({"role": "assistant", "content": f"{self.name} here."})
+
+
+def test_busy_server_hands_over_to_the_next(monkeypatch):
+    monkeypatch.setenv("JARVIS_LOCAL_FALLBACK", "0")
+    monkeypatch.setattr(config, "cloud_chain", lambda: ["a", "b"])
+    made = {}
+    monkeypatch.setattr(B, "make_brain", lambda name=None, **kw: made.setdefault(name, Fake(name, name == "a", **kw)))
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        h = B.BrainHost()
+        h.mode = "cloud"
+        await h.handle("tell me something long and thoughtful", "typed")
+        await h.handle("and again please, my good man", "typed")
+        return h
+    h = asyncio.run(go())
+    assert h.active == "b" and made["a"].history == []
+    assert [m["role"] for m in made["b"].history] == ["user", "assistant", "user", "assistant"]
+    assert h._order()[0] == "b"                      # the failed server is rested, not retried first
+
+
+def test_last_server_explains_instead_of_failing_over(monkeypatch):
+    monkeypatch.setenv("JARVIS_LOCAL_FALLBACK", "0")
+    monkeypatch.setattr(config, "cloud_chain", lambda: ["a"])
+    monkeypatch.setattr(B, "make_brain", lambda name=None, **kw: Fake(name, True, **kw))
+    said = []
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        h = B.BrainHost(speak=said.append)
+        h.mode = "cloud"
+        await h.handle("tell me something long and thoughtful", "typed")
+    asyncio.run(go())
+    assert said == ["Something went wrong on my side."]
+
+
+def test_chain_uses_only_servers_with_keys(monkeypatch):
+    for k in ("GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert config.cloud_chain() == ["gemini"]
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    assert config.cloud_chain()[:2] == ["groq", "gemini"]
+
+
+def test_wake_word_in_telugu_and_hindi_script():
+    assert strip_wake("జార్విస్, పాట పెట్టు") == (True, "పాట పెట్టు")
+    assert strip_wake("जार्विस समय क्या है") == (True, "समय क्या है")
+    assert strip_wake("పాట పెట్టు")[0] is False
+
+
+def test_risky_clicks_ask_and_plain_ones_do_not():
+    t = registry.REGISTRY["click_on_screen"]
+    assert t.must_ask({"target": "the Send button"}) and t.must_ask({"target": "Pay now"})
+    assert not t.must_ask({"target": "the student account in the list"})
+    assert registry.REGISTRY["send_message"].must_ask({}) and not registry.REGISTRY["ask_site"].must_ask({})

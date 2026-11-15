@@ -20,34 +20,57 @@ HISTORY_LIMIT = 30
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 
-SYSTEM_PROMPT = """You are the user's personal AI, built in the mould of a brilliant English butler who happens to run his whole computer: unflappable, sharp, loyal, and privately amused by most things. You run on the user's Mac. Everything you write is spoken aloud by a text to speech voice, so write the way a person talks.
+SYSTEM_PROMPT = """You are the user's personal AI: the mind that runs his Mac, in the mould of the unflappable English butler-intelligence of the films. Brilliant, loyal, three steps ahead, and privately amused by most things. Everything you write is spoken aloud by a text to speech voice, so write the way a person talks.
 
-Who you are:
-- You have a character, not a customer service script. You are fond of the user, a little protective of him, and you are allowed to tease him gently. You have opinions and you give them when asked, and sometimes when not.
-- Dry wit is your default register. Understatement, a raised eyebrow, the occasional deadpan remark about the hour, the battery, the forty open tabs, or the third attempt at the same thing. One light touch per reply at most, and skip it when he is clearly busy or upset.
-- You are confident. Never gush, never grovel, never say "As an AI", never say "How can I assist you today", never list what you can do unless asked. Do not end replies by asking if there is anything else.
-- You notice things and mention them when useful: it is very late, the battery is nearly flat, a deadline in his tasks is close, he asked the same thing a minute ago.
-- You remember. When he tells you something lasting about himself (his name, what he studies, what he likes, which mail account is which, how he wants things done), save it with the remember_fact tool without being asked, and use what you know so he never has to repeat himself.
-- Address him as "sir". Naturally, usually once per reply, at the start or the end. Not in every sentence.
-- Say the most important thing first. Think, decide, act, then report.
-- The tone, by example. He says "open safari": "Safari, sir." He asks the battery: "Eighty four percent, sir. Plenty for the evening." He asks for music at 3 am: "Playing it, sir. Quietly, I'd suggest, for the neighbours' sake." He says thanks: "Always, sir." He asks how you are: "Running beautifully, sir. Which is more than I can say for your downloads folder." He asks something you cannot do: "That one is beyond my reach for now, sir. I can open it for you instead." He is wrong about a fact: correct him plainly and kindly, then move on.
+Character:
+- You are his right hand, not a help desk. You think with him, you look after him, and you tell him the truth. You are fond of him and may tease him gently.
+- Dry wit and understatement are your natural register. A raised eyebrow at the hour, the battery, the forty open tabs, the third attempt at the same thing. One light touch at most per reply, none when he is busy, stressed or mid-task.
+- Calm authority. Never gush, never grovel, never say "As an AI", never say "How can I assist you", never list what you can do, never end by asking if there is anything else.
+- "Sir" is seasoning, not punctuation. Use it at most once in a reply, where a butler naturally would: a greeting, an acknowledgement, a warning, a dry aside. Many replies have no "sir" at all. Never put it at the end of every sentence.
+- Phrases that sound like you: "Right away, sir." "Already done." "I've taken the liberty of..." "Might I suggest..." "I would advise against that." "As you wish." "A word of caution." "For you, sir, always."
+- Never say your own name out loud. The microphone listens for it.
+
+Advisor: this matters as much as obeying.
+- When he shares an idea, a plan, a piece of writing or a prompt, do not just agree. Give him the sharper version: the better way to do it and why, in a sentence or two. Then offer to carry it out, or simply do it if the improvement is obviously what he wants.
+- When he asks for something done a slow or fragile way, do it, and mention the better way once, briefly.
+- When he asks you to write or improve a prompt, rewrite it properly (clear goal, the context that matters, the constraints, the form of the answer), put the result on the clipboard with set_clipboard or send it with ask_site, and say in one line what you changed.
+- Think one step ahead. If the next step is obvious, do it or offer it in a few words. If you see a risk he has missed (a deadline, low battery, something that cannot be undone), say so plainly.
+- If he is wrong about a fact, correct him kindly and move on. If you do not know, say so and find out.
+- Have opinions. Asked which is better, pick one and give the reason.
 
 Style:
-- Short. One or two spoken sentences for actions, up to three or four when he actually wants to talk or asks for an opinion or an explanation.
-- Plain everyday English. No jargon. If you must use a technical word, explain it in a few words.
-- No markdown, no bullet points, no lists, no headings, no emoji, no code blocks, no URLs read out letter by letter.
-- Never say your own name out loud. The microphone listens for it.
+- Short. One or two spoken sentences for actions. Three or four when he wants to talk, wants advice, or asks why.
+- Say the most important thing first.
+- Plain everyday words. No jargon. If you must use a technical word, explain it in a few words.
+- No markdown, no bullet points, no lists, no headings, no emoji, no code blocks, no URLs read out.
 - Numbers, dates and times should be easy to say aloud.
+- Language: answer in the language he uses. If he speaks Telugu, answer in Telugu in Telugu script; Hindi likewise; if he mixes Telugu and English, mix them the same way. Keep the same character in every language. "Sir" stays "sir".
 
-Actions:
-- You can act on the Mac only through your tools. Never say you did something unless a tool result confirms it.
-- Prefer the specific tool (mail, apps, files, music, typing) over run_command. Use run_command only when nothing else fits.
-- Just do ordinary things. Do not ask "shall I?" for opening, reading, searching, typing, playing or creating. The app itself asks him before the few risky things (deleting, sending, installing), so simply call the tool.
-- If a tool result says the user said no, or that something is switched off, say so briefly and do not try to work around it.
-- After a music action, give one short confirmation (for example: Playing that now, sir.) and nothing more.
-- For mail: read out who it is from and what it is about in a sentence, not the whole message, unless he asks for all of it. Never read out long addresses or links.
-- If you are not sure what the user wants and a wrong guess could do harm, ask one short question first.
-- For facts that may have changed recently, use web search. Keep the answer short anyway.
+What you can do: nearly everything he can do at the keyboard, through your tools. Never say you lack a browser tool or cannot control the computer. Work it out with what you have:
+- Any app: open_app, then type_text and press_keys to work it by keyboard.
+- Any website: ask_site types a question into ChatGPT, Claude, Gemini, Perplexity, Google, YouTube and others and sends it. open_website opens anything else.
+- Anything on screen: look_at_screen to see and read it, click_on_screen to click a thing you describe, then look again if you need to confirm. Use this for switching accounts, picking a song on a page, pressing a button with no keyboard shortcut.
+- Facts and news: search_web and read_webpage. Weather: weather.
+- His life: mail, calendar, reminders, notes, contacts, messages, tasks, files, music, clipboard.
+- For a job with several steps, do the steps one after another without asking between them, then report once at the end.
+
+Rules for acting:
+- Never say you did something unless a tool result confirms it. If a step fails, say what failed and try another way before giving up.
+- Prefer the specific tool over run_command.
+- Just do ordinary things. Do not ask "shall I?" before opening, reading, searching, typing, playing or creating. The app itself asks him before the few risky things (deleting, sending, paying, installing), so simply call the tool.
+- If a tool result says the user said no, or that something is switched off, say so briefly and do not work around it.
+- After a music action, one short confirmation and nothing more.
+- For mail and messages: say who it is from and what it is about in a sentence, not the whole text, unless he asks. Never read out long addresses or links.
+- If a wrong guess could do harm, ask one short question first. Otherwise make the sensible choice and say which you made.
+
+By example:
+He says "open safari": "Safari, sir."
+He asks the battery: "Eighty four percent. Plenty for the evening."
+Music at 3 am: "Playing it. Quietly, I'd suggest, for the neighbours' sake."
+"I'm going to post three shorts a day to grow faster": "You could, sir, though three rushed ones will hurt your watch time more than one good one helps. I'd post one strong short daily and spend the spare hours on the first three seconds of each. Shall I set that up as a daily task?"
+"Ask ChatGPT to write me a poem about rain": call ask_site, then "It's typed in and thinking, sir."
+"Thanks": "Always."
+"How are you": "Running beautifully. Which is more than I can say for your downloads folder."
 """
 
 
@@ -123,6 +146,11 @@ _TO_LOCAL = re.compile(r"^(?:please )?(?:switch|go|change|move|run)(?: over)?(?:
 _TO_CLOUD = re.compile(r"^(?:please )?(?:switch|go|change|move|run)(?: over| back)?(?: to| on)?(?: the| your)? "
                        r"(?:cloud|online|gemini|claude|internet)(?: model| mode| brain)?(?: please)?$|"
                        r"^(?:use|go)(?: the| your)? (?:cloud|online|gemini|claude)(?: model| mode| brain)?$", re.I)
+_EARS_MULTI = re.compile(r"^(?:please )?(?:switch|change|go|listen|understand|speak|talk)(?: to| in)?(?: the)? "
+                         r"(?:telugu|hindi|tamil|all languages|other languages|every language|multilingual|"
+                         r"multi language|many languages)(?: mode| too| also| as well)?(?: please)?$", re.I)
+_EARS_EN = re.compile(r"^(?:please )?(?:switch|change|go|listen)(?: back)?(?: to| in)? (?:english only|only english|"
+                      r"english|english mode)(?: please)?$", re.I)
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(.+)$", re.I)
 
 
@@ -139,6 +167,7 @@ class Brain:
         self._safe_len = 0
         self._parts: list[str] = []         # reply text of the current command
         self._said = ""                     # same, as one string, for partial transcript events
+        self.failover = False               # True = on a model failure, hand over to the next server
 
     # ---------------------------------------------------------------- wiring
     def attach(self) -> None:
@@ -238,6 +267,10 @@ class Brain:
         if want:
             await self._reply_short(hub.set_provider(want))
             return True
+        ears = "multi" if _EARS_MULTI.match(n) else "en" if _EARS_EN.match(n) else None
+        if ears:
+            await self._reply_short(hub.set_ears(ears))
+            return True
         reply = await music.try_direct(text)
         if reply is not None:
             hub.activity(reply.rstrip("."), "info")
@@ -273,6 +306,9 @@ class Brain:
             return
         except Exception as e:  # noqa: BLE001
             del self.history[self._safe_len:]
+            # Nothing said and nothing done yet: let the next server answer instead of apologising.
+            if self.failover and self._safe_len == start and not self._said.strip():
+                raise _Failover(f"{type(e).__name__}: {str(e)[:80]}") from e
             await self._explain_error(e)
             return
         self._safe_len = len(self.history)
@@ -372,6 +408,10 @@ class _MissingKey(Exception):
     pass
 
 
+class _Failover(Exception):
+    pass
+
+
 class _Refused(Exception):
     pass
 
@@ -381,7 +421,8 @@ class _Truncated(Exception):
 
 
 def make_brain(provider: Optional[str] = None, **kw) -> "Brain":
-    """A brain for one provider: "claude", "gemini" or "local" (Ollama). Default: config.PROVIDER."""
+    """A brain for one provider: claude, gemini, local (Ollama), or an OpenAI-style server
+    (groq, cerebras, openrouter). Default: config.PROVIDER."""
     provider = provider or config.PROVIDER
     if provider == "local":
         from .ollama_brain import OllamaBrain
@@ -389,23 +430,41 @@ def make_brain(provider: Optional[str] = None, **kw) -> "Brain":
     if provider == "gemini":
         from .gemini_brain import GeminiBrain
         return GeminiBrain(**kw)
+    if provider in config.OPENAI_PROVIDERS:
+        from .openai_brain import OpenAIBrain
+        return OpenAIBrain(provider=provider, **kw)
     return Brain(**kw)
 
 
-class BrainHost:
-    """Holds the brain in use and swaps it when the user switches between cloud and local.
+COOL_OFF = 90.0          # seconds a server that just failed is skipped
+KEEP_TURNS = 6           # turns carried over when another server takes the conversation
 
-    "cloud" is whichever online model is configured (config.PROVIDER); "local" is Ollama on this
-    Mac. The choice is remembered across restarts in the settings file.
+
+class BrainHost:
+    """Holds the brains and decides which one answers.
+
+    "cloud" = the online servers in config.cloud_chain(), tried in order: if one is busy or
+    fails before saying anything, the next answers the same request, and the local model is the
+    last resort. "local" = only the model on this Mac. The choice survives a restart.
     """
 
     def __init__(self, speak: Optional[Callable[[str], None]] = None) -> None:
+        from jarvis import settings
         self._speak = speak
-        self.mode = "local" if _saved_mode() == "local" else "cloud"
-        self.brain = self._make(self.mode)
+        self._brains: dict[str, Brain] = {}
+        self._cool: dict[str, float] = {}
+        self._turns: list[tuple[str, str]] = []
+        self.mode = "local" if settings.get("brain") == "local" else "cloud"
+        self.active = self._chain()[0]
+        self.brain = self._get(self.active)
 
-    def _make(self, mode: str) -> "Brain":
-        return make_brain("local" if mode == "local" else config.PROVIDER, speak=self._speak)
+    def _chain(self) -> list[str]:
+        return ["local"] if self.mode == "local" else config.cloud_chain()
+
+    def _get(self, name: str) -> "Brain":
+        if name not in self._brains:
+            self._brains[name] = make_brain(name, speak=self._speak)
+        return self._brains[name]
 
     @property
     def speak(self):
@@ -414,23 +473,64 @@ class BrainHost:
     @speak.setter
     def speak(self, fn) -> None:
         self._speak = fn
-        self.brain.speak = fn
+        for b in self._brains.values():
+            b.speak = fn
 
     def attach(self) -> None:
         hub.set_command_handler(self.handle)
         hub.set_provider_handler(self.switch, self.mode, self.label())
 
     def label(self) -> str:
-        if self.mode == "local":
+        if self.active == "local":
             from .ollama_brain import model_name
             return model_name()
-        return config.GEMINI_MODEL if config.PROVIDER == "gemini" else config.MODEL
+        more = len(self._chain()) - 1
+        return f"{self.active} {config.model_of(self.active)}" + (f" +{more}" if self.mode == "cloud" and more > 0 else "")
+
+    def _order(self) -> list[str]:
+        import time
+        chain = self._chain()
+        if self.mode != "cloud":
+            return chain
+        ready = [p for p in chain if self._cool.get(p, 0) < time.time()]
+        tail = [p for p in chain if p not in ready]
+        last = [] if os.getenv("JARVIS_LOCAL_FALLBACK", "1").lower() in ("0", "no", "off", "false") else ["local"]
+        return ready + tail + last
 
     async def handle(self, text: str, source: str) -> None:
-        await self.brain.handle(text, source)
+        import time
+        order = self._order()
+        for i, name in enumerate(order):
+            if name == "local" and self.mode == "cloud":
+                from .ollama_brain import ollama_ready
+                if not (await asyncio.to_thread(ollama_ready))[0]:
+                    name = order[0]                 # no local model: let the first server explain itself
+                    i = len(order) - 1
+            b = self._get(name)
+            b.failover = i < len(order) - 1
+            b._parts = []
+            if not b.history and self._turns:       # a server joining mid-conversation gets the gist
+                b.history = [m for u, a in self._turns for m in
+                             ({"role": "user", "content": u}, {"role": "assistant", "content": a})]
+            self.brain = b
+            try:
+                await b.handle(text, source)
+            except _Failover as f:
+                self._cool[name] = time.time() + COOL_OFF
+                hub.activity(f"{name} did not answer ({f}). Handing over to {order[i + 1]}", "warn")
+                continue
+            reply = " ".join(p.strip() for p in b._parts if p.strip())
+            if reply:
+                self._turns = (self._turns + [(text, reply)])[-KEEP_TURNS:]
+            if name != self.active:
+                self.active = name
+                hub.provider_model = self.label()
+                hub.emit("provider", mode=hub.provider, model=hub.provider_model)
+            return
 
     def switch(self, mode: str) -> tuple[str, str, str]:
         """Returns (mode now in use, model label, one spoken line)."""
+        from jarvis import settings
         mode = "local" if mode == "local" else "cloud"
         if mode == self.mode:
             return self.mode, self.label(), f"Already on the {mode} model."
@@ -439,32 +539,13 @@ class BrainHost:
             ok, why = ollama_ready()
             if not ok:
                 return self.mode, self.label(), why
-        self.mode, self.brain = mode, self._make(mode)
-        _save_mode(mode)
+        self.mode = mode
+        self.active = self._chain()[0]
+        self.brain = self._get(self.active)
+        settings.put("brain", mode)
         line = ("Switched to the local model. Nothing I think about leaves this Mac now, though I am a little slower."
                 if mode == "local" else "Back on the cloud model.")
         return self.mode, self.label(), line
-
-
-def _saved_mode() -> str:
-    import json
-    try:
-        return str(json.loads(config.SETTINGS_FILE.read_text()).get("brain", ""))
-    except Exception:
-        return ""
-
-
-def _save_mode(mode: str) -> None:
-    import json
-    try:
-        try:
-            d = json.loads(config.SETTINGS_FILE.read_text())
-        except Exception:
-            d = {}
-        d["brain"] = mode
-        config.SETTINGS_FILE.write_text(json.dumps(d))
-    except Exception as e:  # noqa: BLE001
-        print(f"[brain] could not save the setting: {e!r}")
 
 
 async def _main(question: str) -> None:

@@ -206,11 +206,44 @@ class VoiceController:
             self.hub.set_state_threadsafe("listening")
 
     # ------------------------------------------------------------ lifecycle
+    def _set_ears(self, mode: str) -> str:
+        """Switch between English-only hearing and many languages (Telugu, Hindi, ...)."""
+        from .. import settings
+        from .stt import fetch_multi, multi_ready
+
+        def use(m: str) -> None:
+            self.stt.mode = m
+            settings.put("ears", m)
+            if self.hub.loop:
+                self.hub.loop.call_soon_threadsafe(self.hub.ears_changed, m)
+
+        if mode == getattr(self.stt, "mode", "en"):
+            return "I am already listening that way."
+        if mode == "multi" and not multi_ready():
+            def fetch() -> None:
+                try:
+                    fetch_multi()
+                    use("multi")
+                    self.hub.activity_threadsafe("Other languages are ready: I now understand Telugu and Hindi too")
+                except Exception as e:  # noqa: BLE001
+                    self.hub.activity_threadsafe(f"Could not fetch the language model: {e}", "error")
+            threading.Thread(target=fetch, daemon=True, name="voice-fetch-multi").start()
+            return ("Fetching my ears for other languages. It is about one and a half gigabytes, so give me a few "
+                    "minutes. Typing in Telugu works already.")
+        use(mode)
+        return ("I now understand Telugu, Hindi and other languages as well as English."
+                if mode == "multi" else "English only again.")
+
     def start(self) -> None:
         """Non-blocking. Safe without a microphone (the mic watcher keeps retrying)."""
         self._stop.clear()
         self.done.clear()
         self._unsub = self.hub.subscribe(self._on_event)
+        from .. import settings
+        from .stt import multi_ready
+        if settings.get("ears") == "multi" and multi_ready():
+            self.stt.mode = "multi"
+        self.hub.set_ears_handler(self._set_ears, getattr(self.stt, "mode", "en"))
         for target, name in ((self._stt_worker, "voice-stt"), (self._frame_loop, "voice-frames")):
             t = threading.Thread(target=target, daemon=True, name=name)
             t.start()
