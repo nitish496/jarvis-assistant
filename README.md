@@ -2,7 +2,7 @@
 
 [![Jarvis launch video](docs/jarvis-launch.gif)](docs/jarvis-launch.mp4)
 
-*30-second launch video. Click it for the full-quality MP4.*
+*30-second launch video. Click it for the full version with voice and sound.*
 
 A personal voice assistant for macOS (Apple Silicon). It lives in the menu bar, listens for the wake word
 "Jarvis", answers with Claude, controls Music, files, apps and tasks on your Mac, and shows everything on a
@@ -51,6 +51,12 @@ The menu bar item "Check Permissions…" re-checks and opens the right pane. Aut
 - Dashboard: http://127.0.0.1:8765/ (native window via the menu, or any browser).
 - Say "Jarvis, ..." or press **Option+Space** to talk without the wake word.
 - Only one copy runs: starting a second just opens the dashboard.
+
+### Voice
+Jarvis speaks with Kokoro, a small speech model that runs on the Mac (files in `models/kokoro/`): one steady
+voice, no internet, nothing sent out. `JARVIS_KOKORO_VOICE` picks the speaker (default `bm_george`; also
+`bm_lewis`, `bm_daniel`, `bm_fable`). `JARVIS_TTS=charon` uses the Gemini live voice instead, `JARVIS_TTS=say`
+the Mac voice.
 
 ### Launch at login
 ```bash
