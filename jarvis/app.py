@@ -182,6 +182,8 @@ class JarvisApp:
             self._brief_job = asyncio.create_task(self._morning_brief(hub))
         from jarvis import mailwatch
         self._mailwatch = asyncio.create_task(mailwatch.run(hub))      # new mail that needs him is spoken
+        from jarvis import away
+        self._away = asyncio.create_task(away.run(hub))                # away mode: draft replies, hold them
         await self._stop_async.wait()
         await self._shutdown()
 

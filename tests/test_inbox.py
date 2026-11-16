@@ -1,0 +1,108 @@
+"""WhatsApp and Instagram unread, the briefing card, and away mode. No real app, account or model is used."""
+import asyncio
+import json
+import sqlite3
+
+import pytest
+
+from jarvis.tools import inbox
+from jarvis.tools.registry import ToolError
+
+
+def _fake_whatsapp(path):
+    con = sqlite3.connect(path)
+    con.executescript("""
+    CREATE TABLE ZWACHATSESSION (Z_PK INTEGER PRIMARY KEY, ZPARTNERNAME TEXT, ZUNREADCOUNT INTEGER,
+        ZCONTACTJID TEXT, ZLASTMESSAGEDATE REAL, ZARCHIVED INTEGER, ZREMOVED INTEGER);
+    CREATE TABLE ZWAMESSAGE (Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZISFROMME INTEGER,
+        ZMESSAGEDATE REAL, ZTEXT TEXT);
+    INSERT INTO ZWACHATSESSION VALUES (1, 'Ravi', 2, '91@s.whatsapp.net', 800000000, 0, 0);
+    INSERT INTO ZWACHATSESSION VALUES (2, 'Class group', 5, '123@g.us', 799999000, 0, 0);
+    INSERT INTO ZWACHATSESSION VALUES (3, 'Read chat', 0, '92@s.whatsapp.net', 800000500, 0, 0);
+    INSERT INTO ZWACHATSESSION VALUES (4, 'Archived', 3, '93@s.whatsapp.net', 800000600, 1, 0);
+    INSERT INTO ZWAMESSAGE VALUES (1, 1, 0, 799990000, 'old one');
+    INSERT INTO ZWAMESSAGE VALUES (2, 1, 1, 799995000, 'my own reply');
+    INSERT INTO ZWAMESSAGE VALUES (3, 1, 0, 799999990, 'are you coming tomorrow?');
+    INSERT INTO ZWAMESSAGE VALUES (4, 1, 0, 800000000, 'bring the notes');
+    INSERT INTO ZWAMESSAGE VALUES (5, 2, 0, 799999000, 'exam moved to friday');
+    """)
+    con.commit()
+    con.close()
+
+
+def test_whatsapp_unread_from_its_own_file(tmp_path):
+    db = tmp_path / "ChatStorage.sqlite"
+    _fake_whatsapp(db)
+    rows = inbox.whatsapp_rows(db)
+    assert [r["who"] for r in rows] == ["Ravi", "Class group"]           # unread only, archived left out
+    assert rows[0]["texts"] == ["are you coming tomorrow?", "bring the notes"]   # theirs only, oldest first
+    assert rows[1]["group"] is True
+    text = inbox.chats_text(rows, "WhatsApp")
+    assert text.startswith("Unread WhatsApp: 7 messages in 2 chats.")
+    assert "Class group (group): exam moved to friday" in text
+
+
+def test_whatsapp_missing_file_says_why(tmp_path):
+    with pytest.raises(ToolError):
+        inbox.whatsapp_rows(tmp_path / "nope.sqlite")
+
+
+def test_instagram_inbox_parsed():
+    data = {"viewer": {"pk": "1"}, "inbox": {"threads": [
+        {"thread_id": "t1", "thread_title": "maya", "read_state": 1, "users": [{"username": "maya"}],
+         "items": [{"user_id": "2", "item_type": "text", "text": "did you see the reel?"},
+                   {"user_id": "2", "item_type": "clip"}]},
+        {"thread_id": "t2", "thread_title": "old", "read_state": 0, "items": [{"user_id": "3", "text": "hi"}]},
+        {"thread_id": "t3", "thread_title": "me last", "read_state": 1, "items": [{"user_id": "1", "text": "mine"}]},
+    ]}}
+    rows = inbox.parse_ig_inbox("200 " + json.dumps(data))
+    assert [r["who"] for r in rows] == ["maya", "me last"]
+    assert rows[0]["texts"] == ["(shared a reel)", "did you see the reel?"]
+    assert rows[1]["texts"] == []
+
+
+def test_instagram_signed_out_says_so():
+    with pytest.raises(ToolError, match="not signed in"):
+        inbox.parse_ig_inbox('403 {"message":"login_required"}')
+
+
+def test_briefing_card_shows_chats():
+    from jarvis.brain import briefing_rows
+    data = ("## WhatsApp unread\nUnread WhatsApp: 3 messages in 2 chats.\n1. a: b\n"
+            "## Instagram unread\nNo unread Instagram messages.\n## Tasks\nNo open tasks.\n")
+    rows = {r["label"]: r["value"] for r in briefing_rows(data)}
+    assert rows["CHATS"] == "3 on WhatsApp · none on Instagram"
+
+
+def test_away_mode_drafts_and_holds(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def fake_draft(row):
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", fake_draft)
+    sent = []
+
+    async def fake_send(to, text):
+        sent.append((to, text))
+        return f"Sent to {to} on WhatsApp."
+    import jarvis.tools.whatsapp as wa
+    monkeypatch.setattr(wa, "whatsapp_send", fake_send)
+
+    row = {"source": "whatsapp", "who": "Ravi", "texts": ["are you coming?"]}
+    assert asyncio.run(away.check(rows=[row])) == 0               # not away: nothing happens
+    asyncio.run(away.set_away(True))
+    assert asyncio.run(away.check(rows=[row])) == 1
+    assert asyncio.run(away.check(rows=[row])) == 0               # same message: drafted once
+    assert sent == []                                             # nothing goes out on its own
+    out = asyncio.run(away.set_away(False))
+    assert "1 reply waiting" in out and "reply to Ravi" in out
+    asyncio.run(away.send_draft(1, "yes, see you there"))
+    assert sent == [("Ravi", "yes, see you there")]
+    assert asyncio.run(away.list_drafts()) == "No replies are waiting."
+
+
+def test_away_send_asks_first():
+    from jarvis.tools.registry import REGISTRY
+    import jarvis.tools  # noqa: F401
+    assert REGISTRY["send_draft"].level == 3 and REGISTRY["instagram_send"].level == 3

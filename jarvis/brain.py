@@ -178,9 +178,10 @@ MORNING_ASK = """Good morning. Everything for my day has already been gathered a
 1. Greeting and the weather, together in one sentence.
 2. News: the two or three headlines that matter most, in your own words.
 3. Mail: how many are unread, then the ones that need me by name, university mail first. If none needs me, say so.
-4. Calendar: what is on today.
-5. Meetings: the next one and when it is. If there is none, say so.
-6. The day in one line: how full it is, and what you would do first.
+4. Messages: unread WhatsApp and Instagram chats, who wrote and what they want, a few words each; group chats only by name. If there are none, say so in a few words; if a part could not be read, say why in a few words.
+5. Calendar: what is on today.
+6. Meetings: the next one and when it is. If there is none, say so.
+7. The day in one line: how full it is, and what you would do first.
 Under about a hundred and twenty words in all. Address him as sir, never by his name. Plain speech: no lists, no numbers for the parts, no links. If a part says it is not available, say so in a few words and move on.
 The lines under "Worked out for you" are counted from the facts and are right: say the day is as full as they say, never fuller or emptier.
 
@@ -225,6 +226,7 @@ def morning_pages(data: str, now=None) -> str:
     order = [("Worked out for you", "\n".join(known)), ("Now", find("now")), ("Weather", find("weather")),
              ("News", "\n".join(x for x in (find("world"), find("ai news")) if x)), ("Unread mail", find("unread mail")),
              ("Mail that needs attention (say these first; university mail always)", find("needs attention")),
+             ("WhatsApp", find("whatsapp")), ("Instagram", find("instagram")),
              ("Calendar, today and tomorrow", cal), ("Open tasks", todo)]
     return "\n".join(f"## {k}\n{v or '(not available)'}" for k, v in order)
 
@@ -255,6 +257,15 @@ def briefing_rows(data: str) -> list[dict]:
         if need and need.group(1).isdigit() and int(need.group(1)):
             bit += f" · {need.group(1)} need a reply"
         rows.append({"label": "MAIL", "value": bit})
+    chats = []
+    for app in ("whatsapp", "instagram"):
+        m = re.search(r"Unread \w+: (\d+) message", find(app))
+        if m:
+            chats.append(f"{m.group(1)} on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
+        elif find(app).startswith("No unread"):
+            chats.append(f"none on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
+    if chats:
+        rows.append({"label": "CHATS", "value": " · ".join(chats)})
     cal = find("calendar")
     events = [] if (not cal or cal.lower().startswith(("nothing in the calendar", "no events", "(not available"))) else real(cal)
     rows.append({"label": "CALENDAR", "value": f"{len(events)} today and tomorrow" if events else "nothing scheduled"})
@@ -263,7 +274,7 @@ def briefing_rows(data: str) -> list[dict]:
     return rows
 
 
-MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, calendar, meetings, the day.)"
+MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, messages, calendar, meetings, the day.)"
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
 
 

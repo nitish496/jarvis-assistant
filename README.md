@@ -77,6 +77,14 @@ and venv stay where they are and the build takes seconds. Moving the folder brea
 Jarvis with other people, the next step is py2app or briefcase. Because the app is ad-hoc signed, macOS may
 ask for each permission again after a rebuild.
 
+### Messages and away mode
+
+- **Morning briefing** now also covers unread **WhatsApp** chats and **Instagram** DMs, after mail.
+- **WhatsApp** is read from the desktop app's own chat file, read-only; nothing is clicked. macOS needs **Full Disk Access** for this: System Settings > Privacy & Security > Full Disk Access, add the app you start Jarvis from (Terminal, or Jarvis.app) and the Python it runs (`/opt/homebrew/Cellar/python@3.12/<version>/Frameworks/Python.framework/Versions/3.12/bin/python3.12`).
+- **Instagram** is read from instagram.com in Safari, where you are signed in. Turn on Safari > Settings > Advanced > Show features for web developers, then Develop > **Allow JavaScript from Apple Events**. A tab opens, the inbox is read, the tab closes.
+- **Replying**: "reply to Ravi on WhatsApp: I'll be there" or "reply to maya on Instagram ...". Every send asks first.
+- **Away mode** ("Jarvis, I'm going out" / "I'm back"): while away, each new WhatsApp, Instagram and important mail message gets a reply drafted in your voice by the local model on this Mac, and **held**. Nothing is sent on its own. When you are back, Jarvis reads out what came in and the reply it would send; say "send the first one", "send two but say ...", or "drop three". Drafts never agree or refuse money, plans or favours for you; they say you will get back to them. Group chats are reported, not answered.
+
 ## How the two original problems are fixed
 1. **Jarvis answering the song lyrics.** Speech is turned into text on this Mac, and Jarvis acts only when
    that text starts with "Jarvis" (or Option+Space is held). Lyrics, videos and people nearby are dropped.

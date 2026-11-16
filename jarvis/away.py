@@ -1,0 +1,220 @@
+"""Away mode: Jarvis minds his messages while he is gone, as his second brain.
+
+While away is on, every few minutes the unread WhatsApp chats, Instagram DMs and mail that needs
+him are checked. For each new one, a reply is written in his voice by the local model on this Mac
+(nothing about his messages goes to the cloud for this) and HELD. Nothing is ever sent on its own.
+When he is back, Jarvis tells him what came in and what it would reply; he says which to send,
+change or drop, and each send still asks first.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+
+from . import config
+from .core import hub as _hub, keep
+from .tools.registry import Tool, ToolError, register, schema
+
+DIR = Path(os.path.expanduser("~/Library/Application Support/Jarvis"))
+STATE = DIR / "away.json"
+EVERY = 5 * 60                       # seconds between checks while away
+KEEP = 50                            # drafts kept at most
+
+DRAFT_PROMPT = """You write a short reply to a message, on behalf of the user (he is away right now). Write it the way he would text: first person, casual, warm, short, in the same language as the message. You are not Jarvis in this reply; you are him.
+Rules: never decide anything for him. For money, meetings, plans, deadlines or favours, do not say yes and do not say no: say he will get back to them on it soon. No questions back to them. Never write his name: you are him, so say I. Do not invent feelings, places or facts that are not in the message. One or two short sentences. Never share private details. If the message needs nothing, write a short friendly acknowledgement. Reply with the message text only, no quotes.
+What you know about him: {facts}
+From: {who} ({source}{group})
+Their message: {text}"""
+
+
+def _load() -> dict:
+    try:
+        d = json.loads(STATE.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save(d: dict) -> None:
+    d["drafts"] = d.get("drafts", [])[-KEEP:]
+    config.save_text(STATE, json.dumps(d, indent=1))
+
+
+def is_away() -> bool:
+    return bool(_load().get("away"))
+
+
+def key(row: dict) -> str:
+    raw = f"{row['source']}|{row['who']}|{' / '.join(row.get('texts') or [])}"
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+async def write_draft(row: dict) -> str:
+    """A reply in his voice, from the local model. Falls back to a plain holding line."""
+    from jarvis import memory
+    from jarvis.ollama_brain import model_name
+    import aiohttp
+    prompt = DRAFT_PROMPT.format(facts="; ".join(memory.facts()[:12]) or "nothing yet", who=row["who"],
+                                 source=row["source"], group=", a group chat" if row.get("group") else "",
+                                 text=" / ".join(row.get("texts") or []) or "(media)")
+    try:
+        body = {"model": model_name(), "prompt": prompt, "stream": False,
+                "options": {"temperature": 0.3, "num_predict": 160}}
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as s:
+            async with s.post(config.OLLAMA_URL + "/api/generate", json=body) as r:
+                text = (await r.json()).get("response", "").strip().strip('"')
+        text = " ".join(text.split())[:400]
+        if text and text[-1] not in ".!?)" and any(c in text for c in ".!?"):
+            text = text[:max(text.rfind(c) for c in ".!?") + 1]       # cut a half-finished last sentence
+        if text:
+            return text
+    except Exception as e:  # noqa: BLE001
+        print(f"[away] draft error: {e!r}")
+    return "Hey, I'm away right now. I'll get back to you soon."
+
+
+async def gather() -> list[dict]:
+    """Everything that might need a reply: unread chats and mail that needs him."""
+    from jarvis.tools import inbox, mail
+    rows: list[dict] = []
+    for fn in (lambda: asyncio.to_thread(inbox.whatsapp_rows), inbox.instagram_rows):
+        try:
+            rows += [r for r in await fn() if not r.get("group")]      # groups are told, not answered
+        except ToolError as e:
+            print(f"[away] {e}")
+    try:
+        for m in await mail.unread_rows(quiet=True):
+            if m.get("score", 0) >= 2:
+                rows.append({"source": "mail", "who": m["sender"], "texts": [m["subject"]],
+                             "address": m.get("address", ""), "subject": m["subject"]})
+    except ToolError as e:
+        print(f"[away] {e}")
+    return rows
+
+
+async def check(hub=None, rows: list[dict] | None = None) -> int:
+    """One pass while away: draft a reply for each new message. Returns how many were added."""
+    d = _load()
+    if not d.get("away"):
+        return 0
+    rows = await gather() if rows is None else rows
+    have = {x["key"] for x in d.get("drafts", [])}
+    added = 0
+    for row in rows:
+        k = key(row)
+        if k in have:
+            continue
+        draft = await write_draft(row)
+        d.setdefault("drafts", []).append({**row, "key": k, "draft": draft, "at": time.time(), "status": "held"})
+        have.add(k)
+        added += 1
+    if added:
+        _save(d)
+        (hub or _hub).activity(f"Away: {added} new message{'s' if added != 1 else ''}, reply drafted and held", "info")
+    return added
+
+
+async def run(hub=None) -> None:
+    await asyncio.sleep(60)
+    while True:
+        try:
+            if is_away():
+                await check(hub)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            print(f"[away] check error: {e!r}")
+        await asyncio.sleep(EVERY)
+
+
+def _held(d: dict) -> list[dict]:
+    return [x for x in d.get("drafts", []) if x.get("status") == "held"]
+
+
+def drafts_text(d: dict | None = None) -> str:
+    held = _held(d or _load())
+    if not held:
+        return "No replies are waiting."
+    lines = [f"{len(held)} repl{'ies' if len(held) != 1 else 'y'} waiting for his OK:"]
+    for i, x in enumerate(held, 1):
+        said = " / ".join(x.get("texts") or []) or "(media)"
+        lines.append(f"{i}. {x['who']} on {x['source']}: \"{said}\". Drafted reply: \"{x['draft']}\"")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- tools
+
+async def set_away(away: bool) -> str:
+    d = _load()
+    d["away"] = bool(away)
+    d["since"] = time.time() if away else d.get("since")
+    _save(d)
+    if away:
+        keep(asyncio.ensure_future(check()))
+        return ("Away mode is on. I will watch WhatsApp, Instagram and mail, write a reply for each new message "
+                "and hold it. Nothing is sent until he says so.")
+    return "Away mode is off. " + drafts_text(d)
+
+
+async def list_drafts() -> str:
+    return drafts_text()
+
+
+def _pick(n: int) -> tuple[dict, dict]:
+    d = _load()
+    held = _held(d)
+    if not 1 <= n <= len(held):
+        raise ToolError(f"There is no reply number {n}. {drafts_text(d)}")
+    return d, held[n - 1]
+
+
+async def send_draft(number: int, text: str = "") -> str:
+    d, x = _pick(int(number))
+    body = text.strip() or x["draft"]
+    if x["source"] == "whatsapp":
+        from jarvis.tools.whatsapp import whatsapp_send
+        out = await whatsapp_send(x["who"], body)
+    elif x["source"] == "instagram":
+        from jarvis.tools.inbox import instagram_send
+        out = await instagram_send(x["who"], body)
+    elif x["source"] == "mail":
+        from jarvis.tools.mail import send_reply
+        out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body)
+    else:
+        raise ToolError("I do not know how to send that one.")
+    x["status"], x["sent"] = "sent", body
+    _save(d)
+    return out
+
+
+async def drop_draft(number: int) -> str:
+    d, x = _pick(int(number))
+    x["status"] = "dropped"
+    _save(d)
+    return f"Dropped the reply to {x['who']}."
+
+
+def _send_summary(i: dict) -> str:
+    try:
+        x = _pick(int(i.get("number", 0)))[1]
+        return f"Send to {x['who']} on {x['source']}: {(i.get('text') or x['draft'])[:120]}"
+    except Exception:
+        return f"Send held reply {i.get('number')}"
+
+
+register(Tool("set_away", "Turn away mode on or off. On: while he is away, new WhatsApp, Instagram and mail "
+              "messages get a reply drafted and held (never sent). Off: he is back; tell him what is waiting.",
+              schema({"away": {"type": "boolean"}}, ["away"]), "Personal", 1, set_away,
+              lambda i: "Away mode on" if i.get("away") else "Away mode off"))
+register(Tool("list_drafts", "List the messages that came in while he was away and the replies drafted for them.",
+              schema({}, []), "Personal", 1, list_drafts, lambda i: "Listing held replies"))
+register(Tool("send_draft", "Send one held reply (by its number), optionally with changed text. Asks first.",
+              schema({"number": {"type": "integer"}, "text": {"type": "string"}}, ["number"]), "Personal", 3,
+              send_draft, _send_summary))
+register(Tool("drop_draft", "Drop one held reply (by its number) without sending.",
+              schema({"number": {"type": "integer"}}, ["number"]), "Personal", 1, drop_draft,
+              lambda i: f"Dropping held reply {i.get('number')}"))

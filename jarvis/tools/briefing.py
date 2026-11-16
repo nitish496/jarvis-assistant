@@ -108,6 +108,8 @@ async def daily_briefing() -> str:
         _part("Weather", _tool("weather", {}), 8),
         _part("World and India headlines", world(), 12),
         _part("AI news, today", ai(), 12),
+        _part("WhatsApp unread", _tool("whatsapp_unread", {}), 8),
+        _part("Instagram unread", _tool("instagram_unread", {}), 30),
     )
     head = f"## Now\n{now.strftime('%A %d %B %Y, %H:%M')}\n## Open tasks\n{_tasks()}"
     return head + "\n" + "\n".join(parts)
