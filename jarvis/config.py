@@ -121,7 +121,13 @@ WHISPER_MULTI = os.getenv("JARVIS_WHISPER_MULTI", "mlx-community/whisper-large-v
 WHISPER_MODEL = os.getenv("JARVIS_WHISPER_MODEL", "mlx-community/whisper-small.en-mlx")
 # Speech engine: "charon" = the Gemini live voice the earlier Jarvis had (needs GEMINI_API_KEY and
 # internet); "say" = the built-in Mac voice (offline). Default: charon when a Gemini key exists.
-TTS_ENGINE = os.getenv("JARVIS_TTS", "").lower() or ("charon" if os.getenv("GEMINI_API_KEY") else "say")
+# "kokoro" = a small speech model on this Mac: one steady voice, offline. Used by default when its
+# files are there, because the Gemini voice was measured to drift in pitch from line to line.
+KOKORO_DIR = Path(os.getenv("JARVIS_KOKORO_DIR", str(Path(__file__).resolve().parent.parent / "models" / "kokoro")))
+KOKORO_VOICE = os.getenv("JARVIS_KOKORO_VOICE", "bm_george")
+KOKORO_SPEED = float(os.getenv("JARVIS_KOKORO_SPEED", "1.05"))
+TTS_ENGINE = os.getenv("JARVIS_TTS", "").lower() or (
+    "kokoro" if (KOKORO_DIR / "kokoro-v1.0.onnx").exists() else "charon" if os.getenv("GEMINI_API_KEY") else "say")
 CHARON_VOICE = os.getenv("JARVIS_CHARON_VOICE", "Charon")
 CHARON_MODELS = [m for m in os.getenv("JARVIS_CHARON_MODELS", "gemini-3.8-live,gemini-3.1-flash-live-preview").split(",") if m]
 TTS_VOICE = os.getenv("JARVIS_VOICE", "")          # empty = system default voice

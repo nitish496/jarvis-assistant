@@ -1,0 +1,125 @@
+"""The steady voice: Kokoro, a small speech model that runs on this Mac.
+
+Why: the Gemini live voice ("Charon") does not hold one voice. Measured on eight short lines in
+one session, its pitch moved between 95 and 188 Hz, and it is heard as the voice changing. Kokoro
+gives the same speaker every time (the same lines: 144-157 Hz), works with no internet, and sends
+no text anywhere. About four seconds of speech are made per second, so the first sentence starts
+in well under a second.
+
+Same public API as tts.Speaker. Playback (and stop() silencing it mid-word) is the buffer and
+audio callback of CharonSpeaker, used as they are.
+"""
+from __future__ import annotations
+
+import threading
+import time
+
+import numpy as np
+
+from .. import config
+from .charon import RATE, CharonSpeaker
+from .tts import Speaker, split_sentences
+
+_model = None
+_model_lock = threading.Lock()
+
+
+def ready() -> bool:
+    d = config.KOKORO_DIR
+    if not ((d / "kokoro-v1.0.onnx").exists() and (d / "voices-v1.0.bin").exists()):
+        return False
+    try:
+        import kokoro_onnx  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def model():
+    global _model
+    with _model_lock:
+        if _model is None:
+            from kokoro_onnx import Kokoro
+            _model = Kokoro(str(config.KOKORO_DIR / "kokoro-v1.0.onnx"), str(config.KOKORO_DIR / "voices-v1.0.bin"))
+        return _model
+
+
+def render(text: str) -> bytes:
+    """One piece of text as 24 kHz mono 16-bit sound. Nothing is played."""
+    lang = "en-gb" if config.KOKORO_VOICE.startswith("b") else "en-us"
+    a, sr = model().create(text, voice=config.KOKORO_VOICE, speed=config.KOKORO_SPEED, lang=lang)
+    if sr != RATE:                                   # Kokoro gives 24 kHz; kept right if that ever changes
+        a = np.interp(np.arange(0, len(a), sr / RATE), np.arange(len(a)), a)
+    return (np.clip(a, -1, 1) * 32767).astype(np.int16).tobytes()
+
+
+class KokoroSpeaker(CharonSpeaker):
+    def __init__(self, *a, **kw):
+        self._buf = bytearray()
+        self._level_t = 0.0
+        self._buf_lock = threading.Lock()
+        self._out = None
+        self.fallbacks = 0
+        Speaker.__init__(self, *a, **kw)             # not Charon's: no Gemini session is opened
+        threading.Thread(target=self._warm, daemon=True, name="kokoro-warm").start()
+
+    def _warm(self) -> None:
+        try:
+            render("Ready.")                         # load the model now, so the first reply is not late
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] Kokoro voice did not load: {e!r}")
+
+    def stop(self) -> None:
+        with self._buf_lock:
+            self._buf.clear()                        # silence within one audio callback
+        Speaker.stop(self)
+
+    def _run(self) -> None:
+        while True:
+            gen, text = self._q.get()
+            if gen != self._gen:
+                continue
+            self._to_speaking()
+            ok = False
+            try:
+                for n, sent in enumerate(split_sentences(text) or [text]):
+                    if gen != self._gen:
+                        break
+                    pcm = render(sent)
+                    with self._buf_lock:
+                        if gen == self._gen:
+                            self._buf.extend(pcm)
+                    if gen == self._gen and not self._open_out():
+                        raise RuntimeError("no sound output")
+                    ok = True
+                # Play out only when nothing else is waiting: the next sentence is made while this one sounds.
+                n = 0
+                while self._buffered() > 0 and gen == self._gen and self._q.empty():
+                    time.sleep(0.02)
+                    n += 1
+                    if n % 10 == 0 and self.use_hub and self.hub.state == "idle":
+                        self._to_speaking()
+            except Exception as e:  # noqa: BLE001
+                print(f"[voice] kokoro failed: {e!r}")
+            if not ok and gen == self._gen:
+                self.fallbacks += 1
+                print("[voice] Kokoro voice not available for this sentence - using the Mac voice")
+                self._say_fallback(gen, text)
+            drained = False
+            with self._lock:
+                if gen == self._gen:
+                    self._pending = max(0, self._pending - 1)
+                    if self._pending == 0:
+                        drained = True
+            if drained:
+                while self._buffered() > 0 and gen == self._gen:     # let the last words finish
+                    time.sleep(0.02)
+                with self._lock:
+                    if gen == self._gen and self._pending == 0:
+                        self._idle.set()
+                        self.speaking_until = time.time() + 0.4
+                    else:
+                        drained = False
+            if drained:
+                self._close_out()
+                self._to_idle()

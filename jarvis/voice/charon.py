@@ -27,7 +27,47 @@ MAX_TURNS = 40                      # reconnect now and then so the session stay
 READER = ("You are a text-to-speech engine. The user sends text. Read it aloud EXACTLY as written, "
           "word for word, in the language it is written in (English, Telugu, Hindi or a mix), in a calm, precise, quietly confident English butler manner with a touch "
           "of dry wit. Never answer, never add, never skip, never comment. If the text is a "
-          "question, read the question aloud; do not answer it.")
+          "question, read the question aloud; do not answer it. You are ONE person with ONE voice: "
+          "every line in the same low pitch, the same steady pace, the same accent and the same calm "
+          "mood as the line before. Never act out the text, never whisper, shout, sing or change character.")
+SEED = 7                            # the same seed for every session
+TEMPERATURE = None                  # left alone: a low value made it repeat words and trail off (measured)
+RETRY_AUDIO_TIMEOUT = 5.0           # second try, on a fresh session, before the Mac voice is used at all
+
+
+def live_config():
+    from google.genai import types
+    return types.LiveConnectConfig(
+        response_modalities=["AUDIO"], temperature=TEMPERATURE, seed=SEED,
+        system_instruction=types.Content(parts=[types.Part(text=READER)]),
+        speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
+            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=config.CHARON_VOICE))))
+
+
+async def render(text: str, model: str | None = None) -> bytes:
+    """One line read aloud, returned as 24 kHz mono 16-bit sound. Nothing is played."""
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", ""), http_options=types.HttpOptions(api_version="v1beta"))
+    last = None
+    for m in ([model] if model else config.CHARON_MODELS):
+        try:
+            out = bytearray()
+            async with client.aio.live.connect(model=m, config=live_config()) as s:
+                await s.send_client_content(turns=types.Content(role="user", parts=[types.Part(text=text)]), turn_complete=True)
+                async for msg in s.receive():
+                    sc = msg.server_content
+                    if sc and sc.model_turn:
+                        for part in sc.model_turn.parts or []:
+                            if part.inline_data and part.inline_data.data:
+                                out.extend(part.inline_data.data)
+                    if sc and sc.turn_complete:
+                        break
+            if out:
+                return bytes(out)
+        except Exception as e:  # noqa: BLE001
+            last = e
+    raise last or RuntimeError("no sound came back")
 
 
 class CharonSpeaker(Speaker):
@@ -39,6 +79,7 @@ class CharonSpeaker(Speaker):
         self._session = None
         self._session_cm = None
         self._turns = 0
+        self._model = ""                    # the live model in use; kept, so the voice stays the same
         self._aloop = asyncio.new_event_loop()
         threading.Thread(target=self._aloop.run_forever, daemon=True, name="charon-loop").start()
         self._connect_lock = asyncio.Lock()
@@ -59,17 +100,19 @@ class CharonSpeaker(Speaker):
             from google.genai import types
             client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", ""),
                                   http_options=types.HttpOptions(api_version="v1beta"))
-            cfg = types.LiveConnectConfig(
-                response_modalities=["AUDIO"],
-                system_instruction=types.Content(parts=[types.Part(text=READER)]),
-                speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=config.CHARON_VOICE))))
+            cfg = live_config()
             last = None
-            for model in config.CHARON_MODELS:
+            # The model that worked last goes first: two models do not sound quite alike, and
+            # hopping between them is heard as the voice changing.
+            models = sorted(config.CHARON_MODELS, key=lambda m: m != self._model)
+            for model in models:
                 try:
                     cm = client.aio.live.connect(model=model, config=cfg)
                     self._session = await asyncio.wait_for(cm.__aenter__(), 8)
                     self._session_cm, self._turns = cm, 0
+                    if self._model and model != self._model:
+                        print(f"[voice] voice model changed: {self._model} -> {model}")
+                    self._model = model
                     return self._session
                 except Exception as e:  # noqa: BLE001
                     last = e
@@ -225,7 +268,21 @@ class CharonSpeaker(Speaker):
                         self._submit(self._reset_session())
                 elif gen == self._gen:
                     fut.cancel()
-                    self._submit(self._reset_session())
+                    # No sound in time. Do not switch to another voice mid-reply: start a fresh
+                    # session and try the same voice once more. Only if that fails too, the Mac voice.
+                    try:
+                        self._submit(self._reset_session()).result(9)
+                    except Exception:
+                        pass
+                    got = threading.Event()
+                    fut = self._submit(self._synth(gen, text, got))
+                    if got.wait(RETRY_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
+                        ok = True
+                        while (not fut.done() or self._buffered() > 0) and gen == self._gen:
+                            time.sleep(0.02)
+                    elif gen == self._gen:
+                        fut.cancel()
+                        self._submit(self._reset_session())
             except Exception as e:  # noqa: BLE001
                 print(f"[voice] charon failed: {e!r}")
             if not ok and gen == self._gen:

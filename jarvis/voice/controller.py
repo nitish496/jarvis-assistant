@@ -99,7 +99,15 @@ def frames_from_audio(a: np.ndarray, lead_silence: float = 1.0, tail_silence: fl
 
 def make_speaker(hub):
     """The configured voice: Gemini's Charon (config.TTS_ENGINE == "charon") or the Mac `say` voice."""
-    if config.TTS_ENGINE == "charon":
+    if config.TTS_ENGINE == "kokoro":
+        try:
+            from . import kokoro
+            if kokoro.ready():
+                return kokoro.KokoroSpeaker(hub=hub)
+            print("[voice] Kokoro voice files or package missing; using the next voice")
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] Kokoro voice unavailable ({e!r}); using the next voice")
+    if config.TTS_ENGINE in ("charon", "kokoro") and os.getenv("GEMINI_API_KEY"):
         try:
             from .charon import CharonSpeaker
             return CharonSpeaker(hub=hub)
