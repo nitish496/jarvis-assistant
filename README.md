@@ -49,7 +49,9 @@ The menu bar item "Check Permissions…" re-checks and opens the right pane. Aut
 - Menu bar icon: `◉ J` idle, `● J` listening, `◌ J` thinking, `♪ J` speaking, `? J` waiting for your OK, `⏸ J` paused.
   Menu: Open Dashboard, Pause/Resume Listening, Stop All, Check Permissions…, Quit.
 - Dashboard: http://127.0.0.1:8765/ (native window via the menu, or any browser).
-- Say "Jarvis, ..." or press **Option+Space** to talk without the wake word.
+- Say "Jarvis, ..." or hold **Control+Space** (or Option+Space) to talk without the wake word.
+- Say "good morning" for the day's briefing. New mail that needs you (university mail, deadlines, fees, security
+  alerts) is spoken as it arrives; set `JARVIS_UNI_DOMAINS` in `.env`, and `JARVIS_MAIL_WATCH=0` turns the alerts off.
 - Only one copy runs: starting a second just opens the dashboard.
 
 ### Voice

@@ -83,6 +83,7 @@ async def daily_briefing() -> str:
     parts = await asyncio.gather(
         _part("Calendar, today and tomorrow", _tool("calendar_events", {"day": "today", "days": 2}), 20),
         _part("Unread mail", _tool("check_mail", {"limit": 5}), 20),
+        _part("Mail that needs attention", _tool("mail_attention", {}), 30),
         _part("Weather", _tool("weather", {}), 8),
         _part("World and India headlines", world(), 12),
         _part("AI news, last two days", ai(), 12),

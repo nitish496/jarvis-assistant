@@ -174,3 +174,102 @@ register(Tool("open_gmail", "Open Gmail on the web in the browser, on a chosen G
               "name or email address (empty = the current one). Use this when he says Gmail, Google mail, another "
               "mail id, or 'switch account'. The check_mail tool only reads the Mail app.",
               schema({"account": S}), "Mail", 1, open_gmail, lambda i: f"Opening Gmail {i.get('account', '')}".strip()))
+
+
+# ---------------------------------------------------------------------------------------------
+# Mail that needs him. Counted by rule, on this Mac, so it is the same on every brain and no
+# mail text has to be sent anywhere to decide it.
+FRESH, FRESH_UNI = 10, 30                       # days a message stays "needs attention"
+MARK = "\x1f"                                   # between the fields of one message
+_URGENT = ("urgent", "action required", "action needed", "immediately", "important", "deadline", "last date",
+           "last day", "due ", "overdue", "reminder", "exam", "quiz", "assignment", "submission", "submit",
+           "registration", "register", "fee", "fees", "payment", "result", "grade", "marks", "attendance",
+           "hall ticket", "timetable", "time table", "schedule", "reschedul", "interview", "placement",
+           "internship", "scholarship", "security alert", "verify", "password", "sign-in", "suspended",
+           "expire", "invoice", "otp", "meeting", "invitation", "invite", "circular", "notice")
+_NOISE = ("% off", "sale", "offer", "deal", "newsletter", "unsubscribe", "new styles", "watch now", "is back",
+          "line-up", "lineup", "just for you", "recommended", "webinar", "discount", "free trial", "upgrade to")
+_BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "youtube", "spotify", "netflix",
+         "linkedin", "quora", "medium.com", "substack", "bosscoder")
+
+
+def uni_domains() -> list[str]:
+    from jarvis import config
+    return [d.strip().lower() for d in config.UNI_DOMAINS if d.strip()]
+
+
+def judge(sender: str, address: str, subject: str, to_uni: bool = False) -> tuple[int, str]:
+    """How much one message needs him: (score, why). 2 and up is worth telling him about."""
+    addr, subj = address.lower(), subject.lower()
+    uni = to_uni or any(addr.endswith("@" + d) or addr.endswith("." + d) for d in uni_domains())
+    hits = [w.strip() for w in _URGENT if w in subj]
+    score = (2 if uni else 0) + min(3, len(hits)) * 2
+    if any(b in addr for b in _BULK) or any(n in subj for n in _NOISE):
+        score -= 4
+    why = ("university" if uni else "") + (", " if uni and hits else "") + (", ".join(hits[:2]) if hits else "")
+    return score, why
+
+
+async def unread_rows(scan: int = SCAN) -> list[dict]:
+    """Every unread message in the newest part of the inbox, as plain fields."""
+    script = _HELPERS + f'''
+tell application "Mail"
+    set uni to {{}}
+    repeat with a in accounts
+        set end of uni to (name of a) & "=" & ((email addresses of a) as string)
+    end repeat
+    set out to ""
+    set total to count of messages of inbox
+    if total > {scan} then set total to {scan}
+    repeat with i from 1 to total
+        set m to message i of inbox
+        if read status of m is false then
+            set out to out & i & "{MARK}" & (message id of m) & "{MARK}" & my clean(extract name from sender of m) & "{MARK}" & (extract address from sender of m) & "{MARK}" & my clean(subject of m) & "{MARK}" & (date received of m as string) & "{MARK}" & (name of account of mailbox of m) & "{MARK}" & (((current date) - (date received of m)) div 86400) & linefeed
+        end if
+    end repeat
+    set AppleScript's text item delimiters to "|"
+    return (uni as string) & linefeed & out
+end tell'''
+    code, out = await registry.osa(script, timeout=40)
+    if code != 0:
+        raise _fail(out)
+    head, _, body = out.partition("\n")
+    uni_accounts = {a.split("=")[0] for a in head.split("|") if any(d in a.lower() for d in uni_domains())}
+    rows = []
+    for line in body.splitlines():
+        f = line.split(MARK)
+        if len(f) < 7:
+            continue
+        score, why = judge(f[2], f[3], f[4], to_uni=f[6] in uni_accounts)
+        days = int(f[7]) if len(f) > 7 and f[7].strip().lstrip("-").isdigit() else 0
+        if days > (FRESH_UNI if "university" in why or f[6] in uni_accounts else FRESH):
+            score = min(score, 1)                    # old news: listed as unread, not as needing him
+        rows.append({"n": f[0], "id": f[1], "sender": f[2], "address": f[3], "subject": f[4], "date": f[5],
+                     "account": f[6], "uni": f[6] in uni_accounts or "university" in why, "score": score, "why": why})
+    return rows
+
+
+def attention_text(rows: list[dict]) -> str:
+    need = sorted([r for r in rows if r["score"] >= 2], key=lambda r: -r["score"])
+    uni = [r for r in rows if r["uni"]]
+    lines = [f"Unread: {len(rows)}. Needing attention: {len(need) or 'none'}. From the university: {len(uni) or 'none'}."]
+    for r in need[:8]:
+        lines.append(f"{r['n']}. {r['sender']} | {r['subject']} | {r['date']} | why: {r['why'] or 'looks important'}")
+    rest = [r for r in uni if r not in need][:5]
+    if rest:
+        lines.append("Other university mail:")
+        lines += [f"{r['n']}. {r['sender']} | {r['subject']} | {r['date']}" for r in rest]
+    if not uni and uni_domains():
+        lines.append("(No unread university mail is in the Mail app. If the university account is not added "
+                     "to the Mail app, its mail cannot be seen.)")
+    return "\n".join(lines)
+
+
+async def mail_attention() -> str:
+    return attention_text(await unread_rows())
+
+
+register(Tool("mail_attention", "Which unread mail needs him: university mail, deadlines, exams, fees, security "
+              "alerts and the like, picked out from the newsletters. Use for 'anything important in my mail', "
+              "'any uni mail', 'what needs my attention', 'university updates'.", schema(), "Mail", 1, mail_attention,
+              lambda i: "Checked mail for what needs attention"))

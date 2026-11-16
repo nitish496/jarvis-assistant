@@ -176,7 +176,7 @@ _MORNING = re.compile(r"^(?:(?:hey|hi|hello|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:
 MORNING_ASK = """Good morning. Everything for my day has already been gathered and is below, so do not look anything up or call any tool. Tell it aloud in exactly this order, one or two short sentences each:
 1. Greeting and the weather, together in one sentence.
 2. News: the two or three headlines that matter most, in your own words.
-3. Mail: how many are unread and which, if any, need me.
+3. Mail: how many are unread, then the ones that need me by name, university mail first. If none needs me, say so.
 4. Calendar: what is on today.
 5. Meetings: the next one and when it is. If there is none, say so.
 6. The day in one line: how full it is, and what you would do first.
@@ -214,8 +214,16 @@ def morning_pages(data: str, now=None) -> str:
              "Meetings: none." if not events else "Meetings: see the calendar entries.",
              f"Open tasks: {len(open_tasks) or 'none'}; due today or overdue: {len(pressing) or 'none'}.",
              f"How full the day is: {full}."]
+    need = find("needs attention")
+    m = re.search(r"Needing attention: (\w+)\. From the university: (\w+)", need)
+    if m:
+        tops = [" - ".join(p.strip() for p in ln.split("|")[:2]).split(". ", 1)[-1]
+                for ln in need.splitlines()[1:] if re.match(r"\d+\. ", ln)][:3]
+        known.insert(1, f"Mail that needs him: {m.group(1)}" + (f" ({'; '.join(tops)})" if tops and m.group(1) != "none" else "")
+                     + f". University mail unread: {m.group(2)}. Say these when you reach mail.")
     order = [("Worked out for you", "\n".join(known)), ("Now", find("now")), ("Weather", find("weather")),
-             ("News", "\n".join(x for x in (find("world"), find("ai news")) if x)), ("Unread mail", find("mail")),
+             ("News", "\n".join(x for x in (find("world"), find("ai news")) if x)), ("Unread mail", find("unread mail")),
+             ("Mail that needs attention (say these first; university mail always)", find("needs attention")),
              ("Calendar, today and tomorrow", cal), ("Open tasks", todo)]
     return "\n".join(f"## {k}\n{v or '(not available)'}" for k, v in order)
 

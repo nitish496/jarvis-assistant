@@ -1,4 +1,4 @@
-"""Global Option+Space via pynput. Never crashes the app if it cannot start."""
+"""Global push-to-talk keys (Option+Space and Control+Space) via pynput. Never crashes the app if it cannot start."""
 from __future__ import annotations
 
 from .. import config
@@ -8,7 +8,7 @@ def key_token(k):
     """Layout-proof key identity: Option+Space can arrive as ' ' or a non-breaking space."""
     from pynput import keyboard
     if isinstance(k, keyboard.Key):
-        return "alt" if k.name.startswith("alt") else k.name
+        return "alt" if k.name.startswith("alt") else "ctrl" if k.name.startswith("ctrl") else k.name
     if getattr(k, "vk", None) == 49 or getattr(k, "char", None) in (" ", "\xa0"):
         return "space"
     ch = getattr(k, "char", None)
@@ -25,10 +25,10 @@ class Hotkey:
     def start(self) -> bool:
         try:
             from pynput import keyboard
-            combo = {key_token(k) for k in keyboard.HotKey.parse(config.HOTKEY)}
+            combos = [{key_token(k) for k in keyboard.HotKey.parse(h)} for h in config.HOTKEYS]
 
             def held() -> bool:
-                return combo <= self._keys
+                return any(c <= self._keys for c in combos)
 
             def press(k):
                 try:
@@ -57,7 +57,7 @@ class Hotkey:
             self.listener = listener
             return True
         except Exception as e:
-            self.log(f"[voice] hotkey {config.HOTKEY} unavailable ({e}); grant Accessibility / Input "
+            self.log(f"[voice] hotkey {config.HOTKEYS} unavailable ({e}); grant Accessibility / Input "
                      "Monitoring to the host app. Continuing without hotkey.")
             return False
 

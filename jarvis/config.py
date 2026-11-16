@@ -134,6 +134,12 @@ TTS_VOICE = os.getenv("JARVIS_VOICE", "")          # empty = system default voic
 TTS_RATE = int(os.getenv("JARVIS_RATE", "185"))    # words per minute
 MIC = os.getenv("JARVIS_MIC", "")                  # part of a device name; empty = built-in mic
 HOTKEY = "<alt>+<space>"                           # Option+Space: push-to-talk / stop
+# Every combination that works as push-to-talk. Control+Space was added beside Option+Space.
+HOTKEYS = [h.strip() for h in os.getenv("JARVIS_HOTKEYS", "<alt>+<space>,<ctrl>+<space>").split(",") if h.strip()]
+# Mail that needs him. UNI_DOMAINS: the university's mail domains (set in .env), so its mail is
+# always counted as needing attention. MAIL_WATCH: minutes between checks for new such mail (0 = off).
+UNI_DOMAINS = [d for d in os.getenv("JARVIS_UNI_DOMAINS", "").split(",") if d.strip()]
+MAIL_WATCH = float(os.getenv("JARVIS_MAIL_WATCH", "10"))
 
 # Files
 TASKS_FILE = DATA_DIR / "tasks.json"

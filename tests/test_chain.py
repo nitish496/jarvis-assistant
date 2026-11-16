@@ -231,3 +231,50 @@ def test_morning_pages_count_the_day():
     out = morning_pages(busy, dt.datetime(2026, 11, 16, 19, 0))
     assert "How full the day is: full" in out and "Calendar entries, today and tomorrow: 3." in out
     assert "due today or overdue: 2" in out and "Good evening" in out
+
+
+def test_mail_that_needs_him(monkeypatch, tmp_path):
+    import asyncio
+
+    from jarvis import config, mailwatch
+    from jarvis.tools import mail
+    monkeypatch.setattr(config, "UNI_DOMAINS", ["student.example.edu", "example.edu"])
+    assert mail.judge("Dean", "dean@example.edu", "Circular: exam registration last date")[0] >= 2
+    assert mail.judge("Faculty", "x@example.edu", "Hello class")[0] >= 2                  # university mail always
+    assert mail.judge("Google", "no-reply@accounts.google.com", "Security alert")[0] >= 2
+    assert mail.judge("Crunchyroll", "hi@mail.crunchyroll.com", "Asta is back! Watch now")[0] < 2
+    assert mail.judge("Shop", "deals@shop.com", "Last day: 50% off sale")[0] < 2          # a sale is not a deadline
+    assert mail.judge("Friend", "a@gmail.com", "lunch?")[0] < 2
+    assert mail.judge("Prof", "p@other.edu", "Mail", to_uni=True)[0] >= 2                 # sent to the uni account
+
+    row = lambda i, s: {"n": "1", "id": i, "sender": "Dean", "address": "d@example.edu", "subject": "Fee due",  # noqa: E731
+                        "date": "today", "account": "Uni", "uni": True, "score": s, "why": "university"}
+
+    class Hub:
+        busy, state = False, "idle"
+        def __init__(self): self.said = []
+        def activity(self, *a): pass
+        def say(self, who, text): pass
+        def emit(self, kind, **kw): self.said.append(kw["text"])
+
+    monkeypatch.setattr(mailwatch, "SEEN", tmp_path / "seen.json")
+    h = Hub()
+    assert asyncio.run(mailwatch.check(h, [row("a", 4)])) == [] and h.said == []          # first pass: quiet
+    assert asyncio.run(mailwatch.check(h, [row("a", 4)])) == []                           # nothing new
+    assert len(asyncio.run(mailwatch.check(h, [row("a", 4), row("b", 4), row("c", 0)]))) == 1
+    assert h.said == ["Sir, new university mail needs you: from Dean, Fee due."]
+    assert asyncio.run(mailwatch.check(h, [row("a", 4), row("b", 4)])) == []              # told once only
+    h.state = "speaking"
+    assert asyncio.run(mailwatch.check(h, [row("d", 4)])) == []                           # not while he is busy
+    h.state = "idle"
+    assert len(asyncio.run(mailwatch.check(h, [row("d", 4)]))) == 1
+
+
+def test_control_space_is_push_to_talk():
+    from pynput import keyboard
+
+    from jarvis import config
+    from jarvis.voice.hotkey import key_token
+    combos = [{key_token(k) for k in keyboard.HotKey.parse(h)} for h in config.HOTKEYS]
+    assert {"ctrl", "space"} in combos and {"alt", "space"} in combos
+    assert key_token(keyboard.Key.ctrl_l) == "ctrl" and key_token(keyboard.Key.ctrl_r) == "ctrl"
