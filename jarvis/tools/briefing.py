@@ -16,23 +16,44 @@ from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, register, schema
 
 NEWS = "https://news.google.com/rss{path}hl=en-IN&gl=IN&ceid=IN:en"
-AI_QUERY = "AI (launch OR release OR model OR OpenAI OR Anthropic OR Google OR Gemini) when:2d"
+AI_QUERY = "AI (launch OR release OR model OR OpenAI OR Anthropic OR Google OR Gemini)"
+WORLD_QUERY = "world OR India OR news"       # broad enough that a day usually has enough stories
 
 
-async def headlines(topic: str = "", limit: int = 6) -> list[str]:
+def _when(dt_text: str):
+    """pubDate as a datetime (for sorting newest first); None if it does not parse."""
+    from email.utils import parsedate_to_datetime
+    try:
+        return parsedate_to_datetime(dt_text)
+    except (TypeError, ValueError):
+        return None
+
+
+async def headlines(topic: str = "", limit: int = 6, within: str = "") -> list[str]:
+    """Newest first. within="1d" keeps only the last day (Google News' own time filter), so a
+    morning brief never repeats last week's stories."""
     from jarvis.tools.web import _get
-    path = f"/search?q={urllib.parse.quote(topic)}&" if topic else "?"
+    q = " ".join(x for x in (topic, f"when:{within}" if within else "") if x)
+    path = f"/search?q={urllib.parse.quote(q)}&" if q else "?"
     page = await _get(NEWS.format(path=path), timeout=10)
-    out = []
+    items = []
     for item in re.findall(r"(?s)<item>(.*?)</item>", page):
         t = re.search(r"(?s)<title>(.*?)</title>", item)
         d = re.search(r"<pubDate>(.*?)</pubDate>", item)
         if t:
             title = html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", t.group(1))).strip()
-            out.append(f"{title}" + (f" [{d.group(1)[5:16]}]" if d else ""))
-        if len(out) >= limit:
-            break
-    return out
+            when = _when(d.group(1)) if d else None
+            items.append((when, f"{title}" + (f" [{d.group(1)[5:16]}]" if d else "")))
+    items.sort(key=lambda x: x[0] or dt.datetime.min.replace(tzinfo=dt.timezone.utc), reverse=True)
+    return [text for _, text in items[:limit]]
+
+
+async def recent(topic: str, limit: int) -> list[str]:
+    """Today's stories; only if the day is thin, the last two days."""
+    rows = await headlines(topic, limit, within="1d")
+    if len(rows) < 3:
+        rows = await headlines(topic, limit, within="2d")
+    return rows
 
 
 async def news(topic: str = "") -> str:
@@ -75,10 +96,10 @@ async def daily_briefing() -> str:
     now = dt.datetime.now()
 
     async def world():
-        return "\n".join(await headlines("", 6))
+        return "\n".join(await recent(WORLD_QUERY, 6))
 
     async def ai():
-        return "\n".join(await headlines(AI_QUERY, 7))
+        return "\n".join(await recent(AI_QUERY, 7))
 
     parts = await asyncio.gather(
         _part("Calendar, today and tomorrow", _tool("calendar_events", {"day": "today", "days": 2}), 20),
@@ -86,7 +107,7 @@ async def daily_briefing() -> str:
         _part("Mail that needs attention", _tool("mail_attention", {}), 30),
         _part("Weather", _tool("weather", {}), 8),
         _part("World and India headlines", world(), 12),
-        _part("AI news, last two days", ai(), 12),
+        _part("AI news, today", ai(), 12),
     )
     head = f"## Now\n{now.strftime('%A %d %B %Y, %H:%M')}\n## Open tasks\n{_tasks()}"
     return head + "\n" + "\n".join(parts)
