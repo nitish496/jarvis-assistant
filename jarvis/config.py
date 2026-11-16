@@ -105,6 +105,7 @@ TUNED_BASE = os.getenv("JARVIS_TUNED_BASE") or (str(_BASE_DIR) if (_BASE_DIR / "
                                                 else "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit")
 TUNED_ADAPTER = Path(os.getenv("JARVIS_TUNED_ADAPTER", str(Path(__file__).resolve().parent.parent / "models" / "jarvis-lora")))
 TUNED_PORT = int(os.getenv("JARVIS_TUNED_PORT", "8766"))
+WAKE_REPLY = os.getenv("JARVIS_WAKE_REPLY", "1") != "0"         # answer a bare "Jarvis" aloud
 LOCAL_ENGINE = os.getenv("JARVIS_LOCAL", "auto").lower()      # auto | tuned | ollama
 
 # Butler persona: address the user as "sir". JARVIS_SIR=0 turns it off.

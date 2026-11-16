@@ -49,6 +49,9 @@ MAX_FRAMES = 150            # 12 s
 PREROLL = 8                 # frames kept from before speech onset
 FIRST_WINDOW = 19           # ~1.5 s
 FOLLOWUP_SECONDS = 6.0
+ACK_EXTRA = 4.0             # more time to start talking when Jarvis answered the call aloud first
+GREET_AFTER = 1800.0        # a bare "Jarvis" after this long a gap gets a greeting, not just "Yes, sir?"
+ACKS = ("Yes, sir?", "I'm here, sir.", "Go ahead, sir.", "Listening, sir.")
 PROBE_FRAMES = 30           # 2.4 s window checked for the wake word while Jarvis talks
 PROBE_EVERY = 4             # ... every ~0.32 s
 PROBE_MIN = 10
@@ -140,6 +143,9 @@ class VoiceController:
         self._ptt_active = False                    # held, or latched until its utterance ends
         self._followup_t = 0.0                      # stream time at which a bare "Jarvis" was heard
         self._followup_any = False
+        self._ack = ""                              # what was last said in answer to a bare "Jarvis"
+        self._ack_n = 0
+        self._ack_at = 0.0
         self._clock = 0.0
         self._acoustic_until = 0.0
         self._floor = 60.0
@@ -503,7 +509,7 @@ class VoiceController:
         if self._wake_failed:
             first_peak = 1.0                    # no wake model: rely on the transcript alone
         followup = (self._followup_t > 0 and ((not u.busy and not u.speaking) or self._followup_any)
-                    and 0 <= u.t_start - self._followup_t <= FOLLOWUP_SECONDS)
+                    and 0 <= u.t_start - self._followup_t <= FOLLOWUP_SECONDS + (ACK_EXTRA if self._ack else 0))
         if followup:
             self._followup_any = False
         # No wake-model pre-filter: measured live (speaker -> Mac mic) the wake model scored real wake
@@ -537,6 +543,7 @@ class VoiceController:
                 self._followup_any = u.barge    # after a barge-in the next words are the command
                 self._tick()
                 self._set_listening()
+                self._answer_call()
                 self._decide("wake-only")
                 return
             if u.barge or u.speaking:
@@ -548,6 +555,9 @@ class VoiceController:
             self._act(rest, via="wake")
             return
         if followup:
+            if self._ack and _words(text) == _words(self._ack):     # its own "Yes, sir?" came back in
+                self._decide("ignored-own-voice", text)
+                return
             self._followup_t = 0.0
             self._act(text, via="followup")
             return
@@ -574,6 +584,26 @@ class VoiceController:
         self.stats["submitted"] += 1
         self._decide("submit", text)
         hub.submit_threadsafe(text, "hotkey" if via == "ptt" else "voice")
+
+    def _answer_call(self) -> None:
+        """He said only "Jarvis". Answer aloud, so he knows he was heard and can go on. A greeting
+        the first time in a while, a short "Yes, sir?" after that. His next words are the request."""
+        self._ack = ""
+        if not config.WAKE_REPLY:
+            return
+        now = time.time()
+        if now - self._ack_at > GREET_AFTER:
+            h = time.localtime().tm_hour
+            line = f"Good {'morning' if h < 12 else 'afternoon' if h < 17 else 'evening'}, sir."
+        else:
+            line = ACKS[self._ack_n % len(ACKS)]
+            self._ack_n += 1
+        self._ack_at = now
+        try:
+            self.speaker.speak(line)
+            self._ack = line
+        except Exception:
+            pass
 
     def _tick(self) -> None:
         if not self.chime:

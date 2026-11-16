@@ -320,8 +320,8 @@ def test_wake_alone_then_command(rig, wake, stt, voice):
 
 
 @pytest.mark.slow
-def test_followup_expires_after_6s(rig, wake, stt):
-    vc = run(rig, wake, stt, [clip("samantha", "alone"), 8.0, clip("samantha", "calc")])
+def test_followup_expires(rig, wake, stt):
+    vc = run(rig, wake, stt, [clip("samantha", "alone"), 12.0, clip("samantha", "calc")])
     assert rig.submitted == [], vc.events
 
 
@@ -539,3 +539,25 @@ def test_speaker_registered_with_hub_stop():
 def test_no_stray_processes_left():
     out = subprocess.run(["pgrep", "-fl", "time.sleep\\(30\\)"], capture_output=True, text=True).stdout
     assert out.strip() == "", out
+
+
+@pytest.mark.slow
+def test_bare_name_is_answered_aloud(rig, wake, stt):
+    """Only "Jarvis" was said: he must hear an answer, and that answer must not be taken as his request."""
+    said = []
+
+    class Spy(Speaker):
+        def speak(self, text_chunk):
+            said.append(text_chunk)
+
+    vc = run(rig, wake, stt, [clip("samantha", "alone"), 2.0, clip("samantha", "calc")],
+             speaker=Spy(hub=rig.hub, say_cmd=SLEEPER))
+    assert len(said) == 1 and said[0].endswith("sir."), said          # first call in a while: a greeting
+    assert [norm(t) for t, s in rig.submitted] == ["open the calculator"], (vc.events, rig.submitted)
+    vc._ack = "Yes, sir?"
+    assert _words_eq(vc, "yes sir")
+
+
+def _words_eq(vc, text):
+    from jarvis.voice.controller import _words
+    return _words(text) == _words(vc._ack)
