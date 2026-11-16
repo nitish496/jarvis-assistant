@@ -173,15 +173,53 @@ _EARS_EN = re.compile(r"^(?:please )?(?:switch|change|go|listen)(?: back)?(?: to
 # "Good morning" on its own (with or without "hey Jarvis") is a request for the day's briefing.
 _MORNING = re.compile(r"^(?:(?:hey|hi|hello|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:a very |very )?good morning"
                       r"(?:[ ,]+(?:jarvis|sir|buddy|mate))?[ .!]*$", re.I)
-MORNING_ASK = """Good morning. Everything for my day has already been gathered and is below, so do not look anything up or call any tool. Greet me in a few words, then tell it aloud in exactly this order, one or two short sentences each:
-1. News: the two or three headlines that matter most, in your own words.
-2. Mail: how many are unread and which, if any, need me.
-3. Calendar: what is on today.
-4. Meetings: the next one and when it is. If there is none, say so.
-5. The day in one line: how full it is, and what you would do first.
+MORNING_ASK = """Good morning. Everything for my day has already been gathered and is below, so do not look anything up or call any tool. Tell it aloud in exactly this order, one or two short sentences each:
+1. Greeting and the weather, together in one sentence.
+2. News: the two or three headlines that matter most, in your own words.
+3. Mail: how many are unread and which, if any, need me.
+4. Calendar: what is on today.
+5. Meetings: the next one and when it is. If there is none, say so.
+6. The day in one line: how full it is, and what you would do first.
 Under about a hundred and twenty words in all. Plain speech: no lists, no numbers for the parts, no links. If a part says it is not available, say so in a few words and move on.
+The lines under "Worked out for you" are counted from the facts and are right: say the day is as full as they say, never fuller or emptier.
 
 {data}"""
+
+
+def morning_pages(data: str, now=None) -> str:
+    """The gathered briefing, put in the order it is to be told, with the things a small model gets
+    wrong counted here instead: which greeting fits the hour, how much is on, how full the day is."""
+    import datetime as _dt
+    now = now or _dt.datetime.now()
+    parts: dict[str, str] = {}
+    for block in re.split(r"(?m)^## ", data):
+        head, _, body = block.partition("\n")
+        if head.strip():
+            parts[head.strip()] = body.strip()
+
+    def find(word: str) -> str:
+        return next((v for k, v in parts.items() if word in k.lower()), "")
+
+    cal, todo = find("calendar"), find("tasks")
+    gone = ("nothing in the calendar", "no events", "(not available")
+    events = [] if (not cal or cal.lower().startswith(gone)) else [ln for ln in cal.splitlines() if ln.strip()]
+    open_tasks = [ln for ln in todo.splitlines() if ln.startswith("- ")]
+    pressing = [ln for ln in open_tasks if "(due today)" in ln or "(OVERDUE)" in ln]
+    load = len(events) + len(pressing)
+    full = ("open: nothing on the calendar and nothing due" if load == 0 else
+            "light" if load <= 2 else "steady" if load <= 4 else "full")
+    hello = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening"
+    known = [f"Greeting that fits the hour: {hello}.",
+             f"Calendar entries, today and tomorrow: {len(events) or 'none'}.",
+             "Meetings: none." if not events else "Meetings: see the calendar entries.",
+             f"Open tasks: {len(open_tasks) or 'none'}; due today or overdue: {len(pressing) or 'none'}.",
+             f"How full the day is: {full}."]
+    order = [("Worked out for you", "\n".join(known)), ("Now", find("now")), ("Weather", find("weather")),
+             ("News", "\n".join(x for x in (find("world"), find("ai news")) if x)), ("Unread mail", find("mail")),
+             ("Calendar, today and tomorrow", cal), ("Open tasks", todo)]
+    return "\n".join(f"## {k}\n{v or '(not available)'}" for k, v in order)
+
+
 MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, calendar, meetings, the day.)"
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
 
@@ -358,7 +396,7 @@ class Brain:
             hub.activity(f"Briefing could not be gathered: {str(e)[:80] or type(e).__name__}", "warn")
             await self._chat("Good morning.")
             return
-        ask = MORNING_ASK.format(data=data)
+        ask = MORNING_ASK.format(data=morning_pages(data))
         self._talk_only = True
         try:
             await self._chat(ask)

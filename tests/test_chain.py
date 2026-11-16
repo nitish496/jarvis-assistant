@@ -202,7 +202,7 @@ def test_good_morning_asks_for_the_briefing(monkeypatch):
     from jarvis.tools import briefing
 
     async def fake_day():
-        return "## Unread mail\\n2 unread"
+        return "## Unread mail\n2 unread"
     monkeypatch.setattr(briefing, "daily_briefing", fake_day)
     b = B.Brain()
     seen = {}
@@ -215,3 +215,19 @@ def test_good_morning_asks_for_the_briefing(monkeypatch):
     assert "2 unread" in seen["ask"] and "News" in seen["ask"] and seen["talk_only"] is True
     assert b._talk_only is False
     assert b.history[0]["content"] == B.MORNING_NOTE          # the gathered pages are not kept
+
+
+def test_morning_pages_count_the_day():
+    import datetime as dt
+
+    from jarvis.brain import morning_pages
+    empty = ("## Now\nMonday\n## Open tasks\nNo open tasks.\n## Calendar, today and tomorrow\nNothing in the calendar for then.\n"
+             "## Unread mail\nUnread count: 2.\n## Weather\nClear\n## World and India headlines\nA\n## AI news, last two days\nB")
+    out = morning_pages(empty, dt.datetime(2026, 11, 16, 8, 0))
+    assert "How full the day is: open" in out and "Meetings: none." in out and "Greeting that fits the hour: Good morning." in out
+    assert out.index("## Weather") < out.index("## News") < out.index("## Unread mail") < out.index("## Calendar")
+    busy = empty.replace("Nothing in the calendar for then.", "10:00 Lab\n15:00 Review\n17:00 Call").replace(
+        "No open tasks.", "- report (due today)\n- pay fee (OVERDUE)\n- read (due 2026-12-01)")
+    out = morning_pages(busy, dt.datetime(2026, 11, 16, 19, 0))
+    assert "How full the day is: full" in out and "Calendar entries, today and tomorrow: 3." in out
+    assert "due today or overdue: 2" in out and "Good evening" in out
