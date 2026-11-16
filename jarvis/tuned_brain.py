@@ -12,6 +12,7 @@ import atexit
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -20,7 +21,7 @@ import urllib.request
 from . import config, memory
 from .brain import SentenceChunker
 from .core import hub
-from .ollama_brain import LOCAL_PROMPT, CallGate, Honest, pick_tools
+from .ollama_brain import LOCAL_PROMPT, CallGate, Honest, OllamaBrain, pick_tools, written_call
 from .openai_brain import OpenAIBrain
 
 _proc: subprocess.Popen | None = None
@@ -160,3 +161,84 @@ class TunedBrain(Honest, OpenAIBrain):
     async def _explain_error(self, e: Exception) -> None:
         hub.activity(f"{type(e).__name__}: {str(e)[:150]}", "error")
         await self._reply_short("The local model did not answer. Try again in a moment.")
+
+
+_BACK = {"it", "that", "this", "them", "those", "these", "him", "her", "one", "same", "again", "there"}
+
+
+class MixBrain(OllamaBrain):
+    """Two models, each on its strong side. The trained model is quick and sure at one thing:
+    talk or act, and which tool. The plain model knows more and speaks better. So the trained
+    model makes the first move and the plain model writes every word that is spoken."""
+    provider = "mix"
+    _first: dict | None = None      # a whole call from the trained model, ready to run
+    _only = ""                      # the tool it chose, when the plain model must fill in the details
+
+    async def _pick(self) -> tuple[bool, dict | None] | None:
+        """Ask the trained model for the first move. (acts?, call) or None if it cannot be asked."""
+        import aiohttp
+        if not _up(0.5) and not await asyncio.to_thread(start_server):
+            return None
+        ask = self._last_user()
+        tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                                   "parameters": t["input_schema"]}}
+                 for t in pick_tools(ask, self._params())]
+        facts = memory.facts()
+        system = LOCAL_PROMPT + f"\nIt is {datetime.datetime.now().strftime('%A %d %B %Y, %H:%M')}."
+        if facts:
+            system += " What you know about him: " + " ".join(facts[:8])
+        body = {"stream": False, "temperature": 0, "max_tokens": 120, "tools": tools,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": ask}]}
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20, sock_connect=2)) as s:
+                async with s.post(URL + "/v1/chat/completions", json=body) as r:
+                    if r.status != 200:
+                        return None
+                    m = ((await r.json()).get("choices") or [{}])[0].get("message") or {}
+        except Exception:
+            return None
+        call = None
+        for c in m.get("tool_calls") or []:
+            fn = c.get("function") or {}
+            args = fn.get("arguments") or {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {}
+            call = {"function": {"name": fn.get("name", ""), "arguments": args}}
+            break
+        said = m.get("content") or ""
+        if not call and '{"name"' in "".join(said.split()):
+            call = written_call(said)
+        if call and call["function"]["name"] not in {t["function"]["name"] for t in tools}:
+            return None                               # a tool that is not there: let the plain model choose
+        return (bool(call), call)
+
+    async def _route(self) -> None:
+        self._first, self._only = None, ""
+        got = await self._pick()
+        if got is None:
+            await super()._route()
+            return
+        self._act, call = got
+        if not call:
+            return
+        self._only = call["function"]["name"]
+        words = set(re.findall(r"[a-z']+", self._last_user().lower()))
+        earlier = sum(1 for m in self.history if m.get("role") == "user") > 1
+        if not (earlier and words & _BACK):           # "delete it" needs the talk so far: plain model fills in
+            self._first = call
+
+    def _tools(self) -> list[dict]:
+        if self._act and self._only and not self._tool_ran() and not self._nudge:
+            return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                                      "parameters": t["input_schema"]}}
+                    for t in self._params() if t["name"] == self._only]
+        return super()._tools()
+
+    async def _raw_stream(self) -> tuple[str, list]:
+        if self._first and not self._tool_ran():
+            call, self._first = self._first, None
+            return "", [call]
+        return await super()._raw_stream()

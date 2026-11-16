@@ -141,3 +141,50 @@ def test_lessons_use_real_tools_and_local_falls_back_without_adapter(monkeypatch
         assert flow[-1][0] == "a"
     monkeypatch.setattr(config, "TUNED_ADAPTER", tmp_path)          # no adapter here
     assert type(brain.make_brain("local")).__name__ == "OllamaBrain"
+
+
+def test_add_task_drops_called():
+    from jarvis.brain import _ADD_TASK
+    assert _ADD_TASK.match("add a task called buy milk").group(1) == "buy milk"
+    assert _ADD_TASK.match("add a task buy milk").group(1) == "buy milk"
+
+
+def test_mix_trained_model_moves_plain_model_speaks(monkeypatch):
+    import asyncio
+
+    from jarvis import tuned_brain
+    b = tuned_brain.MixBrain()
+    call = {"function": {"name": "list_tasks", "arguments": {}}}
+
+    async def pick_call():
+        return True, call
+
+    async def pick_talk():
+        return False, None
+
+    async def pick_none():
+        return None
+
+    # a clear ask: the trained model's call is run as it stands, nothing is spoken yet
+    b.history = [{"role": "user", "content": "what tasks do i have"}]
+    monkeypatch.setattr(b, "_pick", pick_call)
+    asyncio.run(b._route())
+    assert asyncio.run(b._raw_stream()) == ("", [call]) and b._first is None
+    # "delete it" after earlier talk: only the tool is fixed, the plain model fills in the rest
+    b.history = [{"role": "user", "content": "what tasks do i have"}, {"role": "assistant", "content": "One."},
+                 {"role": "user", "content": "delete it"}]
+    asyncio.run(b._route())
+    assert b._first is None and [t["function"]["name"] for t in b._tools()] == ["list_tasks"]
+    # plain talk: no tools at all
+    monkeypatch.setattr(b, "_pick", pick_talk)
+    asyncio.run(b._route())
+    assert b._tools() == []
+    # trained model cannot be asked: the old one-word router decides
+    seen = []
+
+    async def old_route(self):
+        seen.append(1)
+    monkeypatch.setattr(tuned_brain.OllamaBrain, "_route", old_route)
+    monkeypatch.setattr(b, "_pick", pick_none)
+    asyncio.run(b._route())
+    assert seen == [1]

@@ -67,6 +67,8 @@ async def one(s, b, text):
     t = time.time()
     if "--noroute" not in sys.argv:
         await b._route()
+        if getattr(b, "_first", None):                # the mix: the trained model already chose
+            return [b._first["function"]["name"]], "", time.time() - t
     body = {"model": model_name(), "stream": False, "keep_alive": "30m", "messages": b._messages(),
             "tools": b._tools(), "options": {"num_ctx": config.OLLAMA_CTX, "temperature": 0.3, "seed": 7}}
     async with s.post(config.OLLAMA_URL + "/api/chat", json=body) as r:
@@ -80,6 +82,10 @@ async def main():
         from jarvis import tuned_brain
         assert tuned_brain.start_server(), "the tuned model did not start"
         b = tuned_brain.TunedBrain()
+    elif "--mix" in sys.argv:
+        from jarvis import tuned_brain
+        assert tuned_brain.start_server(), "the tuned model did not start"
+        b = tuned_brain.MixBrain()
     else:
         b = OllamaBrain(); b.examples = "--plain" not in sys.argv
     cases = HARD if "--hard" in sys.argv else CASES
