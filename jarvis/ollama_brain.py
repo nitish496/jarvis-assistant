@@ -142,8 +142,8 @@ class Honest:
         self._said += " "
 
     async def _stream_once(self, *a, **kw) -> tuple[str, list]:
-        if self._tool_ran():
-            self._hold = False
+        if self._tool_ran() or getattr(self, "_talk_only", False):
+            self._hold = False                       # nothing to check: no action was asked for
             return await self._raw_stream()
         self._hold = True
         try:
@@ -247,6 +247,9 @@ class OllamaBrain(Honest, Brain):
         """Talk or act? A small model that is handed tools will use one even for "good morning".
         So it is asked first, in one word, and plain talk is answered with no tools on the table."""
         import aiohttp
+        if self._talk_only:                          # e.g. the morning briefing: it is all in the request
+            self._act = False
+            return
         self._act = True
         body = {"model": model_name(), "stream": False, "keep_alive": "30m",
                 "messages": [{"role": "system", "content": ROUTE_PROMPT},

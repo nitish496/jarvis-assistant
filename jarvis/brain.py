@@ -170,6 +170,19 @@ _EARS_MULTI = re.compile(r"^(?:please )?(?:switch|change|go|listen|understand|sp
                          r"multi language|many languages)(?: mode| too| also| as well)?(?: please)?$", re.I)
 _EARS_EN = re.compile(r"^(?:please )?(?:switch|change|go|listen)(?: back)?(?: to| in)? (?:english only|only english|"
                       r"english|english mode)(?: please)?$", re.I)
+# "Good morning" on its own (with or without "hey Jarvis") is a request for the day's briefing.
+_MORNING = re.compile(r"^(?:(?:hey|hi|hello|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:a very |very )?good morning"
+                      r"(?:[ ,]+(?:jarvis|sir|buddy|mate))?[ .!]*$", re.I)
+MORNING_ASK = """Good morning. Everything for my day has already been gathered and is below, so do not look anything up or call any tool. Greet me in a few words, then tell it aloud in exactly this order, one or two short sentences each:
+1. News: the two or three headlines that matter most, in your own words.
+2. Mail: how many are unread and which, if any, need me.
+3. Calendar: what is on today.
+4. Meetings: the next one and when it is. If there is none, say so.
+5. The day in one line: how full it is, and what you would do first.
+Under about a hundred and twenty words in all. Plain speech: no lists, no numbers for the parts, no links. If a part says it is not available, say so in a few words and move on.
+
+{data}"""
+MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, calendar, meetings, the day.)"
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
 
 
@@ -316,6 +329,9 @@ class Brain:
             hub.activity(reply.rstrip("."), "info")
             await self._reply_short(reply)
             return True
+        if _MORNING.match(text.strip()) and not self.quiet:
+            await self._morning()
+            return True
         m = _ADD_TASK.match(text.strip())
         if m:
             title, due = tasks.split_due(m.group(1).strip().rstrip("."))
@@ -325,6 +341,33 @@ class Brain:
         return False
 
     # ---------------------------------------------------------------- Claude chat
+    _talk_only = False       # the request in hand already holds all it needs: answer, call nothing
+
+    async def _morning(self) -> None:
+        """He said good morning. Gather the day (news, mail, calendar, tasks, weather) at once, here,
+        and have the model tell it in a fixed order. Gathering it here, not through a tool call,
+        makes it work the same on every brain, the small local one included."""
+        from .tools.briefing import daily_briefing
+        hub.activity("Morning briefing", "info")
+        self._state("thinking", "gathering your day")
+        try:
+            data = await asyncio.wait_for(daily_briefing(), 45)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            hub.activity(f"Briefing could not be gathered: {str(e)[:80] or type(e).__name__}", "warn")
+            await self._chat("Good morning.")
+            return
+        ask = MORNING_ASK.format(data=data)
+        self._talk_only = True
+        try:
+            await self._chat(ask)
+        finally:
+            self._talk_only = False
+            for m in self.history:               # keep the talk so far small: drop the gathered pages
+                if isinstance(m, dict) and m.get("role") == "user" and m.get("content") == ask:
+                    m["content"] = MORNING_NOTE
+
     async def _chat(self, text: str) -> None:
         start = len(self.history)
         self._safe_len = start

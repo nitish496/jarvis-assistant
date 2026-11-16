@@ -217,6 +217,9 @@ class MixBrain(OllamaBrain):
 
     async def _route(self) -> None:
         self._first, self._only = None, ""
+        if self._talk_only:
+            self._act = False
+            return
         got = await self._pick()
         if got is None:
             await super()._route()

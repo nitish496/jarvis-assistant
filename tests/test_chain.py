@@ -188,3 +188,30 @@ def test_mix_trained_model_moves_plain_model_speaks(monkeypatch):
     monkeypatch.setattr(b, "_pick", pick_none)
     asyncio.run(b._route())
     assert seen == [1]
+
+
+def test_good_morning_asks_for_the_briefing(monkeypatch):
+    import asyncio
+
+    from jarvis import brain as B
+    for yes in ["good morning", "Hey Jarvis, good morning.", "Good morning, Jarvis!", "jarvis good morning sir"]:
+        assert B._MORNING.match(yes), yes
+    for no in ["good morning, what time is it", "say good morning to mom", "good"]:
+        assert not B._MORNING.match(no), no
+
+    from jarvis.tools import briefing
+
+    async def fake_day():
+        return "## Unread mail\\n2 unread"
+    monkeypatch.setattr(briefing, "daily_briefing", fake_day)
+    b = B.Brain()
+    seen = {}
+
+    async def fake_loop():
+        seen["ask"], seen["talk_only"] = b.history[-1]["content"], b._talk_only
+        b.history.append({"role": "assistant", "content": "Good morning, sir."})
+    monkeypatch.setattr(b, "_loop", fake_loop)
+    asyncio.run(b.handle("Hey Jarvis, good morning", "voice"))
+    assert "2 unread" in seen["ask"] and "News" in seen["ask"] and seen["talk_only"] is True
+    assert b._talk_only is False
+    assert b.history[0]["content"] == B.MORNING_NOTE          # the gathered pages are not kept
