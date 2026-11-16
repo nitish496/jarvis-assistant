@@ -58,7 +58,6 @@ def call(name: str, args: dict) -> dict:
 def lessons(turns: list[tuple]) -> list[dict]:
     """One conversation -> one lesson per reply Jarvis makes in it."""
     msgs, out, need = [], [], [t[1] for t in turns if t[0] == "call"]
-    users = [t[1] for t in turns if t[0] == "u"]
     sysmsg = {"role": "system", "content": system()}
     last_user = ""
     for t in turns:

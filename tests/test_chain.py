@@ -300,3 +300,56 @@ def test_university_inbox_feed(monkeypatch):
     assert rows[2]["score"] < 2                       # university mail, but months old
     text = mail.attention_text(rows)
     assert "Needing attention: 1. From the university: 1." in text and "Also in the university inbox" in text
+
+
+def test_mail_app_inbox_read_in_bulk(monkeypatch):
+    import asyncio
+
+    from jarvis import config
+    from jarvis.tools import mail, registry
+    monkeypatch.setattr(config, "UNI_DOMAINS", ["example.edu"])
+    US, RS = "\x1f", "\x1e"
+    out = RS.join([US.join(["Google=me@gmail.com", "iCloud=me@icloud.com"]),
+                   US.join(["false", "true", "false", "false"]),
+                   US.join(["<a>", "<b>", "<c>", "<d>"]),
+                   US.join(["Security alert", "read already", "50% off\nsale", "Exam fee due"]),
+                   US.join(["Google <no-reply@accounts.google.com>", "X <x@y.com>", "Shop <s@shop.com>", "Dean <d@example.edu>"]),
+                   US.join(["Mon", "Mon", "Mon", "Sep"]),
+                   US.join(["Google", "Google", "Google", "Google"]),
+                   US.join(["1", "1", "1", "60"])]) + "\n"
+
+    async def fake_osa(script, timeout=10.0):
+        return 0, out
+    monkeypatch.setattr(registry, "osa", fake_osa)
+    rows = asyncio.run(mail.mailapp_rows())
+    assert [r["n"] for r in rows] == ["1", "3", "4"]                  # the read one is left out; numbers are inbox places
+    assert rows[0]["address"] == "no-reply@accounts.google.com" and rows[0]["score"] >= 2
+    assert rows[1]["subject"] == "50% off sale" and rows[1]["score"] < 2
+    assert rows[2]["uni"] and rows[2]["score"] < 2                    # university, but two months old
+
+    async def empty(script, timeout=10.0):
+        return 0, ""
+    monkeypatch.setattr(registry, "osa", empty)
+    assert asyncio.run(mail.mailapp_rows()) == []
+
+
+def test_small_files_are_saved_whole(tmp_path, monkeypatch):
+    from jarvis import config, memory
+    f = tmp_path / "memory.json"
+    monkeypatch.setattr(config, "MEMORY_FILE", f)
+    memory._save(["one fact"])
+    assert memory.facts() == ["one fact"] and not (tmp_path / "memory.json.tmp").exists()
+
+
+def test_briefing_card_rows_match_the_gathered_day():
+    from jarvis.brain import briefing_rows
+    data = ("## World news\nA story [Mon]\nAnother story\n## AI news\n(not available: timeout)\n"
+            "## Unread mail\nUnread count: 7.\nNewest messages:\n1. x\n"
+            "## Mail that needs attention\nNeeding attention: 2. From the university: 1.\n"
+            "## Calendar, today and tomorrow\nNothing in the calendar.\n"
+            "## Tasks\n- Pay fee (due today)\n- Read book\n")
+    rows = {r["label"]: r["value"] for r in briefing_rows(data)}
+    assert rows["NEWS"] == "2 headlines worth your time"
+    assert rows["MAIL"] == "7 new · 2 need a reply"
+    assert rows["CALENDAR"] == "nothing scheduled"
+    assert rows["TASKS"] == "2 open"

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import urllib.parse
 
 from jarvis.tools import registry, screen
 from jarvis.tools.registry import Tool, ToolError, register, schema

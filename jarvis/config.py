@@ -149,3 +149,12 @@ TASKS_FILE = DATA_DIR / "tasks.json"
 ACTION_LOG = DATA_DIR / "actions.jsonl"
 SETTINGS_FILE = Path(os.getenv("JARVIS_SETTINGS_FILE", "") or DATA_DIR / "settings.json")
 MEMORY_FILE = Path(os.getenv("JARVIS_MEMORY_FILE", "") or DATA_DIR / "memory.json")
+
+
+def save_text(path, text: str) -> None:
+    """Save a small file whole or not at all: written beside the old one, then swapped in."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)

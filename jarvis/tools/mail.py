@@ -213,41 +213,59 @@ def judge(sender: str, address: str, subject: str, to_uni: bool = False) -> tupl
 
 
 async def mailapp_rows(scan: int = SCAN) -> list[dict]:
-    """Every unread message in the newest part of the Mail app inbox, as plain fields."""
-    script = _HELPERS + f'''
+    """Every unread message in the newest part of the Mail app inbox, as plain fields.
+    Asked for in bulk: one question per field for the whole range, not one per message."""
+    from email.utils import parseaddr
+    script = f'''
 tell application "Mail"
-    set uni to {{}}
+    set US to (ASCII character 31)
+    set RS to (ASCII character 30)
+    set acc to {{}}
     repeat with a in accounts
-        set end of uni to (name of a) & "=" & ((email addresses of a) as string)
+        set end of acc to (name of a) & "=" & ((email addresses of a) as string)
     end repeat
-    set out to ""
     set total to count of messages of inbox
     if total > {scan} then set total to {scan}
-    repeat with i from 1 to total
-        set m to message i of inbox
-        if read status of m is false then
-            set out to out & i & "{MARK}" & (message id of m) & "{MARK}" & my clean(extract name from sender of m) & "{MARK}" & (extract address from sender of m) & "{MARK}" & my clean(subject of m) & "{MARK}" & (date received of m as string) & "{MARK}" & (name of account of mailbox of m) & "{MARK}" & (((current date) - (date received of m)) div 86400) & linefeed
-        end if
+    if total is 0 then return ""
+    set rs_ to read status of messages 1 thru total of inbox
+    set ids to message id of messages 1 thru total of inbox
+    set subs to subject of messages 1 thru total of inbox
+    set snd to sender of messages 1 thru total of inbox
+    set dts to date received of messages 1 thru total of inbox
+    set accs to name of account of mailbox of messages 1 thru total of inbox
+    set ages to {{}}
+    set shown to {{}}
+    set nowD to current date
+    repeat with d in dts
+        set end of ages to ((nowD - (contents of d)) div 86400)
+        set end of shown to ((contents of d) as string)
     end repeat
-    set AppleScript's text item delimiters to "|"
-    return (uni as string) & linefeed & out
+    set AppleScript's text item delimiters to US
+    set out to (acc as string) & RS & (rs_ as string) & RS & (ids as string) & RS & (subs as string) & RS & (snd as string) & RS & (shown as string) & RS & (accs as string) & RS & (ages as string)
+    set AppleScript's text item delimiters to ""
+    return out
 end tell'''
     code, out = await registry.osa(script, timeout=40)
     if code != 0:
         raise _fail(out)
-    head, _, body = out.partition("\n")
-    uni_accounts = {a.split("=")[0] for a in head.split("|") if any(d in a.lower() for d in uni_domains())}
+    parts = [p.split("\x1f") for p in out.rstrip("\n").split("\x1e")]
+    if len(parts) < 8:
+        return []
+    head, read, ids, subs, snd, shown, accs, ages = parts[:8]
+    uni_accounts = {a.split("=")[0] for a in head if any(d in a.lower() for d in uni_domains())}
     rows = []
-    for line in body.splitlines():
-        f = line.split(MARK)
-        if len(f) < 7:
+    for k in range(min(len(read), len(ids), len(subs), len(snd), len(shown), len(accs), len(ages))):
+        if read[k].strip().lower() != "false":
             continue
-        score, why = judge(f[2], f[3], f[4], to_uni=f[6] in uni_accounts)
-        days = int(f[7]) if len(f) > 7 and f[7].strip().lstrip("-").isdigit() else 0
-        if days > (FRESH_UNI if "university" in why or f[6] in uni_accounts else FRESH):
+        name, address = parseaddr(" ".join(snd[k].split()))
+        subject = " ".join(subs[k].split())
+        score, why = judge(name, address, subject, to_uni=accs[k] in uni_accounts)
+        days = int(ages[k]) if ages[k].strip().lstrip("-").isdigit() else 0
+        if days > (FRESH_UNI if "university" in why or accs[k] in uni_accounts else FRESH):
             score = min(score, 1)                    # old news: listed as unread, not as needing him
-        rows.append({"n": f[0], "id": f[1], "sender": f[2], "address": f[3], "subject": f[4], "date": f[5],
-                     "account": f[6], "uni": f[6] in uni_accounts or "university" in why, "score": score, "why": why})
+        rows.append({"n": str(k + 1), "id": ids[k], "sender": name or address, "address": address, "subject": subject,
+                     "date": shown[k], "account": accs[k], "uni": accs[k] in uni_accounts or "university" in why,
+                     "score": score, "why": why})
     return rows
 
 

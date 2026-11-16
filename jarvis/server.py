@@ -17,7 +17,7 @@ import aiohttp
 from aiohttp import web
 
 from . import config
-from .core import hub
+from .core import hub, keep
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 NO_CACHE = {"Cache-Control": "no-store"}
@@ -152,7 +152,7 @@ def _make_app() -> web.Application:
             if ws.closed:
                 st.clients.discard(ws)
                 continue
-            asyncio.ensure_future(_safe_send(ws, text))
+            keep(asyncio.ensure_future(_safe_send(ws, text)))
 
     async def _safe_send(ws, text):
         try:
@@ -258,7 +258,7 @@ def _handle(d: dict) -> None:
             text = (text or "Take a look at what I attached.") + "\n[Attached: " + ", ".join(files) + "]"
         hub.submit(text, "typed")
     elif t == "pick":
-        asyncio.ensure_future(_pick(str(d.get("kind", "files"))))
+        keep(asyncio.ensure_future(_pick(str(d.get("kind", "files")))))
     elif t == "stop":
         hub.interrupt()
     elif t == "permission":

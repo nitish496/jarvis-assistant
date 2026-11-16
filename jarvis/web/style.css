@@ -195,3 +195,11 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 .msg .copy { margin-left: auto; background: none; border: 0; padding: 0; color: var(--dim); font: inherit; letter-spacing: inherit; cursor: pointer; opacity: 0; transition: opacity .15s; -webkit-user-select: none; user-select: none; }
 .msg:hover .copy, .msg .copy:focus-visible { opacity: 1; }
 .msg .copy:hover { color: var(--acc); }
+
+/* Morning briefing card: the one on screen during "good morning" */
+.brief { position: absolute; right: 24px; top: 24px; width: 260px; padding: 12px 14px; border: 1px solid var(--line); background: rgba(4, 12, 19, .7); }
+.brief[hidden] { display: none; }
+.brief-h { font: 11px/1 var(--mono, monospace); letter-spacing: .18em; color: var(--acc); margin-bottom: 10px; }
+.brief-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.brief-k { font: 10px/1.6 var(--mono, monospace); letter-spacing: .14em; color: var(--dim, #6b8aa0); }
+.brief-v { text-align: right; }

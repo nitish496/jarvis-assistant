@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-from typing import Optional
 
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema

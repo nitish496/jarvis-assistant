@@ -37,7 +37,6 @@ def ensure_models() -> Path:
     MODELS_DIR.mkdir(exist_ok=True)
     p = find_model_path()
     if p is None or not (MODELS_DIR / "melspectrogram.onnx").exists():
-        import openwakeword
         from openwakeword import utils
         try:
             utils.download_models(model_names=["hey_jarvis_v0.1"], target_directory=str(MODELS_DIR))

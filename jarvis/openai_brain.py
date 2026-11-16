@@ -6,10 +6,9 @@ in what order, is decided by config.cloud_chain(). History is a list of OpenAI c
 from __future__ import annotations
 
 import json
-import os
 
 from . import config
-from .brain import MAX_STEPS, Brain, SentenceChunker, _MissingKey, system_prompt
+from .brain import MAX_STEPS, Brain, SentenceChunker, _MissingKey
 from .core import hub
 from .tools import registry
 

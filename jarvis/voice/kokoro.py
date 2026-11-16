@@ -82,7 +82,7 @@ class KokoroSpeaker(CharonSpeaker):
             self._to_speaking()
             ok = False
             try:
-                for n, sent in enumerate(split_sentences(text) or [text]):
+                for sent in split_sentences(text) or [text]:
                     if gen != self._gen:
                         break
                     pcm = render(sent)

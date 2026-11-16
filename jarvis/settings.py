@@ -20,6 +20,6 @@ def put(key: str, value: str) -> None:
         except Exception:
             d = {}
         d[key] = value
-        config.SETTINGS_FILE.write_text(json.dumps(d))
+        config.save_text(config.SETTINGS_FILE, json.dumps(d))
     except Exception as e:  # noqa: BLE001
         print(f"[settings] could not save: {e!r}")

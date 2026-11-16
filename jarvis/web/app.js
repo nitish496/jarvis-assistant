@@ -14,11 +14,11 @@
     Tasks: "Add, list and tick off tasks",
   };
   const STATE_TEXT = {
-    idle: ["STANDING BY", 'Say "Jarvis", or hold Option+Space'],
+    idle: ["ONLINE", 'Say "Jarvis", or hold Option+Space'],
     listening: ["LISTENING", "Go ahead"],
     thinking: ["WORKING", ""],
     speaking: ["SPEAKING", 'Say "Jarvis, stop" to cut in'],
-    waiting_permission: ["AWAITING YOUR OK", ""],
+    waiting_permission: ["WAITING FOR YOUR OK", ""],
   };
   let ws = null, retry = 500, state = "idle", tasks = [], asks = new Map(), liveMsg = null;
 
@@ -52,6 +52,7 @@
         if (ev.status === "pending") asks.set(ev.id, ev); else asks.delete(ev.id);
         showAsk(); break;
       case "tasks": setTasks(ev.tasks || []); break;
+      case "briefing": showBriefing(ev.rows || []); break;
       case "capabilities": setCaps(ev.groups || {}); break;
       case "provider": setBrain(ev); break;
       case "picked": addFiles(ev.paths || []); break;
@@ -61,6 +62,19 @@
       case "level": core.push(ev.v || 0, ev.source); break;
       case "stop": core.push(0, "voice"); break;
     }
+  }
+
+  // ---------------------------------------------------------------- morning briefing card
+  function showBriefing(rows) {
+    const box = $("brief"), list = $("brief-rows");
+    list.innerHTML = "";
+    rows.forEach((r) => {
+      const row = document.createElement("div"); row.className = "brief-row";
+      const k = document.createElement("span"); k.className = "brief-k"; k.textContent = String(r.label || "");
+      const v = document.createElement("span"); v.className = "brief-v"; v.textContent = String(r.value || "");
+      row.append(k, v); list.append(row);
+    });
+    box.hidden = !rows.length;
   }
 
   // ---------------------------------------------------------------- state + captions

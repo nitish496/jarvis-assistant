@@ -14,7 +14,7 @@ import asyncio
 
 from . import config
 from .brain import (HISTORY_LIMIT, MAX_STEPS, MAX_TOKENS, Brain, SentenceChunker,
-                    _MissingKey, _Refused, _Truncated, system_prompt)
+                    _MissingKey, _Refused, _Truncated)
 from .core import hub
 from .tools import registry
 
@@ -24,7 +24,6 @@ MISSING_GEMINI_KEY = "I need a Gemini API key. Add it to the dot env file in the
 class GeminiBrain(Brain):
     def _get_client(self):
         if self._client is None:
-            import os
 
             from google import genai
             from google.genai import types

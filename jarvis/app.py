@@ -179,7 +179,7 @@ class JarvisApp:
         if self.args.open:
             self.open_window()
         if not self.args.no_brief:
-            asyncio.create_task(self._morning_brief(hub))
+            self._brief_job = asyncio.create_task(self._morning_brief(hub))
         from jarvis import mailwatch
         self._mailwatch = asyncio.create_task(mailwatch.run(hub))      # new mail that needs him is spoken
         await self._stop_async.wait()

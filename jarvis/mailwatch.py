@@ -28,8 +28,7 @@ def _load() -> list[str] | None:
 
 def _save(ids: list[str]) -> None:
     try:
-        SEEN.parent.mkdir(parents=True, exist_ok=True)
-        SEEN.write_text(json.dumps(ids[-KEEP:]))
+        config.save_text(SEEN, json.dumps(ids[-KEEP:]))
     except Exception:
         pass
 
@@ -39,11 +38,6 @@ def line_for(new: list[dict]) -> str:
     what = "university mail" if first.get("uni") else "mail"
     head = f"Sir, new {what} needs you" if len(new) == 1 else f"Sir, {len(new)} new mails need you. The first"
     return f"{head}: from {first['sender']}, {first['subject'].rstrip('.')}."
-
-
-async def _mail_running() -> bool:
-    p = await asyncio.create_subprocess_exec("pgrep", "-x", "Mail", stdout=asyncio.subprocess.DEVNULL)
-    return await p.wait() == 0
 
 
 async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:

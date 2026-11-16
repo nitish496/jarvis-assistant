@@ -1,7 +1,7 @@
 """Measure the local model: does it pick the right tool, stay off tools for plain talk, and speak
 like Jarvis?  .venv/bin/python scripts/eval_local.py [--plain] [--noroute]   (without the examples / without the talk-or-act check)
 No tool is run; only the model's first move is looked at."""
-import asyncio, json, re, sys, time
+import asyncio, re, sys, time
 import aiohttp
 from jarvis import config
 from jarvis.ollama_brain import OllamaBrain, model_name

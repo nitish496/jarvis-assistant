@@ -17,7 +17,7 @@ def facts() -> list[str]:
 
 
 def _save(items: list[str]) -> None:
-    config.MEMORY_FILE.write_text(json.dumps(items[-MAX_FACTS:], indent=1))
+    config.save_text(config.MEMORY_FILE, json.dumps(items[-MAX_FACTS:], indent=1))
 
 
 def add(fact: str) -> bool:

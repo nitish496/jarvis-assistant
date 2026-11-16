@@ -288,3 +288,14 @@ class Hub:
 
 
 hub = Hub()
+
+
+_jobs: set = set()
+
+
+def keep(job):
+    """Hold on to a background job until it ends. An asyncio task nobody holds can be thrown
+    away half done; this is the one place that holds them."""
+    _jobs.add(job)
+    job.add_done_callback(_jobs.discard)
+    return job

@@ -2,7 +2,7 @@
 
 [![Jarvis launch video](docs/jarvis-launch.gif)](docs/jarvis-launch.mp4)
 
-*Launch video, 37 seconds. Click it for the full version with voice and sound.*
+*Launch video, 40 seconds. Click it for the full version with voice and sound.*
 
 A personal voice assistant for macOS (Apple Silicon). It lives in the menu bar, listens for the wake word
 "Jarvis", answers with Claude, controls Music, files, apps and tasks on your Mac, and shows everything on a

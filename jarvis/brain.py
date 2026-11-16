@@ -9,7 +9,7 @@ import sys
 from typing import Callable, Optional
 
 from jarvis import config, tasks
-from jarvis.core import hub
+from jarvis.core import hub, keep
 from jarvis.tools import registry
 from jarvis.tools import music  # also registers every tool via jarvis.tools.__init__
 
@@ -228,6 +228,40 @@ def morning_pages(data: str, now=None) -> str:
     return "\n".join(f"## {k}\n{v or '(not available)'}" for k, v in order)
 
 
+def briefing_rows(data: str) -> list[dict]:
+    """The short card shown on screen for the morning briefing: one line each for news, mail,
+    calendar and tasks. Counted from the same gathered pages the voice is given."""
+    parts: dict[str, str] = {}
+    for block in re.split(r"(?m)^## ", data):
+        head, _, body = block.partition("\n")
+        if head.strip():
+            parts[head.strip()] = body.strip()
+
+    def find(word: str) -> str:
+        return next((v for k, v in parts.items() if word in k.lower()), "")
+
+    def real(text: str) -> list[str]:
+        return [ln for ln in text.splitlines() if ln.strip() and not ln.lower().startswith(("(not available", "no "))]
+
+    rows = []
+    news = real(find("world")) + real(find("ai news"))
+    if news:
+        rows.append({"label": "NEWS", "value": f"{len(news)} headlines worth your time"})
+    unread = re.search(r"Unread count: (\d+)", find("unread mail"))
+    need = re.search(r"Needing attention: (\w+)", find("needs attention"))
+    if unread or need:
+        bit = f"{unread.group(1)} new" if unread else "mail"
+        if need and need.group(1).isdigit() and int(need.group(1)):
+            bit += f" · {need.group(1)} need a reply"
+        rows.append({"label": "MAIL", "value": bit})
+    cal = find("calendar")
+    events = [] if (not cal or cal.lower().startswith(("nothing in the calendar", "no events", "(not available"))) else real(cal)
+    rows.append({"label": "CALENDAR", "value": f"{len(events)} today and tomorrow" if events else "nothing scheduled"})
+    open_tasks = [ln for ln in find("tasks").splitlines() if ln.startswith("- ")]
+    rows.append({"label": "TASKS", "value": f"{len(open_tasks)} open" if open_tasks else "none open"})
+    return rows
+
+
 MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, calendar, meetings, the day.)"
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
 
@@ -313,7 +347,7 @@ class Brain:
         try:
             r = self.speak(text)
             if inspect.isawaitable(r):
-                asyncio.ensure_future(r)
+                keep(asyncio.ensure_future(r))
         except Exception as e:  # noqa: BLE001
             print(f"[brain] speak error: {e!r}")
 
@@ -404,6 +438,10 @@ class Brain:
             hub.activity(f"Briefing could not be gathered: {str(e)[:80] or type(e).__name__}", "warn")
             await self._chat("Good morning.")
             return
+        try:
+            hub.emit("briefing", rows=briefing_rows(data))     # the on-screen card, same numbers as the voice
+        except Exception as e:  # noqa: BLE001
+            print(f"[brain] briefing card: {e!r}")
         ask = MORNING_ASK.format(data=morning_pages(data))
         self._talk_only = True
         try:

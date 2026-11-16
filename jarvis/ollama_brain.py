@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 from . import config
-from .brain import MAX_STEPS, Brain, SentenceChunker, system_prompt
+from .brain import MAX_STEPS, Brain, SentenceChunker
 from .core import hub
 from .tools import registry
 
