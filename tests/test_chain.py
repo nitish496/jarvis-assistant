@@ -278,3 +278,25 @@ def test_control_space_is_push_to_talk():
     combos = [{key_token(k) for k in keyboard.HotKey.parse(h)} for h in config.HOTKEYS]
     assert {"ctrl", "space"} in combos and {"alt", "space"} in combos
     assert key_token(keyboard.Key.ctrl_l) == "ctrl" and key_token(keyboard.Key.ctrl_r) == "ctrl"
+
+
+def test_university_inbox_feed(monkeypatch):
+    import datetime as dt
+
+    from jarvis import config
+    from jarvis.tools import mail
+    monkeypatch.setattr(config, "UNI_DOMAINS", ["example.edu"])
+    feed = ("<feed><fullcount>1545</fullcount>"
+            "<entry><title>Fee payment last date &amp; hall ticket</title><summary>x</summary><issued>2026-11-16T10:00:00Z</issued>"
+            "<id>tag:1</id><author><name>Dean</name><email>dean@example.edu</email></author></entry>"
+            "<entry><title>Qubixo is hiring | Apply Now</title><summary>x</summary><issued>2026-11-16T09:00:00Z</issued>"
+            "<id>tag:2</id><author><name>Internshala</name><email>a@internshala.com</email></author></entry>"
+            "<entry><title>Old circular</title><summary>x</summary><issued>2026-09-01T09:00:00Z</issued>"
+            "<id>tag:3</id><author><name>Registrar</name><email>r@example.edu</email></author></entry></feed>")
+    total, rows = mail.parse_feed(feed, dt.datetime(2026, 11, 16, 12, 0, tzinfo=dt.timezone.utc))
+    assert total == 1545 and [r["n"] for r in rows] == ["U1", "U2", "U3"]
+    assert rows[0]["score"] >= 2 and rows[0]["subject"] == "Fee payment last date & hall ticket"
+    assert rows[1]["score"] < 2                       # a job site in the university inbox is not pressing
+    assert rows[2]["score"] < 2                       # university mail, but months old
+    text = mail.attention_text(rows)
+    assert "Needing attention: 1. From the university: 1." in text and "Also in the university inbox" in text

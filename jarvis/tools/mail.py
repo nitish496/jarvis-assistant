@@ -188,9 +188,11 @@ _URGENT = ("urgent", "action required", "action needed", "immediately", "importa
            "internship", "scholarship", "security alert", "verify", "password", "sign-in", "suspended",
            "expire", "invoice", "otp", "meeting", "invitation", "invite", "circular", "notice")
 _NOISE = ("% off", "sale", "offer", "deal", "newsletter", "unsubscribe", "new styles", "watch now", "is back",
-          "line-up", "lineup", "just for you", "recommended", "webinar", "discount", "free trial", "upgrade to")
+          "line-up", "lineup", "just for you", "recommended", "webinar", "discount", "free trial", "upgrade to",
+          "apply now", "is hiring", "new internships", "career challenge", "festive")
 _BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "youtube", "spotify", "netflix",
-         "linkedin", "quora", "medium.com", "substack", "bosscoder")
+         "linkedin", "quora", "medium.com", "substack", "bosscoder", "internshala", "unstop", "techfest",
+         "coursera", "udemy", "naukri", "hackerrank", "geeksforgeeks")
 
 
 def uni_domains() -> list[str]:
@@ -210,8 +212,8 @@ def judge(sender: str, address: str, subject: str, to_uni: bool = False) -> tupl
     return score, why
 
 
-async def unread_rows(scan: int = SCAN) -> list[dict]:
-    """Every unread message in the newest part of the inbox, as plain fields."""
+async def mailapp_rows(scan: int = SCAN) -> list[dict]:
+    """Every unread message in the newest part of the Mail app inbox, as plain fields."""
     script = _HELPERS + f'''
 tell application "Mail"
     set uni to {{}}
@@ -249,19 +251,126 @@ end tell'''
     return rows
 
 
+uni_note = ""            # why the university inbox could not be read, if it could not
+uni_total = 0            # unread in the university inbox, as Gmail counts it
+
+
+async def _running(app: str) -> bool:
+    code, _ = await registry.sh(["pgrep", "-x", app], 5)
+    return code == 0
+
+
+def parse_feed(xml: str, now=None) -> tuple[int, list[dict]]:
+    """Gmail's own list of unread mail (its Atom feed) as rows like the Mail app ones."""
+    import datetime as dt
+    import html as _html
+    import re
+    now = now or dt.datetime.now(dt.timezone.utc)
+    total = re.search(r"<fullcount>(\d+)</fullcount>", xml)
+
+    def tag(block: str, name: str) -> str:
+        m = re.search(rf"(?s)<{name}>(.*?)</{name}>", block)
+        return _html.unescape(m.group(1)).strip() if m else ""
+
+    rows = []
+    for k, e in enumerate(re.findall(r"(?s)<entry>(.*?)</entry>", xml), 1):
+        when = tag(e, "issued") or tag(e, "modified")
+        try:
+            t = dt.datetime.fromisoformat(when.replace("Z", "+00:00"))
+            days, shown = (now - t).days, t.astimezone().strftime("%A, %d %B %Y at %H:%M")
+        except Exception:
+            days, shown = 0, when
+        subject, sender, address = tag(e, "title"), tag(e, "name"), tag(e, "email")
+        # In the university inbox, only mail FROM the university counts by itself. The rest of what
+        # lands there (job sites, contests, shops) has to earn its place like any other mail.
+        score, why = judge(sender, address, subject)
+        if days > FRESH_UNI:
+            score = min(score, 1)
+        rows.append({"n": f"U{k}", "id": tag(e, "id") or f"{address}|{subject}|{when}", "sender": sender or address,
+                     "address": address, "subject": subject or "(no subject)", "date": shown,
+                     "account": "University", "uni": True, "score": score, "why": why or "university"})
+    return (int(total.group(1)) if total else len(rows)), rows
+
+
+async def uni_rows() -> list[dict]:
+    """Unread mail of the university Google account, read where he is already signed in to it:
+    a Safari tab is opened on Gmail's unread feed, read, and closed again. Nothing is clicked."""
+    global uni_note, uni_total
+    from jarvis import config
+    uni_note, uni_total = "", 0
+    if not config.UNI_MAIL:
+        return []
+    if not await _running("Safari"):
+        uni_note = "Safari is not open, so the university inbox was not read."
+        return []
+    url = f"https://mail.google.com/mail/u/{config.UNI_MAIL}/feed/atom"
+    script = f'''
+tell application "Safari"
+    if (count of windows) is 0 then make new document
+    set w to front window
+    set keep to current tab of w
+    set t to make new tab at end of tabs of w with properties {{URL:{aq(url)}}}
+    set src to ""
+    repeat 30 times
+        delay 0.5
+        try
+            set src to source of t
+            if src contains "</feed>" or src contains "</html>" then exit repeat
+        end try
+    end repeat
+    try
+        close t
+    end try
+    try
+        set current tab of w to keep
+    end try
+    return src
+end tell'''
+    code, out = await registry.osa(script, timeout=40)
+    if code != 0:
+        uni_note = "Safari did not let me read the university inbox." + (
+            " Allow it in System Settings, Privacy and Security, Automation." if "-1743" in out else "")
+        return []
+    if "<feed" not in out:
+        uni_note = f"Safari is not signed in to {config.UNI_MAIL}, so the university inbox was not read."
+        return []
+    uni_total, rows = parse_feed(out)
+    return rows
+
+
+async def unread_rows(quiet: bool = False) -> list[dict]:
+    """Unread mail from everywhere Jarvis can see: the Mail app and the university inbox.
+    quiet: for the background check, which must never start an app that is not running."""
+    rows, errors = [], []
+    if not quiet or await _running("Mail"):
+        try:
+            rows += await mailapp_rows()
+        except ToolError as e:
+            errors.append(e)
+    try:
+        rows += await uni_rows()
+    except ToolError as e:
+        errors.append(e)
+    if not rows and errors:
+        raise errors[0]
+    return rows
+
+
 def attention_text(rows: list[dict]) -> str:
     need = sorted([r for r in rows if r["score"] >= 2], key=lambda r: -r["score"])
-    uni = [r for r in rows if r["uni"]]
-    lines = [f"Unread: {len(rows)}. Needing attention: {len(need) or 'none'}. From the university: {len(uni) or 'none'}."]
+    from_uni = [r for r in need if "university" in r["why"]]
+    inbox = [r for r in rows if r["uni"]]
+    lines = [f"Unread: {len(rows)}. Needing attention: {len(need) or 'none'}. From the university: {len(from_uni) or 'none'}."]
     for r in need[:8]:
-        lines.append(f"{r['n']}. {r['sender']} | {r['subject']} | {r['date']} | why: {r['why'] or 'looks important'}")
-    rest = [r for r in uni if r not in need][:5]
+        lines.append(f"{r['n']}. {r['sender']} | {r['subject'][:150]} | {r['date']} | why: {r['why'] or 'looks important'}")
+    rest = [r for r in inbox if r not in need][:4]
     if rest:
-        lines.append("Other university mail:")
-        lines += [f"{r['n']}. {r['sender']} | {r['subject']} | {r['date']}" for r in rest]
-    if not uni and uni_domains():
-        lines.append("(No unread university mail is in the Mail app. If the university account is not added "
-                     "to the Mail app, its mail cannot be seen.)")
+        lines.append("Also in the university inbox, not pressing:")
+        lines += [f"{r['n']}. {r['sender']} | {r['subject'][:90]}" for r in rest]
+    if uni_total:
+        lines.append(f"(The university inbox has {uni_total} unread in all; the newest {len(inbox)} were looked at.)")
+    if uni_note:
+        lines.append(f"({uni_note})")
     return "\n".join(lines)
 
 

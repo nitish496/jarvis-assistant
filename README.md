@@ -52,6 +52,8 @@ The menu bar item "Check Permissions…" re-checks and opens the right pane. Aut
 - Say "Jarvis, ..." or hold **Control+Space** (or Option+Space) to talk without the wake word.
 - Say "good morning" for the day's briefing. New mail that needs you (university mail, deadlines, fees, security
   alerts) is spoken as it arrives; set `JARVIS_UNI_DOMAINS` in `.env`, and `JARVIS_MAIL_WATCH=0` turns the alerts off.
+  A university Google account that cannot be added to the Mail app is read through Safari, where you are signed
+  in to it: set `JARVIS_UNI_MAIL` to its address. A tab opens on Gmail's unread feed, is read, and closes.
 - Only one copy runs: starting a second just opens the dashboard.
 
 ### Voice

@@ -140,6 +140,9 @@ HOTKEYS = [h.strip() for h in os.getenv("JARVIS_HOTKEYS", "<alt>+<space>,<ctrl>+
 # always counted as needing attention. MAIL_WATCH: minutes between checks for new such mail (0 = off).
 UNI_DOMAINS = [d for d in os.getenv("JARVIS_UNI_DOMAINS", "").split(",") if d.strip()]
 MAIL_WATCH = float(os.getenv("JARVIS_MAIL_WATCH", "10"))
+# The university Google address, when that account cannot be added to the Mail app. Its unread mail
+# is then read through Safari, where he is signed in to it (set in .env; nothing is stored here).
+UNI_MAIL = os.getenv("JARVIS_UNI_MAIL", "").strip()
 
 # Files
 TASKS_FILE = DATA_DIR / "tasks.json"

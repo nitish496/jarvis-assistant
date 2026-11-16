@@ -3,7 +3,7 @@
 Every few minutes (config.MAIL_WATCH) the unread inbox is judged by the rules in tools/mail.py.
 A message is announced once; what has been announced is remembered on this Mac. The first check
 after install announces nothing (everything already there is old news, and the briefing covers it).
-The Mail app is never started just for this: if it is not running, the check is skipped.
+No app is ever started just for this: a source whose app is not running is skipped.
 """
 from __future__ import annotations
 
@@ -50,10 +50,8 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     """One pass. Returns the messages announced."""
     hub = hub or _hub
     if rows is None:
-        if not await _mail_running():
-            return []
         from .tools.mail import unread_rows
-        rows = await unread_rows()
+        rows = await unread_rows(quiet=True)         # never starts Mail or Safari by itself
     need = [r for r in rows if r["score"] >= 2]
     seen = _load()
     if seen is None:                                 # first time: learn what is there, say nothing
