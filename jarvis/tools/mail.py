@@ -400,3 +400,83 @@ register(Tool("mail_attention", "Which unread mail needs him: university mail, d
               "alerts and the like, picked out from the newsletters. Use for 'anything important in my mail', "
               "'any uni mail', 'what needs my attention', 'university updates'.", schema(), "Mail", 1, mail_attention,
               lambda i: "Checked mail for what needs attention"))
+
+
+# ---------------------------------------------------------------- reply and trash
+
+async def _reply(sender: str, subject: str, body: str, send: bool) -> str:
+    if not body.strip():
+        raise ToolError("What should the reply say?")
+    cond = []
+    if sender.strip():
+        cond.append(f"sender contains {aq(sender.strip())}")
+    if subject.strip():
+        cond.append(f"subject contains {aq(subject.strip())}")
+    if not cond:
+        raise ToolError("Tell me who the mail is from or what it is about.")
+    script = f'''
+tell application "Mail"
+    set hits to (messages of inbox whose {" and ".join(cond)})
+    if (count of hits) is 0 then return "NONE"
+    set m to item 1 of hits
+    set r to reply m opening window false
+    set content of r to {aq(_body(body))} & linefeed & linefeed & (content of r)
+    {"send r" if send else ""}
+    return (subject of m) & "{MARK}" & (sender of m)
+end tell'''
+    code, out = await registry.osa(script, timeout=40)
+    if code != 0:
+        raise _fail(out)
+    if out.strip() == "NONE":
+        raise ToolError("I cannot find that mail in the inbox. Check the sender or the subject words.")
+    subj, _, who = out.strip().partition(MARK)
+    if send:
+        return f"Reply sent to {who.strip() or 'them'}, about: {subj.strip()}."
+    return f"A reply to {who.strip() or 'them'} about {subj.strip()} is open in Mail. It has NOT been sent."
+
+
+async def draft_reply(sender: str = "", subject: str = "", body: str = "") -> str:
+    return await _reply(sender, subject, body, send=False)
+
+
+async def send_reply(sender: str = "", subject: str = "", body: str = "") -> str:
+    return await _reply(sender, subject, body, send=True)
+
+
+async def trash_mail(sender: str = "", subject: str = "") -> str:
+    """Move the newest matching inbox message to the Trash. Nothing is erased: Trash keeps it."""
+    cond = []
+    if sender.strip():
+        cond.append(f"sender contains {aq(sender.strip())}")
+    if subject.strip():
+        cond.append(f"subject contains {aq(subject.strip())}")
+    if not cond:
+        raise ToolError("Tell me which mail: who it is from or what it is about.")
+    script = f'''
+tell application "Mail"
+    set hits to (messages of inbox whose {" and ".join(cond)})
+    if (count of hits) is 0 then return "NONE"
+    set m to item 1 of hits
+    set s to subject of m
+    set w to sender of m
+    delete m
+    return s & "{MARK}" & w
+end tell'''
+    code, out = await registry.osa(script, timeout=40)
+    if code != 0:
+        raise _fail(out)
+    if out.strip() == "NONE":
+        raise ToolError("I cannot find that mail in the inbox.")
+    subj, _, who = out.strip().partition(MARK)
+    return f"Moved to Trash: {subj.strip()}, from {who.strip()}. It can still be restored from Trash."
+
+
+register(Tool("draft_reply", "Open a reply to a mail in the Mail app, filled in but NOT sent. Find the mail by who it "
+              "is from and/or words in its subject.", schema({"sender": S, "subject": S, "body": S}, ["body"]),
+              "Mail", 2, draft_reply, lambda i: f"Drafting a reply to {i.get('sender', '') or i.get('subject', '')}"))
+register(Tool("send_reply", "Send a reply to a mail now. Asks the user first. Find the mail by sender and/or subject.",
+              schema({"sender": S, "subject": S, "body": S}, ["body"]), "Mail", 3, send_reply,
+              lambda i: f"Send a reply to {i.get('sender', '') or i.get('subject', '')}: {i.get('body', '')[:80]}"))
+register(Tool("trash_mail", "Move a mail to the Trash (restorable). Asks the user first. Find it by sender and/or subject.",
+              schema({"sender": S, "subject": S}, []), "Mail", 3, trash_mail,
+              lambda i: f"Move to Trash: {i.get('sender', '') or i.get('subject', '')}"))
