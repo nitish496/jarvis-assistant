@@ -38,6 +38,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let screen: NSScreen
     let notchW: CGFloat
     let barH: CGFloat
+    let notchH: CGFloat
     let wing: CGFloat = 96
     let openW: CGFloat = 430
     let openH: CGFloat = 150
@@ -59,6 +60,8 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let right = screen.auxiliaryTopRightArea?.width ?? (screen.frame.width / 2 - 100)
         notchW = max(160, screen.frame.width - left - right)
         barH = max(24, screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top : NSStatusBar.system.thickness)
+        // the visible black notch is shorter than the menu-bar safe area: hover counts only the black part
+        notchH = screen.safeAreaInsets.top > 0 ? (screen.safeAreaInsets.top * 0.75).rounded() : barH
 
         let cfg = WKWebViewConfiguration()
         let content = WKUserContentController()
@@ -118,8 +121,9 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func hitRect() -> NSRect {
         let f = screen.frame
         // Open: generous on every side, and up to the very top of the screen, so reaching the top edge never closes it.
-        if isOpen { return frame(open: true).insetBy(dx: -14, dy: -14).union(NSRect(x: f.midX - openW / 2 - 14, y: f.maxY - 2, width: openW + 28, height: 40)) }
-        return NSRect(x: f.midX - notchW / 2 - 2, y: f.maxY - barH, width: notchW + 4, height: barH)
+        if isOpen { return frame(open: true).insetBy(dx: -10, dy: -10).union(NSRect(x: f.midX - openW / 2 - 10, y: f.maxY - 2, width: openW + 20, height: 40)) }
+        // Closed: exactly the black notch itself (its real width and height), nothing around it.
+        return NSRect(x: f.midX - notchW / 2, y: f.maxY - notchH, width: notchW, height: notchH)
     }
 
     func setOpen(_ on: Bool) {
@@ -144,7 +148,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         // a file being dragged across the top of the screen: open, so it can be dropped on the panel
         // Only a real drag up at the notch: the drag clipboard can keep an old file, so the mouse must be
         // pressed, in the top band of the screen, and horizontally over the notch.
-        if NSEvent.pressedMouseButtons & 1 == 1, !isOpen, m.y >= f.maxY - 60, abs(m.x - f.midX) < openW / 2,
+        if NSEvent.pressedMouseButtons & 1 == 1, !isOpen, m.y >= f.maxY - 12, abs(m.x - f.midX) < notchW / 2,
            dragging() { setOpen(true) }
         let r = hitRect()
         // the very top edge counts: the cursor stops at maxY and never goes above it
