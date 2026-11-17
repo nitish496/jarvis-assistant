@@ -126,7 +126,12 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }, completionHandler: { [weak self] in
             if on { self?.web.evaluateJavaScript("window.notchOpen(true)") }
         })
-        if on { panel.makeKey() } else { panel.resignKey() }
+        if on {
+            // take focus, so the text box, Cmd+V and Cmd+C reach the page
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            web.evaluateJavaScript("window.notchFocus && window.notchFocus()")
+        } else { panel.resignKey() }
     }
 
     func poll() {
@@ -201,5 +206,22 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)                    // no Dock icon, no menu bar of its own
+
+// Cmd+C, Cmd+V, Cmd+X, Cmd+A and Cmd+Z only reach a web page through an Edit menu. A menu-less
+// accessory app has none, so copy and paste silently did nothing. This adds the standard one (hidden).
+let mainMenu = NSMenu()
+let editItem = NSMenuItem()
+let editMenu = NSMenu(title: "Edit")
+for (title, sel, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("-", "", ""), ("Cut", "cut:", "x"),
+                          ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+    if title == "-" { editMenu.addItem(.separator()); continue }
+    let item = NSMenuItem(title: title, action: Selector(sel), keyEquivalent: key)
+    if key == "Z" { item.keyEquivalentModifierMask = [.command, .shift] }
+    editMenu.addItem(item)
+}
+editItem.submenu = editMenu
+mainMenu.addItem(editItem)
+app.mainMenu = mainMenu
+
 let notch = Notch()
 app.run()
