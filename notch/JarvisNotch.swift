@@ -140,8 +140,12 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func poll() {
         let m = NSEvent.mouseLocation
+        let f = screen.frame
         // a file being dragged across the top of the screen: open, so it can be dropped on the panel
-        if NSEvent.pressedMouseButtons & 1 == 1, dragging(), !isOpen { setOpen(true) }
+        // Only a real drag up at the notch: the drag clipboard can keep an old file, so the mouse must be
+        // pressed, in the top band of the screen, and horizontally over the notch.
+        if NSEvent.pressedMouseButtons & 1 == 1, !isOpen, m.y >= f.maxY - 60, abs(m.x - f.midX) < openW / 2,
+           dragging() { setOpen(true) }
         let r = hitRect()
         // the very top edge counts: the cursor stops at maxY and never goes above it
         let inside = m.x >= r.minX && m.x <= r.maxX && m.y >= r.minY && m.y <= r.maxY + 1
