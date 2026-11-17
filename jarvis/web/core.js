@@ -21,6 +21,7 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
     };
     function size() {
       const r = cv.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (r.width === 0 || r.height === 0) return;          // hidden (closed notch): keep the last size, so opening does not start from nothing
       W = r.width; H = r.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     }
     new ResizeObserver(size).observe(cv); size();
@@ -30,9 +31,9 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
       const step = (Math.PI * 2) / segs;
       for (let i = 0; i < segs; i++) arc(r, rot + i * step + gap / 2, rot + (i + 1) * step - gap / 2, w, col);
     }
-    let paused = false, lastDraw = 0;
+    let paused = false, lastDraw = 0, running = true;
     function frame(now) {
-      if (paused) { setTimeout(() => requestAnimationFrame(frame), 400); return; }
+      if (paused) { running = false; return; }                // stop completely; setPaused(false) restarts at once
       if (opts.lite && now - lastDraw < (st === "idle" || st === "waiting_permission" ? 48 : 31)) { requestAnimationFrame(frame); return; }   // ~20 fps idle, ~30 busy
       lastDraw = now;
       const dt = Math.min(.05, (now - t0) / 1000); t0 = now;
@@ -170,7 +171,7 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
     requestAnimationFrame(frame);
     if (still) setInterval(() => requestAnimationFrame(frame), 250);
     return {
-      setPaused(p) { paused = !!p; },
+      setPaused(p) { paused = !!p; if (!paused && !running) { running = true; requestAnimationFrame(frame); } },
       setState(s) { if (s !== st) waves.push({ t: performance.now(), k: .9 }); st = s; if (s !== "speaking" && s !== "listening") target = 0; },
       push(v) { target = Math.max(0, Math.min(1, v)); lastLevel = performance.now(); },
     };
