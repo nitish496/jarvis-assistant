@@ -57,7 +57,8 @@ async def recent(topic: str, limit: int) -> list[str]:
 
 
 async def news(topic: str = "") -> str:
-    rows = await headlines(topic.strip(), 8)
+    # Today's stories first (last day, then two days); never an unfiltered search, which returns old items.
+    rows = await recent(topic.strip() or WORLD_QUERY, 8)
     if not rows:
         raise ToolError("No news came back. Try search_web.")
     return "\n".join(rows)

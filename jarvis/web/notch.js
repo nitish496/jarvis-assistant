@@ -65,9 +65,9 @@
       d.querySelector(".body").textContent = text;
       d.querySelector(".copy").onclick = (e) => copyText(d.querySelector(".body").textContent, e.target);
       log.appendChild(d); if (!mine && !final) live = d;
-      while (log.children.length > 6) log.firstChild.remove();   // only the latest lines; the dashboard keeps the rest
+      while (log.children.length > 60) log.firstChild.remove();
     }
-    log.scrollTop = log.scrollHeight;
+    if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;   // follow, unless he scrolled up to read
   }
   function showAsk() {
     const p = [...asks.values()][0];

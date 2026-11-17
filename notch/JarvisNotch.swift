@@ -48,6 +48,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var hold = false
     var speaking = false
     var closeTimer: Timer?
+    var speakTimer: Timer?
     let debug = ProcessInfo.processInfo.environment["JARVIS_NOTCH_DEBUG"] != nil
     var pollTimer: Timer?
     var wasInside = false
@@ -119,7 +120,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         isOpen = on
         if !on { web.evaluateJavaScript("window.notchOpen(false)") }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = on ? 0.22 : 0.16
+            ctx.duration = on ? 0.2 : 0.12
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(frame(open: on), display: true)
         }, completionHandler: { [weak self] in
@@ -132,7 +133,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let m = NSEvent.mouseLocation
         // a file being dragged across the top of the screen: open, so it can be dropped on the panel
         if NSEvent.pressedMouseButtons & 1 == 1, dragging(), !isOpen { setOpen(true) }
-        let r = frame(open: isOpen).insetBy(dx: isOpen ? -10 : -2, dy: isOpen ? -10 : 0)
+        let r = frame(open: isOpen).insetBy(dx: isOpen ? -3 : -2, dy: isOpen ? -3 : 0)
         // the very top edge counts: the cursor stops at maxY and never goes above it
         let inside = m.x >= r.minX && m.x <= r.maxX && m.y >= r.minY && m.y <= r.maxY + 1
         if inside != wasInside {
@@ -148,7 +149,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func hover(_ inside: Bool) {
         hovering = inside
-        if inside { setOpen(true) } else { closeSoon(after: 0.5) }
+        if inside { setOpen(true) } else { closeSoon(after: 0.2) }
     }
 
     func closeSoon(after s: TimeInterval) {
@@ -171,8 +172,15 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let t = d["typing"] as? Bool { typing = t; if !t && !hovering { closeSoon(after: 1.5) } }
         if let h = d["hold"] as? Bool { hold = h; if h { setOpen(true) } else if !hovering { closeSoon(after: 1.0) } }
         if let sp = d["speaking"] as? Bool {
-            speaking = sp
-            if sp { setOpen(true) } else if !hovering { closeSoon(after: 3.0) }
+            // Speech only peeks: open for a few seconds to show the answer, then hide again even if Jarvis
+            // is still talking. Hover keeps it open; moving away closes it at once.
+            if sp { setOpen(true); speaking = true
+                speakTimer?.invalidate()
+                speakTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
+                    self?.speaking = false
+                    if let n = self, !n.hovering { n.closeSoon(after: 0.1) }
+                }
+            } else { speaking = false; speakTimer?.invalidate(); if !hovering { closeSoon(after: 1.5) } }
         }
         if d["close"] as? Bool == true { typing = false; hovering = false; setOpen(false) }
         if d["dashboard"] as? Bool == true {

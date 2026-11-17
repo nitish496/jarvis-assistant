@@ -17,8 +17,10 @@
 
   /* right: the conversation, newest at the bottom, older lines fade away */
   .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .log { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 7px;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 38%); mask-image: linear-gradient(to bottom, transparent 0, #000 38%); }
+  .log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; scrollbar-width: none; overscroll-behavior: contain;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px); mask-image: linear-gradient(to bottom, transparent 0, #000 22px); }
+  .log::-webkit-scrollbar { display: none; }
+  .log > :first-child { margin-top: auto; }
   .msg { max-width: 94%; font-size: 12.5px; line-height: 1.4; -webkit-user-select: text; word-wrap: break-word; }
   .msg.you { align-self: flex-end; color: var(--dim); text-align: right; }
   .msg.jarvis { align-self: flex-start; color: var(--ink); }
