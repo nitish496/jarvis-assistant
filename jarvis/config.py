@@ -36,9 +36,11 @@ PROVIDER = os.getenv("JARVIS_PROVIDER", "").lower() or (
     "claude" if os.getenv("ANTHROPIC_API_KEY") or not os.getenv("GEMINI_API_KEY") else "gemini")
 # Measured on this key (4 calls each): gemini-3.5-flash-lite answered every time in 0.5-1.0 s; the
 # other models mostly returned 503/504 "overloaded". The backups are tried only if the first fails.
-GEMINI_MODEL = os.getenv("JARVIS_GEMINI_MODEL", "gemini-3.5-flash-lite")
+# Measured 2026-11-17 with the full system prompt and 80 tools: gemini-3.1-flash-lite first word 1.47 s and
+# 10/10 tools right; gemini-3.5-flash-lite 3.5 s (also 10/10); gemini-3.6-flash over a minute (not for chat).
+GEMINI_MODEL = os.getenv("JARVIS_GEMINI_MODEL", "gemini-3.1-flash-lite")
 GEMINI_SMART = os.getenv("JARVIS_GEMINI_SMART", "gemini-3.6-flash")     # for sub-agents and deep work
-GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.1-flash-lite,gemini-3.6-flash").split(",") if m]
+GEMINI_BACKUPS = [m for m in os.getenv("JARVIS_GEMINI_BACKUPS", "gemini-3.5-flash-lite").split(",") if m]
 # gemini-3.5-flash-lite rejects a zero thinking budget (400), so thinking is left at the model default
 # unless JARVIS_GEMINI_THINKING=off is set for a model that accepts it.
 # Seeing the screen: the stronger model first (it points far more accurately), the fast one as backup.
@@ -121,6 +123,8 @@ WAKE_WORD = "jarvis"
 # Ears for other languages (Telugu, Hindi, ...): a bigger model that hears many languages. It is
 # downloaded (about 1.6 GB) the first time "all languages" is switched on.
 WHISPER_MULTI = os.getenv("JARVIS_WHISPER_MULTI", "mlx-community/whisper-large-v3-turbo")
+HOME_CITY = os.getenv("JARVIS_CITY", "")          # for weather; else a remembered "He lives in ..."
+WHISPER_TE = os.getenv("JARVIS_WHISPER_TE", "")   # optional bigger model for the Telugu pass only
 WHISPER_MODEL = os.getenv("JARVIS_WHISPER_MODEL", "mlx-community/whisper-small.en-mlx")
 # Speech engine: "charon" = the Gemini live voice the earlier Jarvis had (needs GEMINI_API_KEY and
 # internet); "say" = the built-in Mac voice (offline). Default: charon when a Gemini key exists.

@@ -1,0 +1,165 @@
+// Jarvis in the MacBook notch. A borderless panel sits over the camera notch: closed, it is two small
+// "wings" either side of it (state on the left, the live core on the right); hover it and it opens
+// down into a panel with the chat on the left and the core on the right. The content is the page
+// http://127.0.0.1:8765/notch.html from Jarvis itself, so the notch and the dashboard always agree.
+//
+// Build: scripts/build_notch.sh   (makes notch/JarvisNotch.app; Jarvis starts it on launch)
+import Cocoa
+import WebKit
+
+let PORT = ProcessInfo.processInfo.environment["JARVIS_PORT"] ?? "8765"
+let PAGE = URL(string: "http://127.0.0.1:\(PORT)/notch.html")!
+
+final class NotchPanel: NSPanel {
+    override var canBecomeKey: Bool { true }          // so the text box can take typing
+    override var canBecomeMain: Bool { false }
+    // macOS keeps windows out of the menu bar unless they opt out; this one belongs there.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
+final class HoverView: NSView {
+    var onHover: ((Bool) -> Void)?
+    private var area: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = area { removeTrackingArea(a) }
+        let a = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(a)
+        area = a
+    }
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+}
+
+final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    let panel: NotchPanel
+    let web: WKWebView
+    let screen: NSScreen
+    let notchW: CGFloat
+    let barH: CGFloat
+    let wing: CGFloat = 96
+    let openW: CGFloat = 760
+    let openH: CGFloat = 250
+
+    var isOpen = false
+    var hovering = false
+    var typing = false
+    var hold = false
+    var speaking = false
+    var closeTimer: Timer?
+
+    override init() {
+        screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main!
+        let left = screen.auxiliaryTopLeftArea?.width ?? (screen.frame.width / 2 - 100)
+        let right = screen.auxiliaryTopRightArea?.width ?? (screen.frame.width / 2 - 100)
+        notchW = max(160, screen.frame.width - left - right)
+        barH = max(24, screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top : NSStatusBar.system.thickness)
+
+        let cfg = WKWebViewConfiguration()
+        let content = WKUserContentController()
+        cfg.userContentController = content
+        web = WKWebView(frame: .zero, configuration: cfg)
+        web.setValue(false, forKey: "drawsBackground")
+        panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        super.init()
+        content.add(self, name: "notch")
+        web.navigationDelegate = self
+
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)   // above the menu bar
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+
+        let host = HoverView()
+        host.onHover = { [weak self] inside in self?.hover(inside) }
+        web.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(web)
+        NSLayoutConstraint.activate([
+            web.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            web.topAnchor.constraint(equalTo: host.topAnchor),
+            web.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        panel.contentView = host
+        panel.setFrame(frame(open: false), display: true)
+        panel.orderFrontRegardless()
+        web.load(URLRequest(url: PAGE))
+
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            guard let s = self else { return }
+            s.panel.setFrame(s.frame(open: s.isOpen), display: true)
+        }
+    }
+
+    func frame(open: Bool) -> NSRect {
+        let w = open ? max(openW, notchW + 2 * wing) : notchW          // closed: exactly the notch, so it hides in it
+        let h = open ? openH : barH
+        let f = screen.frame
+        return NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h)
+    }
+
+    func setOpen(_ on: Bool) {
+        closeTimer?.invalidate()
+        guard on != isOpen else { return }
+        isOpen = on
+        if !on { web.evaluateJavaScript("window.notchOpen(false)") }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = on ? 0.22 : 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(frame(open: on), display: true)
+        }, completionHandler: { [weak self] in
+            if on { self?.web.evaluateJavaScript("window.notchOpen(true)") }
+        })
+        if on { panel.makeKey() } else { panel.resignKey() }
+    }
+
+    func hover(_ inside: Bool) {
+        hovering = inside
+        if inside { setOpen(true) } else { closeSoon(after: 0.5) }
+    }
+
+    func closeSoon(after s: TimeInterval) {
+        closeTimer?.invalidate()
+        closeTimer = Timer.scheduledTimer(withTimeInterval: s, repeats: false) { [weak self] _ in
+            guard let n = self, !n.hovering, !n.typing, !n.hold, !n.speaking else { return }
+            n.setOpen(false)
+        }
+    }
+
+    // messages from notch.js
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let d = m.body as? [String: Any] else { return }
+        if let t = d["typing"] as? Bool { typing = t; if !t && !hovering { closeSoon(after: 1.5) } }
+        if let h = d["hold"] as? Bool { hold = h; if h { setOpen(true) } else if !hovering { closeSoon(after: 1.0) } }
+        if let sp = d["speaking"] as? Bool {
+            speaking = sp
+            if sp { setOpen(true) } else if !hovering { closeSoon(after: 3.0) }
+        }
+        if d["close"] as? Bool == true { typing = false; hovering = false; setOpen(false) }
+        if d["dashboard"] as? Bool == true {
+            NSWorkspace.shared.open(URL(string: "http://127.0.0.1:\(PORT)/")!)
+        }
+    }
+
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        web.evaluateJavaScript("window.notchSize(\(Int(notchW)), \(Int(barH))); window.notchOpen(\(isOpen))")
+    }
+    // Jarvis not running yet: try again every few seconds.
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { retry() }
+    func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { retry() }
+    func retry() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.web.load(URLRequest(url: PAGE)) }
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)                    // no Dock icon, no menu bar of its own
+let notch = Notch()
+app.run()

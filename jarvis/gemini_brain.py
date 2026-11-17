@@ -130,8 +130,9 @@ class GeminiBrain(Brain):
     async def _chunks(self, client):
         """Stream from the main model; if it fails with a server error BEFORE sending anything,
         try once more, then the backup models. (Gemini models are often overloaded: 503/504.)"""
-        models = [config.GEMINI_MODEL, config.GEMINI_MODEL] + list(config.GEMINI_BACKUPS)
-        models = models + models                        # two full rounds before giving up
+        # Busy (503) is the model, not the key: go straight to the other model, then round again.
+        models = [config.GEMINI_MODEL] + [m for m in config.GEMINI_BACKUPS if m != config.GEMINI_MODEL]
+        models = models + models + models               # three quick rounds before giving up
         if getattr(self, "smart", False):               # sub-agents think harder: the stronger model first
             models = [config.GEMINI_SMART] + models
         last: Exception | None = None
@@ -153,11 +154,12 @@ class GeminiBrain(Brain):
                 if started or not retryable:
                     raise
                 last = e
-                if self._next_key():
-                    hub.activity(f"Model busy ({code or type(e).__name__}), switching to key {self._key_n + 1}", "warn")
+                if code == 429 and self._next_key():    # a usage limit is per key: another key helps
+                    hub.activity(f"Usage limit on this key, switching to key {self._key_n + 1}", "warn")
                     continue
-                if n >= 1:                            # busy so far: wait a little longer each time
-                    await asyncio.sleep(min(4.0, 1.0 + n * 0.6))
+                rounds = len(models) // 3 or 1
+                if n + 1 >= rounds:                   # both models busy: wait a little before each next try
+                    await asyncio.sleep(min(3.0, 0.5 * (n + 2 - rounds)))
                 hub.activity(f"Model busy ({code or type(e).__name__}), trying again", "warn")
         if last:
             raise last

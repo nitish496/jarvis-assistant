@@ -78,11 +78,28 @@ async def read_webpage(url: str) -> str:
     return text[:3500]
 
 
+def home_city() -> str:
+    """His city: JARVIS_CITY, or a remembered fact like "He lives in Warangal"."""
+    from jarvis import config, memory
+    if config.HOME_CITY:
+        return config.HOME_CITY
+    for f in memory.facts():
+        m = re.search(r"\b(?:lives in|lives at|is from|stays in|based in|city is|home is in)\s+([A-Z][\w .-]{2,40}?)(?:[.,;]|$)", f)
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
 async def weather(place: str = "") -> str:
+    place = place.strip() or home_city()
     data = await _get("https://wttr.in/" + urllib.parse.quote(place) + "?format=%l:+%C,+%t+(feels+%f),+rain+%p,+wind+%w",
                       headers={"User-Agent": "curl/8.4.0"})
     if "<html" in data.lower():
         raise ToolError("The weather service did not answer properly. Try search_web for the weather.")
+    if re.match(r"\s*-?\d+\.\d+,-?\d+\.\d+:", data):       # only a guess from the internet address, not his city
+        raise ToolError("I do not know which city he is in (the guess from the internet address is just the middle "
+                        "of the country). Ask him which city, save it with remember_fact as 'He lives in <city>', "
+                        "then ask the weather again with that place.")
     return data.strip()[:300]
 
 

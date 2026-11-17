@@ -182,6 +182,7 @@ class JarvisApp:
             self._brief_job = asyncio.create_task(self._morning_brief(hub))
         from jarvis import mailwatch
         self._mailwatch = asyncio.create_task(mailwatch.run(hub))      # new mail that needs him is spoken
+        self._start_notch()
         from jarvis import away
         self._away = asyncio.create_task(away.run(hub))                # away mode: draft replies, hold them
         await self._stop_async.wait()
@@ -208,6 +209,21 @@ class JarvisApp:
             self.loop.call_soon_threadsafe(self._stop_async.set)
         else:
             self.stopped.set()
+
+    def _start_notch(self) -> None:
+        """Jarvis in the MacBook notch (notch/JarvisNotch.app, built by scripts/build_notch.sh).
+        JARVIS_NOTCH=off leaves it out."""
+        if os.getenv("JARVIS_NOTCH", "on").lower() in ("off", "0", "no", "false"):
+            return
+        app = Path(__file__).resolve().parent.parent / "notch" / "JarvisNotch.app"
+        if not app.exists():
+            log.info("notch: not built (scripts/build_notch.sh)")
+            return
+        try:
+            import subprocess
+            subprocess.Popen(["open", "-g", str(app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:  # noqa: BLE001
+            log.error("notch: %r", e)
 
     def open_window(self) -> None:
         try:

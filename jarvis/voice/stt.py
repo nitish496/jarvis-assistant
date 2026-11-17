@@ -16,6 +16,7 @@ PROMPT = "Jarvis, open Safari. Hey Jarvis, what time is it?"
 # transcript comes out in everyday Telugu script and not in Tamil, Hindi or letters of English.
 TE_PROMPT = "జార్విస్, ఈ రోజు నా మెయిల్స్ చెక్ చేయి. మ్యూజిక్ ప్లే చెయ్యి."
 TE_MARGIN = 0.15                # Telugu must beat the English reading by this much (short English words come out as Telugu spellings)
+TE_STAMPS = True                # Telugu decodes better with timestamps on (measured: 0.87 vs 0.82)
 EN_SURE = 0.75                  # language detector: this sure it is English -> one English pass only
 
 import re as _re
@@ -37,6 +38,10 @@ def fix_words(text: str) -> str:
 # whisper hallucinates these on near-silence
 JUNK = {"you", "thank you.", "thanks for watching!", "bye.", ".", "thank you", "i'm sorry.", "!", "thanks.",
         "thank you.", "you.", "okay.", "ok."}
+# Lines Whisper makes up on music, video and its own voice (it was trained on a lot of YouTube). Seen in
+# Jarvis's own log, heard while nobody spoke: "I'm going to go to the next video."
+_MADE_UP = _re.compile(r"^(?:\W*(?:i'?m going to go to the next (?:video|one)|thanks? for watching|please subscribe|"
+                       r"see you (?:in the )?next (?:video|time)|subtitles? by [\w .]+|like and subscribe)\W*)+$", _re.I)
 _LOOP = _re.compile(r"(.{2,40}?)\1{3,}", _re.S)           # the same stretch four times running
 _NORM = _re.compile(r"[\W_]+")
 
@@ -51,7 +56,7 @@ _ECHO = {_norm(x) for p_ in (PROMPT, TE_PROMPT) for x in _re.split(r"(?<=[.!?])\
 def clean(text: str) -> str:
     """Drop what Whisper makes up on noise: its own prompt read back, and stuck loops."""
     text = (text or "").strip()
-    if not text or text.lower() in JUNK:
+    if not text or text.lower() in JUNK or _MADE_UP.search(text):
         return ""
     sents = [_norm(x) for x in _re.split(r"(?<=[.!?])\s+", text) if _norm(x)]
     if len(sents) >= 2 and all(x in _ECHO for x in sents):   # silence -> the prompt echoed back
@@ -115,17 +120,37 @@ class STT:
         lp = float(np.mean([x.get("avg_logprob", -9.0) for x in segs])) if segs else -9.0
         return (r.get("text") or "").strip(), lp
 
-    def _p_english(self, a, repo: str) -> float:
-        """How sure Whisper's language detector is that this is English (it cannot tell Telugu from
-        Tamil or Hindi, but it is reliable that clear English IS English)."""
+    def _encode(self, a, repo: str):
+        """The audio through Whisper's encoder ONCE; detection and every decode reuse the result."""
         import importlib
 
         import mlx.core as mx
-        from mlx_whisper import audio, decoding
+        from mlx_whisper import audio
         model = importlib.import_module("mlx_whisper.transcribe").ModelHolder.get_model(repo, mx.float16)
         mel = audio.log_mel_spectrogram(a, n_mels=model.dims.n_mels, padding=audio.N_SAMPLES)
         seg = audio.pad_or_trim(mel, audio.N_FRAMES, axis=-2).astype(mx.float16)
-        _, probs = decoding.detect_language(model, seg)
+        return model, model.encoder(seg[None])
+
+    def _decode(self, model, feats, language: str, prompt: str, stamps: bool = False):
+        """(text, avg_logprob) with Whisper's usual safety nets: a warmer retry when the result is a
+        loop or very unsure, and silence when it thinks nobody spoke."""
+        from mlx_whisper.decoding import DecodingOptions, decode
+        r = None
+        for temp in (0.0, 0.2, 0.4):
+            r = decode(model, feats, DecodingOptions(language=language, prompt=prompt or None, temperature=temp,
+                                                     without_timestamps=not stamps, fp16=True))
+            r = r[0] if isinstance(r, list) else r
+            if r.compression_ratio <= 2.4 and r.avg_logprob >= -1.0:
+                break
+        if r.no_speech_prob > 0.6 and r.avg_logprob < -1.0:
+            return "", r.avg_logprob
+        return (r.text or "").strip(), float(r.avg_logprob)
+
+    def _p_english(self, model, feats) -> float:
+        """How sure Whisper's language detector is that this is English (it cannot tell Telugu from
+        Tamil or Hindi, but it is reliable that clear English IS English)."""
+        from mlx_whisper import decoding
+        _, probs = decoding.detect_language(model, feats)
         p = probs if isinstance(probs, dict) else probs[0]
         return float(p.get("en", 0.0))
 
@@ -146,16 +171,25 @@ class STT:
             # English and Telugu: clear English gets one English pass; anything else is tried in
             # both languages and the one Whisper is surer about (and is not a loop) is kept.
             repo = config.WHISPER_MULTI
+            if len(a) > 30 * 16000:                     # longer than one Whisper window: the slow, general way
+                en, lp_en = self._run(a, repo, "en", PROMPT)
+                self.last_lp, self.last_lang = lp_en, "en"
+                return fix_words(clean(en))
+            model, feats = self._encode(a, repo)
             try:
-                p_en = self._p_english(a, repo)
+                p_en = self._p_english(model, feats)
             except Exception as e:  # noqa: BLE001
                 print(f"[voice] language check failed: {e!r}")
                 p_en = 1.0
-            en, lp_en = self._run(a, repo, "en", PROMPT)
+            en, lp_en = self._decode(model, feats, "en", PROMPT)
             self.last_lp, self.last_lang = lp_en, "en"
             if p_en >= EN_SURE:
                 return fix_words(clean(en))
-            te, lp_te = self._run(a, repo, "te", TE_PROMPT)
+            if config.WHISPER_TE and config.WHISPER_TE != repo:  # a bigger model just for Telugu
+                tm, tf = self._encode(a, config.WHISPER_TE)
+                te, lp_te = self._decode(tm, tf, "te", TE_PROMPT, stamps=TE_STAMPS)
+            else:
+                te, lp_te = self._decode(model, feats, "te", TE_PROMPT, stamps=TE_STAMPS)
             te = clean(te)
             if te and has_telugu(te) and lp_te >= lp_en + TE_MARGIN:
                 self.last_lp, self.last_lang = lp_te, "te"

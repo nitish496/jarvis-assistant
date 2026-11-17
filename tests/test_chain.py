@@ -409,3 +409,30 @@ def test_live_page_tool_is_registered():
     import jarvis.tools  # noqa: F401
     from jarvis.tools.registry import REGISTRY
     assert REGISTRY["read_live_page"].level == 2 and REGISTRY["read_live_page"].group == "Web"
+
+
+def test_made_up_youtube_lines_are_dropped():
+    from jarvis.voice.stt import clean
+    for t in ("I'm going to go to the next video.", "I'm going to go to the next video. I'm going to go to the next one.",
+              "Thanks for watching!"):
+        assert clean(t) == "", t
+    assert clean("go to the next video please") == "go to the next video please"
+
+
+def test_weather_uses_his_city(monkeypatch):
+    from jarvis import config, memory
+    from jarvis.tools import web
+    monkeypatch.setattr(config, "HOME_CITY", "")
+    monkeypatch.setattr(memory, "facts", lambda: ["He is a university student.", "He lives in Warangal."])
+    assert web.home_city() == "Warangal"
+    monkeypatch.setattr(config, "HOME_CITY", "Hyderabad")
+    assert web.home_city() == "Hyderabad"
+
+
+def test_notch_page_exists_and_shares_the_core():
+    from pathlib import Path
+    web = Path(__file__).resolve().parent.parent / "jarvis" / "web"
+    page = (web / "notch.html").read_text()
+    assert 'src="core.js"' in page and 'src="notch.js"' in page and "row-reverse" in page
+    assert 'src="core.js"' in (web / "index.html").read_text()
+    assert "window.JarvisCore" in (web / "core.js").read_text()
