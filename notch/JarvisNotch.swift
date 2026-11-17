@@ -84,7 +84,8 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
 
         let host = HoverView()
-        host.onHover = { [weak self] inside in self?.hover(inside) }
+        // Hover is decided by poll() alone (the cursor position against the zone). The window's own
+        // mouse-enter events are not used: they ignored the zone and could leave the panel stuck open.
         web.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(web)
         NSLayoutConstraint.activate([
@@ -126,6 +127,13 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         return NSRect(x: f.midX - notchW / 2, y: f.maxY - notchH, width: notchW, height: notchH)
     }
 
+    func log(_ m: String) {
+        guard let path = ProcessInfo.processInfo.environment["JARVIS_NOTCH_LOG"] else { return }
+        let line = "\(Date().timeIntervalSince1970) \(m)\n"
+        if let h = FileHandle(forWritingAtPath: path) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); h.closeFile() }
+        else { try? line.write(toFile: path, atomically: true, encoding: .utf8) }
+    }
+
     func setOpen(_ on: Bool) {
         closeTimer?.invalidate()
         guard on != isOpen else { return }
@@ -149,13 +157,14 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         // Only a real drag up at the notch: the drag clipboard can keep an old file, so the mouse must be
         // pressed, in the top band of the screen, and horizontally over the notch.
         if NSEvent.pressedMouseButtons & 1 == 1, !isOpen, m.y >= f.maxY - 12, abs(m.x - f.midX) < notchW / 2,
-           dragging() { setOpen(true) }
+           dragging() { log("open: drag"); setOpen(true) }
         let r = hitRect()
         // the very top edge counts: the cursor stops at maxY and never goes above it
         let inside = m.x >= r.minX && m.x <= r.maxX && m.y >= r.minY && m.y <= r.maxY + 1
         if inside != wasInside {
             wasInside = inside
             if debug { NSLog("notch t=%.3f hover=%d", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000), inside ? 1 : 0) }
+            log("poll inside=\(inside) open=\(isOpen) y=\(Int(m.y - f.maxY)) x=\(Int(m.x - f.midX)) rect=\(r)")
             hover(inside)
         }
     }
@@ -166,7 +175,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func hover(_ inside: Bool) {
         hovering = inside
-        if inside { setOpen(true) } else { closeSoon(after: 0.2) }
+        if inside { log("open: hover at \(Int(NSEvent.mouseLocation.y - screen.frame.maxY)) pt from top"); setOpen(true) } else { closeSoon(after: 0.2) }
     }
 
     func closeSoon(after s: TimeInterval) {
@@ -187,11 +196,11 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard let d = m.body as? [String: Any] else { return }
         if let t = d["typing"] as? Bool { typing = t; if !t && !hovering { closeSoon(after: 1.5) } }
-        if let h = d["hold"] as? Bool { hold = h; if h { setOpen(true) } else if !hovering { closeSoon(after: 1.0) } }
+        if let h = d["hold"] as? Bool { hold = h; if h { log("open: hold from page"); setOpen(true) } else if !hovering { closeSoon(after: 1.0) } }
         if let sp = d["speaking"] as? Bool {
             // Speech only peeks: open for a few seconds to show the answer, then hide again even if Jarvis
             // is still talking. Hover keeps it open; moving away closes it at once.
-            if sp { setOpen(true); speaking = true
+            if sp { log("open: speaking"); setOpen(true); speaking = true
                 speakTimer?.invalidate()
                 speakTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
                     self?.speaking = false
