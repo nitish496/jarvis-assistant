@@ -44,8 +44,12 @@ from .wake import WakeWord, drop_trailing_wake, strip_wake, wake_anywhere
 PREFILTER = 0.002           # wake peak needed before Whisper runs (quiet room)  - 5x above non-wake max
 PREFILTER_BUSY = 0.005      # same, while media plays / Jarvis speaks (live speaker->mic: wake 0.009, non-wake 0.001)
 BARGE_THRESHOLD = 0.15      # stop speech immediately on a wake-model hit while speaking
-SILENCE_FRAMES = 8          # 8 x 80 ms = 640 ms of silence ends an utterance
-MAX_FRAMES = 150            # 12 s
+SILENCE_FRAMES = 12         # 12 x 80 ms ~ 1 s of silence ends a short command
+SILENCE_FRAMES_LONG = 20    # ~1.6 s once he has talked for a while: people pause mid-instruction
+LONG_UTT_FRAMES = 30        # ~2.4 s of talk counts as a longer instruction
+MAX_FRAMES = 375            # 30 s
+SILENCE_FRAMES_QUICK = 8    # 640 ms: speech not aimed at Jarvis (background talk, cutting in over him)
+MAX_FRAMES_QUICK = 150      # 12 s: same; short pieces keep a later "Jarvis" at the start of one
 PREROLL = 8                 # frames kept from before speech onset
 FIRST_WINDOW = 19           # ~1.5 s
 FOLLOWUP_SECONDS = 6.0
@@ -458,7 +462,17 @@ class VoiceController:
                     and sc >= BARGE_THRESHOLD:
                 cur, scores = cur[-14:], scores[-14:]
                 anchored = True
-            if silence >= SILENCE_FRAMES or len(cur) >= MAX_FRAMES:
+            # Speech aimed at Jarvis (wake word at its start, push-to-talk, or a follow-up) may pause
+            # mid-sentence like people do; anything else is cut short as before.
+            fu = self._followup_t > 0 and 0 <= t_start - self._followup_t <= FOLLOWUP_SECONDS + ACK_EXTRA
+            addressed = not utt_barge and not speaking and (
+                utt_ptt or fu or max(scores[:FIRST_WINDOW] or [0.0]) >= PREFILTER)
+            if addressed:
+                need = SILENCE_FRAMES_LONG if len(cur) >= LONG_UTT_FRAMES else SILENCE_FRAMES
+                most = MAX_FRAMES
+            else:
+                need, most = SILENCE_FRAMES_QUICK, MAX_FRAMES_QUICK
+            if silence >= need or len(cur) >= most:
                 if speech_frames >= MIN_SPEECH_FRAMES:
                     self._uq.put(Utterance(cur, scores, utt_ptt, busy, speaking, t_start, self._clock,
                                            utt_barge))

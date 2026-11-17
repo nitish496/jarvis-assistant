@@ -1,6 +1,7 @@
 """Open and quit apps, list running apps, open websites."""
 from __future__ import annotations
 
+import asyncio
 import difflib
 import os
 import re
@@ -105,6 +106,33 @@ def _front_app() -> str:
     return out.lower() if code == 0 else ""
 
 
+SELF_APPS = ("python", "jarvis")           # the dashboard window is a Python (pywebview) process
+
+
+def _front_url(app: str) -> str:
+    """The address of the tab in front, when the front app is a browser."""
+    script = {"safari": 'tell application "Safari" to get URL of current tab of front window',
+              "google chrome": 'tell application "Google Chrome" to get URL of active tab of front window'}.get(app)
+    if not script:
+        return ""
+    code, out = registry._sh_sync(["osascript", "-e", script], 3, None)
+    return out.strip() if code == 0 else ""
+
+
+def is_self(app: str, url: str = "") -> bool:
+    """Is the window in front Jarvis's own dashboard? Typing there talks to Jarvis, not to the app he meant."""
+    return any(app.startswith(a) for a in SELF_APPS) or any(h in url for h in ("127.0.0.1:8765", "localhost:8765"))
+
+
+def _guard_front() -> str:
+    """The app in front, by name. Refuses when it is Jarvis's own window."""
+    app = _front_app()
+    if is_self(app, _front_url(app)):
+        raise ToolError("The window in front is my own dashboard, so I did not type or press anything there. "
+                        "Open or click the app he meant first (open_app, then click_on_screen), then try once more.")
+    return app
+
+
 def _keys_send(inp: dict) -> bool:
     keys = str(inp.get("keys", "")).lower().replace(" ", "")
     if keys.split("+")[-1] not in ("return", "enter"):
@@ -129,19 +157,22 @@ async def paste_text(text: str) -> None:
 
 
 async def type_text(text: str) -> str:
+    app = _guard_front()
+    where = f" into {app.title()}" if app else ""
     if len(text) > 60 or not text.isascii() or "\n" in text:
         await paste_text(text)
-        return "Typed it."
+        return f"Typed it{where}. Not sent yet."
     code, out = await registry.osa(f'tell application "System Events" to keystroke {aq(text)}', timeout=20)
     if code != 0:
         raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])
-    return "Typed it."
+    return f"Typed it{where}. Not sent yet."
 
 
 async def press_keys(keys: str) -> str:
     parts = [p for p in str(keys).lower().replace(" ", "").split("+") if p]
     if not parts:
         raise ToolError("No key given.")
+    app = _guard_front()
     key, mods = parts[-1], [MODS[m] for m in parts[:-1] if m in MODS]
     using = f" using {{{', '.join(mods)}}}" if mods else ""
     if key in KEY_CODES:
@@ -153,7 +184,7 @@ async def press_keys(keys: str) -> str:
     code, out = await registry.osa(f'tell application "System Events" to {cmd}', timeout=10)
     if code != 0:
         raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])
-    return f"Pressed {keys}."
+    return f"Pressed {keys} in {app.title() or 'the app in front'}."
 
 
 register(Tool("type_text", "Type text with the keyboard into whatever app is in front (open or focus the app "
@@ -172,3 +203,58 @@ register(Tool("list_running_apps", "List the apps that are open right now.", sch
               list_running_apps, lambda i: "Listed running apps"))
 register(Tool("open_website", "Open a website in the default browser.", schema({"url": {"type": "string"}}, ["url"]),
               "Web", 2, open_website, lambda i: f"Opening {i.get('url', 'a website')}"))
+
+
+# ---------------------------------------------------------------- the Claude desktop app
+
+async def ask_claude_app(text: str, chat: str = "") -> str:
+    """Type a message into the Claude desktop app (optionally in a named chat or Claude Code session
+    from the sidebar), send it, and check on screen that it was really sent."""
+    from jarvis.tools import screen
+    if not text.strip():
+        raise ToolError("What should I send to Claude?")
+    await open_app("Claude")
+    await asyncio.sleep(1.5)
+    if "claude" not in _front_app():
+        raise ToolError("The Claude app did not come to the front, so I typed nothing.")
+    if chat.strip():
+        try:
+            await screen.click_target(f"{chat} in the sidebar", False, False, chat)
+        except ToolError:
+            try:                                          # Claude Code sessions sit under the Code tab
+                await screen.click_target("Code tab", False, False, "Code")
+                await asyncio.sleep(1.0)
+                await screen.click_target(f"{chat} in the sidebar", False, False, chat)
+            except ToolError:
+                raise ToolError(f"Claude is open but I cannot see a chat or session called {chat} in its "
+                                "sidebar. I typed nothing. Ask him for the exact name.") from None
+        await asyncio.sleep(1.2)
+    try:
+        await screen.click_target("the message box at the bottom where you type to Claude", False, False, "")
+    except ToolError:
+        pass                                              # the box usually has focus already
+    if "claude" not in _front_app():
+        raise ToolError("Claude lost the front before I could type, so I typed nothing.")
+    await paste_text(text)
+    await asyncio.sleep(0.4)
+    code, out = await registry.osa('tell application "System Events" to key code 36', timeout=10)
+    if code != 0:
+        raise ToolError("The text is in Claude's box but I could not press Return.")
+    await asyncio.sleep(2.0)
+    probe = " ".join(text.split())[:40]
+    seen = (await screen.look_at_screen(
+        f'In the Claude app, is the text "{probe}" still sitting unsent in the message box at the bottom, '
+        "or does it now show as a sent message in the conversation? Answer with one word first: SENT or UNSENT.")) or ""
+    if seen.strip().upper().startswith("UNSENT"):
+        raise ToolError("I typed it into Claude but it still sits in the box unsent. Say so; do not retry.")
+    where = f" in {chat}" if chat.strip() else ""
+    return f"Sent to the Claude app{where}, and it shows in the conversation." if seen.strip().upper().startswith("SENT") \
+        else f"Typed into the Claude app{where} and pressed Return; I could not confirm on screen that it went."
+
+
+register(Tool("ask_claude_app", "Send a message to the Claude DESKTOP APP (not the website), optionally in a chat or "
+              "Claude Code session named in its sidebar. Use for 'ask Claude in the app', 'tell Claude Code to...', "
+              "'go to the session X and ask it to...'. It opens the app, picks the chat, sends, and checks.",
+              schema({"text": {"type": "string"}, "chat": {"type": "string"}}, ["text"]), "Apps", 2,
+              ask_claude_app, lambda i: f"Asking the Claude app{(' in ' + i['chat']) if i.get('chat') else ''}: "
+                                        f"{str(i.get('text', ''))[:60]}"))

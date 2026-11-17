@@ -70,6 +70,28 @@ def tool_params() -> list[dict]:
             if hub.capabilities.get(t.group, True)]
 
 
+_recent: list[tuple[float, str, str]] = []
+NO_REPEAT = {"type_text": 1, "ask_site": 1, "ask_claude_app": 1, "click_on_screen": 2}   # repeats = stuck
+REPEAT_WINDOW = 120.0
+
+
+def _repeated(name: str, inp: dict) -> str:
+    """The same action with the same input, again and again, means the model is stuck in a loop
+    (it typed "Make a video." eight times into the wrong window). Stop it and make it say so."""
+    import json
+    import time
+    now = time.time()
+    sig = json.dumps(inp, sort_keys=True, default=str)
+    _recent[:] = [r for r in _recent if now - r[0] < REPEAT_WINDOW]
+    seen = sum(1 for _, n, sgn in _recent if n == name and sgn == sig)
+    _recent.append((now, name, sig))
+    limit = NO_REPEAT.get(name, 0)
+    if limit and seen >= limit:
+        return ("Stopped: this exact action was already done in the last two minutes and did not get the "
+                "result. Do not try it again. Tell him plainly what you did and what went wrong.")
+    return ""
+
+
 async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
     """Run one tool through the gates. Returns (ok, text for Claude). Always logs."""
     inp = inp if isinstance(inp, dict) else {}
@@ -78,6 +100,11 @@ async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
         actionlog.log(name, inp, 0, "unknown", "no such tool")
         return False, f"Unknown tool: {name}"
     summary = t.describe(inp)
+    again = _repeated(name, inp)
+    if again:
+        actionlog.log(name, inp, t.level, "blocked", again)
+        hub.activity(f"Stopped a repeat: {summary}", "warn", t.level)
+        return False, again
     if not hub.capabilities.get(t.group, True):
         actionlog.log(name, inp, t.level, "off", OFF_MESSAGE)
         hub.activity(f"{t.group} is off: skipped {summary}", "warn", t.level)

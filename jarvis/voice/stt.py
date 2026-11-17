@@ -11,7 +11,21 @@ from .. import config
 # Bias Whisper towards the wake word. Measured: without it the Indian-English test voice came back as
 # "Jara Mvis" / "Jarim Vase" / "Hijaravas"; with it every clip was transcribed "Jarvis" correctly, and
 # ordinary sentences (no wake word) were not changed.
-PROMPT = "Jarvis, open Safari. Hey Jarvis, what time is it?"
+PROMPT = "Jarvis, open Safari. Hey Jarvis, ask Claude in the Claude app. Open Claude Code."
+
+# Whisper hears the name Claude as "cloud". Fixed only where "cloud" cannot be meant.
+import re as _re
+_CLAUDE = [(_re.compile(r"\bcloud(?=[ -]?(?:code|desktop|app|ai|\.ai|chat|session|sonnet|opus)\b)", _re.I), "Claude"),
+           (_re.compile(r"\b(ask|tell|open|switch to|go to|in|to) cloud\b(?! (?:storage|drive|backup|sync))", _re.I),
+            lambda m: f"{m.group(1)} Claude"),
+           (_re.compile(r"\bcloud's\b", _re.I), "Claude's"),
+           (_re.compile(r"\bchart(?= (?:called|named|titled|on Claude|in Claude)\b)", _re.I), "chat")]
+
+
+def fix_words(text: str) -> str:
+    for rx, rep in _CLAUDE:
+        text = rx.sub(rep, text)
+    return text
 
 # whisper hallucinates these on near-silence
 JUNK = {"you", "thank you.", "thanks for watching!", "bye.", ".", "thank you"}
@@ -66,4 +80,4 @@ class STT:
         text = (r.get("text") or "").strip()
         if text.lower() in JUNK or text.strip() == PROMPT:   # silence -> echo of the prompt
             return ""
-        return text
+        return fix_words(text)

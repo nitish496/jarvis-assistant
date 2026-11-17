@@ -353,3 +353,30 @@ def test_briefing_card_rows_match_the_gathered_day():
     assert rows["MAIL"] == "7 new · 2 need a reply"
     assert rows["CALENDAR"] == "nothing scheduled"
     assert rows["TASKS"] == "2 open"
+
+
+def test_never_types_into_its_own_dashboard():
+    from jarvis.tools.apps import is_self
+    assert is_self("python") and is_self("python3.12") and is_self("jarvis")
+    assert is_self("safari", "http://127.0.0.1:8765/")
+    assert not is_self("claude") and not is_self("safari", "https://claude.ai/new")
+
+
+def test_same_text_typed_again_is_stopped():
+    from jarvis.tools import registry
+    registry._recent.clear()
+    assert registry._repeated("type_text", {"text": "Make a video."}) == ""
+    assert "Stopped" in registry._repeated("type_text", {"text": "Make a video."})
+    assert registry._repeated("type_text", {"text": "Something else."}) == ""
+    for _ in range(5):                               # "next, next, next" is fine
+        assert registry._repeated("next_track", {}) == ""
+    registry._recent.clear()
+
+
+def test_claude_is_heard_as_claude():
+    from jarvis.voice.stt import fix_words
+    assert fix_words("go to the chart called script and animation on cloud code in cloud desktop") == \
+        "go to the chat called script and animation on Claude code in Claude desktop"
+    assert fix_words("ask cloud to make me a video") == "ask Claude to make me a video"
+    for keep in ("save it to cloud storage", "iCloud is full", "the cloud is grey today", "the chart shows sales"):
+        assert fix_words(keep) == keep
