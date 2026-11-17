@@ -5,88 +5,79 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jarvis notch</title>
 <style>
-  :root {
-    --bg: #000; --ink: #e6f6ff; --dim: #6f8ea3; --acc: #57cfff; --line: rgba(110, 190, 235, .22);
-    --mono: "SF Mono", ui-monospace, Menlo, monospace; --bar: 37px; --notch: 200px;
-  }
+  :root { --bg: #000; --ink: #eaf6ff; --dim: #6f8ea3; --acc: #57cfff; --line: rgba(110, 190, 235, .16); --bar: 37px;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace; }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; color: var(--ink);
-    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-user-select: none; cursor: default; }
+    font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-user-select: none; cursor: default; }
   body[data-state="waiting_permission"] { --acc: #ffb24a; }
-  .shell { position: absolute; inset: 0; background: var(--bg); border-radius: 0 0 14px 14px; overflow: hidden; }
-  body.open .shell { border-radius: 0 0 26px 26px; box-shadow: 0 10px 40px rgba(0, 0, 0, .55); }
-
-  /* compact: two wings either side of the camera notch */
-  .wings { position: absolute; left: 0; right: 0; top: 0; height: var(--bar); display: flex; align-items: center; }
-  .wing { flex: 1; display: flex; align-items: center; height: 100%; padding: 0 12px; min-width: 0; }
-  .wing.left { justify-content: flex-start; gap: 7px; }
-  .wing.right { justify-content: flex-end; }
-  .gap { width: var(--notch); flex: none; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex: none; transition: background .3s, box-shadow .3s; }
-  body[data-state="listening"] .dot, body[data-state="speaking"] .dot, body[data-state="thinking"] .dot { background: var(--acc); box-shadow: 0 0 8px var(--acc); }
-  body.offline .dot { background: #ff5b5b; box-shadow: none; }
-  .word { font: 600 10px/1 var(--mono); letter-spacing: .14em; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
-  #mini { width: 30px; height: 30px; border-radius: 50%; }
-
-  /* open: chat on the left, the core on the right */
-  .panel { position: absolute; left: 0; right: 0; top: var(--bar); bottom: 0; display: none; padding: 6px 16px 14px; gap: 14px; flex-direction: row-reverse; }
-  /* closed: nothing but black, the same size as the notch, so it disappears into it */
-  body:not(.open) .wings { visibility: hidden; }
+  .shell { position: absolute; inset: 0; background: var(--bg); border-radius: 0 0 22px 22px; overflow: hidden; }
+  .panel { position: absolute; left: 0; right: 0; top: var(--bar); bottom: 0; display: none; padding: 2px 16px 12px;
+    gap: 14px; flex-direction: row-reverse; }
   body.open .panel { display: flex; }
-  body.open #mini { visibility: hidden; }
-  .chat { flex: 1.25; display: flex; flex-direction: column; min-width: 0; }
-  .log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 4px; scrollbar-width: none; }
-  .log::-webkit-scrollbar { display: none; }
-  .msg { max-width: 92%; padding: 6px 10px; border-radius: 12px; font-size: 12.5px; line-height: 1.35; -webkit-user-select: text; word-wrap: break-word; }
-  .msg.you { align-self: flex-end; background: #1b2b37; color: #cfe9f8; border-bottom-right-radius: 4px; }
-  .msg.jarvis { align-self: flex-start; background: #0d1c26; border: 1px solid var(--line); border-bottom-left-radius: 4px; }
-  .msg.live { opacity: .65; }
-  .empty { color: var(--dim); font-size: 12px; margin: auto 0; }
-  .ask { display: none; align-items: center; gap: 8px; padding: 6px 10px; margin-top: 6px; border: 1px solid #ffb24a66; border-radius: 10px; color: #ffe1b5; font-size: 12px; }
+
+  /* right: the conversation, newest at the bottom, older lines fade away */
+  .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .log { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 7px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 38%); mask-image: linear-gradient(to bottom, transparent 0, #000 38%); }
+  .msg { max-width: 94%; font-size: 12.5px; line-height: 1.4; -webkit-user-select: text; word-wrap: break-word; }
+  .msg.you { align-self: flex-end; color: var(--dim); text-align: right; }
+  .msg.jarvis { align-self: flex-start; color: var(--ink); }
+  .msg.live { opacity: .6; }
+  .msg .copy { display: none; margin-left: 6px; background: none; border: 0; color: var(--dim); font: 600 9px var(--mono); letter-spacing: .1em; cursor: pointer; padding: 0; }
+  .msg:hover .copy { display: inline; }
+  .empty { color: var(--dim); margin: auto 0 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .chips:empty { display: none; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 7px; padding: 2px 6px; font-size: 10.5px; max-width: 150px; color: var(--dim); }
+  .chip i { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+  .chip button { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 0; font-size: 12px; }
+  .ask { display: none; align-items: center; gap: 7px; margin-top: 6px; padding: 5px 9px; border: 1px solid #ffb24a55; border-radius: 10px; color: #ffe1b5; font-size: 11.5px; }
   .ask.on { display: flex; }
   .ask span { flex: 1; min-width: 0; }
-  .ask button { background: #2a1d08; color: #ffd18a; border: 1px solid #ffb24a66; border-radius: 7px; padding: 3px 9px; font: 600 11px var(--mono); cursor: pointer; }
-  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-  .chips:empty { display: none; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; background: #0b1720; border: 1px solid var(--line); border-radius: 8px; padding: 3px 7px; font-size: 11px; max-width: 220px; }
-  .chip b { font: 700 9px var(--mono); color: var(--acc); letter-spacing: .1em; }
-  .chip i { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip button { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 0 0 0 2px; font-size: 13px; }
-  .msg .copy { display: none; float: right; margin: 1px 0 0 8px; background: none; border: 0; color: var(--dim); font: 600 9px var(--mono); letter-spacing: .1em; cursor: pointer; }
-  .msg:hover .copy { display: inline; }
-  .drop-veil { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; border: 2px dashed var(--acc); border-radius: 22px; background: rgba(4, 16, 24, .85); color: var(--acc); font: 700 12px var(--mono); letter-spacing: .14em; pointer-events: none; z-index: 5; }
+  .ask button { background: #2a1d08; color: #ffd18a; border: 1px solid #ffb24a55; border-radius: 7px; padding: 2px 8px; font: 600 10px var(--mono); cursor: pointer; }
+  form { display: flex; align-items: center; gap: 4px; margin-top: 7px; background: #0b1720; border: 1px solid var(--line); border-radius: 18px; padding: 2px 3px 2px 12px; }
+  form:focus-within { border-color: var(--acc); }
+  input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--ink); font: 12.5px -apple-system, sans-serif; padding: 6px 0; -webkit-user-select: text; }
+  .ic { width: 26px; height: 26px; flex: none; display: grid; place-items: center; background: none; border: 0; border-radius: 50%; color: var(--dim); cursor: pointer; padding: 0; }
+  .ic:hover { color: var(--ink); background: #14232e; }
+  .ic.go { color: #00131c; background: var(--acc); }
+  .ic.held { color: #00131c; background: var(--acc); }
+  .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* left: the core, with the state under it; small icons appear on hover */
+  .side { width: 128px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
+  #big { width: 128px; height: 118px; }
+  .word { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
+  body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
+  body.offline .word { color: #ff5b5b; }
+  .corner { position: absolute; top: 0; left: -4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .15s; }
+  .panel:hover .corner { opacity: 1; }
+  .drop-veil { position: absolute; inset: 6px; display: none; align-items: center; justify-content: center; border: 1.5px dashed var(--acc); border-radius: 16px; background: rgba(4, 16, 24, .9); color: var(--acc); font: 700 11px var(--mono); letter-spacing: .14em; pointer-events: none; z-index: 5; }
   body.dragging .drop-veil { display: flex; }
-  .tools button.wide { min-width: 0; }
-  form { display: flex; gap: 6px; margin-top: 8px; }
-  input { flex: 1; min-width: 0; background: #0b1720; border: 1px solid var(--line); border-radius: 18px; color: var(--ink);
-    padding: 8px 13px; font: 13px -apple-system, sans-serif; outline: none; -webkit-user-select: text; }
-  input:focus { border-color: var(--acc); }
-  .send { background: var(--acc); color: #00131c; border: 0; border-radius: 18px; padding: 0 14px; font: 700 11px var(--mono); letter-spacing: .1em; cursor: pointer; }
-  .side { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; }
-  #big { flex: 1; width: 100%; min-height: 0; }
-  .tools { display: flex; gap: 6px; }
-  .tools button { background: transparent; color: var(--dim); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font: 600 10px var(--mono); letter-spacing: .1em; cursor: pointer; }
-  .tools button:hover { color: var(--ink); border-color: var(--acc); }
 </style>
 </head>
 <body data-state="idle" class="offline">
 <div class="shell" id="shell">
   <div class="drop-veil">DROP TO ATTACH</div>
-  <div class="wings">
-    <div class="wing left"><i class="dot"></i><span class="word" id="word">JARVIS</span></div>
-    <div class="gap"></div>
-    <div class="wing right"><canvas id="mini" aria-hidden="true"></canvas></div>
-  </div>
   <div class="panel">
     <div class="chat">
-      <div class="log" id="log"><p class="empty">Say "Jarvis", or type here.</p></div>
+      <div class="log" id="log"><p class="empty">Say "Jarvis", or type.</p></div>
       <div class="chips" id="chips"></div>
       <div class="ask" id="ask"><span id="ask-t"></span><button id="yes">ALLOW</button><button id="no">DENY</button></div>
-      <form id="say" autocomplete="off"><input id="text" placeholder="Ask Jarvis, or drop / paste a file" aria-label="Message"><button class="send" type="submit">SEND</button></form>
+      <form id="say" autocomplete="off">
+        <input id="text" placeholder="Ask Jarvis" aria-label="Message">
+        <button class="ic" type="button" id="talk" title="Hold to talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="ic go" type="submit" title="Send"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </form>
     </div>
     <div class="side">
       <canvas id="big" aria-hidden="true"></canvas>
-      <div class="tools"><button id="talk" title="Hold to talk">HOLD TO TALK</button><button id="clip" title="Ask Jarvis about what is on the clipboard">CLIPBOARD</button><button id="stop">STOP</button><button id="dash">DASHBOARD</button></div>
+      <div class="word" id="word">JARVIS</div>
+      <div class="corner">
+        <button class="ic" id="stop" title="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+        <button class="ic" id="clip" title="Ask about the clipboard"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V3h6v2"/></svg></button>
+        <button class="ic" id="dash" title="Open the dashboard"><svg viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></svg></button>
+      </div>
     </div>
   </div>
 </div>

@@ -44,7 +44,7 @@ window.JarvisCore = (cv) => {
       hist[hi = (hi + 1) % HIST] = level;
       if (level - energy > .22 && now - beat > 260) { beat = now; waves.push({ t: now, k: .5 }); }   // a loud word
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-      const R = Math.max(60, Math.min(W, H * .92) * .36);
+      const R = Math.max(30, Math.min(W, H * .92) * .36);
       g.translate(W / 2, H * .43);
 
       // soft glow that swells with the voice

@@ -5,12 +5,11 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const native = (m) => { try { window.webkit.messageHandlers.notch.postMessage(m); } catch (e) { /* plain browser */ } };
-  const WORD = { idle: "JARVIS", listening: "LISTENING", thinking: "WORKING", speaking: "SPEAKING", waiting_permission: "YOUR OK?" };
+  const WORD = { idle: "ONLINE", listening: "LISTENING", thinking: "WORKING", speaking: "SPEAKING", waiting_permission: "YOUR OK?" };
   let ws = null, retry = 500, live = null, asks = new Map(), open = false;
 
-  const mini = window.JarvisCore($("mini"));
   const big = window.JarvisCore($("big"));
-  const cores = [mini, big];
+  const cores = [big];
 
   // ---------------------------------------------------------------- link
   const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
@@ -62,11 +61,11 @@
     } else {
       const d = document.createElement("div");
       d.className = `msg ${mine ? "you" : "jarvis"}${final ? "" : " live"}`;
-      d.innerHTML = `<button class="copy" type="button" title="Copy">COPY</button><span class="body"></span>`;
+      d.innerHTML = `<span class="body"></span><button class="copy" type="button" title="Copy">COPY</button>`;
       d.querySelector(".body").textContent = text;
       d.querySelector(".copy").onclick = (e) => copyText(d.querySelector(".body").textContent, e.target);
       log.appendChild(d); if (!mine && !final) live = d;
-      while (log.children.length > 40) log.firstChild.remove();
+      while (log.children.length > 6) log.firstChild.remove();   // only the latest lines; the dashboard keeps the rest
     }
     log.scrollTop = log.scrollHeight;
   }
@@ -86,7 +85,7 @@
     attached.forEach((p, i) => {
       const name = p.replace(/\/$/, "").split("/").pop().replace(/^\d{10}_/, "");
       const c = document.createElement("span"); c.className = "chip"; c.title = p;
-      c.innerHTML = `<b>FILE</b><i></i><button type="button" aria-label="Remove">×</button>`;
+      c.innerHTML = `<i></i><button type="button" aria-label="Remove">×</button>`;
       c.querySelector("i").textContent = name;
       c.querySelector("button").onclick = () => { attached.splice(i, 1); drawChips(); };
       box.appendChild(c);
@@ -142,7 +141,7 @@
   $("text").addEventListener("blur", typingNow);
   $("text").addEventListener("keydown", (e) => { if (e.key === "Escape") { $("text").blur(); native({ close: true }); } });
   let held = false;
-  const ptt = (down) => { if (down === held) return; held = down; send({ type: "ptt", down }); };
+  const ptt = (down) => { if (down === held) return; held = down; $("talk").classList.toggle("held", down); send({ type: "ptt", down }); };
   $("talk").onpointerdown = () => ptt(true);
   window.addEventListener("pointerup", () => ptt(false));
   $("stop").onclick = () => send({ type: "stop" });

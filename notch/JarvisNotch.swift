@@ -39,8 +39,8 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let notchW: CGFloat
     let barH: CGFloat
     let wing: CGFloat = 96
-    let openW: CGFloat = 760
-    let openH: CGFloat = 250
+    let openW: CGFloat = 520
+    let openH: CGFloat = 178
 
     var isOpen = false
     var hovering = false
@@ -48,6 +48,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var hold = false
     var speaking = false
     var closeTimer: Timer?
+    let debug = ProcessInfo.processInfo.environment["JARVIS_NOTCH_DEBUG"] != nil
     var pollTimer: Timer?
     var wasInside = false
 
@@ -114,6 +115,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func setOpen(_ on: Bool) {
         closeTimer?.invalidate()
         guard on != isOpen else { return }
+        if debug { NSLog("notch t=%.3f setOpen(%d)", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000), on ? 1 : 0) }
         isOpen = on
         if !on { web.evaluateJavaScript("window.notchOpen(false)") }
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -133,7 +135,11 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let r = frame(open: isOpen).insetBy(dx: isOpen ? -10 : -2, dy: isOpen ? -10 : 0)
         // the very top edge counts: the cursor stops at maxY and never goes above it
         let inside = m.x >= r.minX && m.x <= r.maxX && m.y >= r.minY && m.y <= r.maxY + 1
-        if inside != wasInside { wasInside = inside; hover(inside) }
+        if inside != wasInside {
+            wasInside = inside
+            if debug { NSLog("notch t=%.3f hover=%d", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000), inside ? 1 : 0) }
+            hover(inside)
+        }
     }
 
     func dragging() -> Bool {
