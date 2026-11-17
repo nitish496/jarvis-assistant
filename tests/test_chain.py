@@ -446,3 +446,11 @@ def test_tabs_are_recorded_and_matched(tmp_path, monkeypatch):
     assert len(tabs._load()) == 1
     assert tabs._match("https://www.bookmyshow.com/explore/movies/") == "bookmyshow.com/explore/movies"
     assert tabs._match("https://www.google.com/search?q=x") == "google.com/search"
+
+
+def test_notch_has_battery_and_stops_drawing_when_closed():
+    from pathlib import Path
+    web = Path(__file__).resolve().parent.parent / "jarvis" / "web"
+    page, js, core = (web / "notch.html").read_text(), (web / "notch.js").read_text(), (web / "core.js").read_text()
+    assert 'id="bat"' in page and "setBattery" in js and "battery_percent" in js
+    assert "setPaused" in core and "big.setPaused(!open)" in js and "lite: true" in js

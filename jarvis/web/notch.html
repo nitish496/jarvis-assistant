@@ -48,12 +48,19 @@
 
   /* left: the core, with the state under it; small icons appear on hover */
   .side { width: 128px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
-  #big { width: 128px; height: 118px; }
+  #big { width: 128px; height: 108px; margin-top: 8px; }
   .word { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
   body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
   body.offline .word { color: #ff5b5b; }
   .corner { position: absolute; top: 0; left: -4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .15s; }
   .panel:hover .corner { opacity: 1; }
+  .bat { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; font: 600 10px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
+  .bat svg { width: 20px; height: 10px; }
+  .bat .shell-b { fill: none; stroke: currentColor; stroke-width: 1.2; }
+  .bat .fill { fill: currentColor; }
+  .bat.low { color: #ff6b6b; }
+  .bat.chg { color: #6be58f; }
+  .bat[hidden] { display: none; }
   .drop-veil { position: absolute; inset: 6px; display: none; align-items: center; justify-content: center; border: 1.5px dashed var(--acc); border-radius: 16px; background: rgba(4, 16, 24, .9); color: var(--acc); font: 700 11px var(--mono); letter-spacing: .14em; pointer-events: none; z-index: 5; }
   body.dragging .drop-veil { display: flex; }
 </style>
@@ -73,6 +80,7 @@
       </form>
     </div>
     <div class="side">
+      <div class="bat" id="bat" hidden title="Battery"><svg viewBox="0 0 22 10"><rect class="shell-b" x=".6" y=".6" width="17.4" height="8.8" rx="2.2"/><rect class="fill" id="batfill" x="2" y="2" width="14.6" height="6" rx="1"/><rect class="fill" x="19" y="3.4" width="2" height="3.2" rx=".8"/></svg><span id="batp">--</span><span id="batbolt" hidden>⚡</span></div>
       <canvas id="big" aria-hidden="true"></canvas>
       <div class="word" id="word">JARVIS</div>
       <div class="corner">

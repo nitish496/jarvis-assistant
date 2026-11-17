@@ -1,5 +1,5 @@
 /* The Jarvis core animation, shared by the dashboard and the notch. JarvisCore(canvas) -> {setState, push}. */
-window.JarvisCore = (cv) => {
+window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the notch); setPaused(true) stops drawing
     const g = cv.getContext("2d");
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const BARS = 96, bars = new Float32Array(BARS), seed = Array.from({ length: BARS }, (_, i) => Math.sin(i * 12.9898) * 43758.5453 % 1);
@@ -30,7 +30,11 @@ window.JarvisCore = (cv) => {
       const step = (Math.PI * 2) / segs;
       for (let i = 0; i < segs; i++) arc(r, rot + i * step + gap / 2, rot + (i + 1) * step - gap / 2, w, col);
     }
+    let paused = false, lastDraw = 0;
     function frame(now) {
+      if (paused) { setTimeout(() => requestAnimationFrame(frame), 400); return; }
+      if (opts.lite && now - lastDraw < (st === "idle" || st === "waiting_permission" ? 48 : 31)) { requestAnimationFrame(frame); return; }   // ~20 fps idle, ~30 busy
+      lastDraw = now;
       const dt = Math.min(.05, (now - t0) / 1000); t0 = now;
       const p = P[st] || P.idle, T = now / 1000;
       for (let i = 0; i < 3; i++) col[i] += (p.c[i] - col[i]) * Math.min(1, dt * 5);
@@ -166,6 +170,7 @@ window.JarvisCore = (cv) => {
     requestAnimationFrame(frame);
     if (still) setInterval(() => requestAnimationFrame(frame), 250);
     return {
+      setPaused(p) { paused = !!p; },
       setState(s) { if (s !== st) waves.push({ t: performance.now(), k: .9 }); st = s; if (s !== "speaking" && s !== "listening") target = 0; },
       push(v) { target = Math.max(0, Math.min(1, v)); lastLevel = performance.now(); },
     };

@@ -8,7 +8,8 @@
   const WORD = { idle: "ONLINE", listening: "LISTENING", thinking: "WORKING", speaking: "SPEAKING", waiting_permission: "YOUR OK?" };
   let ws = null, retry = 500, live = null, asks = new Map(), open = false;
 
-  const big = window.JarvisCore($("big"));
+  const big = window.JarvisCore($("big"), { lite: true });
+  big.setPaused(true);                                     // closed notch: draw nothing (CPU), until it opens
   const cores = [big];
 
   // ---------------------------------------------------------------- link
@@ -29,6 +30,7 @@
         (ev.transcript || []).slice(-30).forEach((t) => add(t.role, t.text, true));
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Say "Jarvis", or type here.</p>';
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
+        if (ev.stats) setBattery(ev.stats);
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
       case "transcript":
@@ -37,9 +39,22 @@
       case "permission":
         if (ev.status === "pending") asks.set(ev.id, ev); else asks.delete(ev.id);
         showAsk(); break;
-      case "level": cores.forEach((c) => c.push(ev.v || 0, ev.source)); break;
+      case "level": if (open) cores.forEach((c) => c.push(ev.v || 0, ev.source)); break;
+      case "stats": setBattery(ev); break;
       case "stop": cores.forEach((c) => c.push(0, "voice")); break;
     }
+  }
+
+  function setBattery(s) {
+    const el = $("bat"), pct = s.battery_percent;
+    if (pct == null) { el.hidden = true; return; }               // a desktop Mac has no battery
+    el.hidden = false;
+    $("batp").textContent = `${Math.round(pct)}%`;
+    $("batfill").setAttribute("width", String(Math.max(1, 14.6 * Math.min(100, pct) / 100)));
+    $("batbolt").hidden = !s.battery_charging;
+    el.classList.toggle("low", pct < 20 && !s.battery_charging);
+    el.classList.toggle("chg", !!s.battery_charging);
+    el.title = `Battery ${Math.round(pct)}%` + (s.battery_charging ? ", charging" : "");
   }
 
   // ---------------------------------------------------------------- state, chat, questions
@@ -157,6 +172,7 @@
   // the shell calls this when it opens or closes the panel
   window.notchOpen = (on) => {
     open = !!on; document.body.classList.toggle("open", open);
+    big.setPaused(!open);
     if (open) { setTimeout(() => { $("log").scrollTop = $("log").scrollHeight; }, 30); }
   };
   window.notchFocus = () => $("text").focus();
