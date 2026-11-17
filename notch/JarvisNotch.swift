@@ -48,6 +48,8 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var hold = false
     var speaking = false
     var closeTimer: Timer?
+    var pollTimer: Timer?
+    var wasInside = false
 
     override init() {
         screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main!
@@ -88,6 +90,10 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         ])
         panel.contentView = host
         panel.setFrame(frame(open: false), display: true)
+        // The menu-bar strip does not deliver mouse-enter events to a window, so watch the cursor itself
+        // (no permission needed). 20 times a second is free and feels instant.
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(pollTimer!, forMode: .common)
         panel.orderFrontRegardless()
         web.load(URLRequest(url: PAGE))
 
@@ -120,6 +126,14 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if on { panel.makeKey() } else { panel.resignKey() }
     }
 
+    func poll() {
+        let m = NSEvent.mouseLocation
+        let r = frame(open: isOpen).insetBy(dx: isOpen ? -10 : -2, dy: isOpen ? -10 : 0)
+        // the very top edge counts: the cursor stops at maxY and never goes above it
+        let inside = m.x >= r.minX && m.x <= r.maxX && m.y >= r.minY && m.y <= r.maxY + 1
+        if inside != wasInside { wasInside = inside; hover(inside) }
+    }
+
     func hover(_ inside: Bool) {
         hovering = inside
         if inside { setOpen(true) } else { closeSoon(after: 0.5) }
@@ -128,7 +142,13 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func closeSoon(after s: TimeInterval) {
         closeTimer?.invalidate()
         closeTimer = Timer.scheduledTimer(withTimeInterval: s, repeats: false) { [weak self] _ in
-            guard let n = self, !n.hovering, !n.typing, !n.hold, !n.speaking else { return }
+            guard let n = self else { return }
+            if n.hovering || n.typing || n.hold || n.speaking {
+                if ProcessInfo.processInfo.environment["JARVIS_NOTCH_DEBUG"] != nil {
+                    NSLog("notch stays open: hovering=%d typing=%d hold=%d speaking=%d", n.hovering, n.typing, n.hold, n.speaking)
+                }
+                return
+            }
             n.setOpen(false)
         }
     }
