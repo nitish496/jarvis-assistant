@@ -92,6 +92,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         ])
         panel.contentView = host
         panel.setFrame(frame(open: false), display: true)
+        panel.ignoresMouseEvents = true
         // The menu-bar strip does not deliver mouse-enter events to a window, so watch the cursor itself
         // (no permission needed). 20 times a second is free and feels instant.
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.poll() }
@@ -106,11 +107,18 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
 
+    // The window is always the open size; only the page's shell grows and shrinks inside it. Resizing the
+    // window itself reflowed the web view every frame, which is what made the close look chunky.
     func frame(open: Bool) -> NSRect {
-        let w = open ? max(openW, notchW + 2 * wing) : notchW          // closed: exactly the notch, so it hides in it
-        let h = open ? openH : barH
         let f = screen.frame
-        return NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h)
+        return NSRect(x: f.midX - openW / 2, y: f.maxY - openH, width: openW, height: openH)
+    }
+
+    // Where the cursor counts as "on the notch": the closed notch, or the whole open panel.
+    func hitRect() -> NSRect {
+        let f = screen.frame
+        if isOpen { return frame(open: true).insetBy(dx: -3, dy: -3) }
+        return NSRect(x: f.midX - notchW / 2 - 2, y: f.maxY - barH, width: notchW + 4, height: barH)
     }
 
     func setOpen(_ on: Bool) {
@@ -118,14 +126,9 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard on != isOpen else { return }
         if debug { NSLog("notch t=%.3f setOpen(%d)", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000), on ? 1 : 0) }
         isOpen = on
-        if !on { web.evaluateJavaScript("window.notchOpen(false)") }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = on ? 0.2 : 0.12
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(frame(open: on), display: true)
-        }, completionHandler: { [weak self] in
-            if on { self?.web.evaluateJavaScript("window.notchOpen(true)") }
-        })
+        // Closed, the window lets clicks through to the menu bar and apps under the notch.
+        panel.ignoresMouseEvents = !on
+        web.evaluateJavaScript("window.notchOpen(\(on ? "true" : "false"))")
         if on {
             // take focus, so the text box, Cmd+V and Cmd+C reach the page
             NSApp.activate(ignoringOtherApps: true)
@@ -138,7 +141,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let m = NSEvent.mouseLocation
         // a file being dragged across the top of the screen: open, so it can be dropped on the panel
         if NSEvent.pressedMouseButtons & 1 == 1, dragging(), !isOpen { setOpen(true) }
-        let r = frame(open: isOpen).insetBy(dx: isOpen ? -3 : -2, dy: isOpen ? -3 : 0)
+        let r = hitRect()
         // the very top edge counts: the cursor stops at maxY and never goes above it
         let inside = m.x >= r.minX && m.x <= r.maxX && m.y >= r.minY && m.y <= r.maxY + 1
         if inside != wasInside {

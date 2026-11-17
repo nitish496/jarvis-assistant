@@ -10,10 +10,17 @@
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; color: var(--ink);
     font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-user-select: none; cursor: default; }
   body[data-state="waiting_permission"] { --acc: #ffb24a; }
-  .shell { position: absolute; inset: 0; background: var(--bg); border-radius: 0 0 22px 22px; overflow: hidden; }
-  .panel { position: absolute; left: 0; right: 0; top: var(--bar); bottom: 0; display: none; padding: 2px 16px 12px;
+  /* The window never changes size: the shell grows and shrinks here, on the compositor, so it stays smooth. */
+  .shell { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: var(--notch); height: var(--bar);
+    background: var(--bg); border-radius: 0 0 12px 12px; overflow: hidden;
+    transition: width .26s cubic-bezier(.2, .8, .2, 1), height .26s cubic-bezier(.2, .8, .2, 1), border-radius .26s ease; }
+  body.open .shell { width: var(--open-w, 520px); height: var(--open-h, 178px); border-radius: 0 0 22px 22px; }
+  .panel { position: absolute; left: 0; right: 0; top: var(--bar); bottom: 0; display: flex; padding: 2px 16px 12px;
+    opacity: 0; visibility: hidden; transform: translateY(-4px); pointer-events: none;
+    transition: opacity .14s ease, transform .2s ease, visibility 0s .2s;
     gap: 14px; flex-direction: row-reverse; }
-  body.open .panel { display: flex; }
+  body.open .panel { opacity: 1; visibility: visible; transform: none; pointer-events: auto;
+    transition: opacity .2s ease .08s, transform .24s cubic-bezier(.2, .8, .2, 1) .04s, visibility 0s; }
 
   /* right: the conversation, newest at the bottom, older lines fade away */
   .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -48,13 +55,14 @@
 
   /* left: the core, with the state under it; small icons appear on hover */
   .side { width: 128px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
-  #big { width: 128px; height: 108px; margin-top: 8px; }
+  #big { width: 128px; height: 98px; margin-top: 22px; }
   .word { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
   body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
   body.offline .word { color: #ff5b5b; }
   .corner { position: absolute; top: 0; left: -4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .15s; }
   .panel:hover .corner { opacity: 1; }
-  .bat { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; font: 600 10px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
+  .bat { position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; font: 600 10px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
+  .side { padding-top: 0; }
   .bat svg { width: 20px; height: 10px; }
   .bat .shell-b { fill: none; stroke: currentColor; stroke-width: 1.2; }
   .bat .fill { fill: currentColor; }
