@@ -147,7 +147,7 @@ async def open_gmail(account: str = "") -> str:
     account = str(account or "").strip()
     email = account if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]+", account, re.I) else ""
     if account and not email:                         # a name: an address he told me to remember?
-        for fact in memory.facts():
+        for fact in memory.facts():                # every note, not only the ones for this request
             m = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", fact)
             if m and account.lower() in fact.lower():
                 email = m.group(0)

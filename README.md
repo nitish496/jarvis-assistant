@@ -81,6 +81,10 @@ ask for each permission again after a rebuild.
 
 `scripts/build_notch.sh` builds `notch/JarvisNotch.app`; Jarvis starts it on launch (`JARVIS_NOTCH=off` to skip). It hides inside the camera notch. Move the cursor onto the notch and it opens: the core animation on the left, the last few lines of chat on the right with one input row (type, mic to talk, arrow to send; allow or deny shows when Jarvis asks). The battery level (red when low, green with a bolt while charging) sits above the animation; the animation does not draw at all while the notch is closed and runs at a lower frame rate when idle, so the closed notch uses about 0.3% CPU. Stop, clipboard and dashboard are small icons that appear beside the animation on hover. Drop a file on it, or paste an image or a file (Cmd+V), and it is attached to your next message; hover a reply and press COPY; CLIPBOARD asks Jarvis about whatever you copied. It also opens by itself while Jarvis is speaking, and hides again after. Esc closes it.
 
+### Memory
+
+Jarvis keeps what it learns about you as structured notes (`memory.json`, version 2): each note has a kind (identity, preference, person, place, routine, project, other), when it was learned and last used. Only the notes that matter for what you just said come into each request, so it stays small as memory grows. Saying the same thing twice updates one note; a new "lives in ..." replaces the old one and keeps the old text as history. Notes nobody has needed for a year are let go; pinned notes stay ("pin that ..."). The old file is converted on first use, with a backup at `memory.json.v1.bak`.
+
 ### Tabs
 
 Every page Jarvis opens (search results, sites it types into, links you ask for) is remembered, and Jarvis closes those tabs after 20 minutes. Say "close the tabs" to close them at once. It never closes a tab it did not open.

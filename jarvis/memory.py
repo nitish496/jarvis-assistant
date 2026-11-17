@@ -1,39 +1,205 @@
-"""Lasting facts Jarvis has learned about the user. A small JSON list on this Mac only."""
+"""What Jarvis knows about the user, kept as small structured notes on this Mac.
+
+Each note has a kind (who he is, a preference, a person, a place, a routine, a project, other), when
+it was learned and last used, and how often it has been used. Notes are not all dumped into every
+request: context(query) picks the ones that matter for what he just said (plus the identity basics),
+so the prompt stays small as the memory grows.
+
+Storage: memory.json, version 2. The old format (a plain list of sentences) is converted on first
+read, and the old file is kept beside it as memory.json.v1.bak.
+Changes: a new note that says the same thing updates the old one instead of doubling it, and a note
+about the same subject ("lives in ...", "is from ...") replaces the old one, keeping the old text in
+its history.
+"""
 from __future__ import annotations
 
 import json
+import re
+import time
+import uuid
 
 from jarvis import config
 
-MAX_FACTS = 60
+MAX_NOTES = 200
+KEEP_DAYS = 365           # unused notes older than this are let go (pinned ones never)
+CONTEXT_LIMIT = 12
+KINDS = ("identity", "preference", "person", "place", "routine", "project", "other")
+_WORD = re.compile(r"[a-z0-9]+")
+_STOP = {"the", "a", "an", "is", "are", "was", "he", "his", "him", "has", "have", "to", "of", "and", "in", "on",
+         "for", "with", "that", "this", "it", "be", "at", "by", "or", "as", "from", "wants", "want", "likes", "like"}
+# Facts about one thing that can only have one current value: where he lives, where he studies, works.
+_SUBJECT = re.compile(r"\b(he )?(lives in|lives at|is from|stays in|based in|studies at|works at|works for)\b", re.I)
+_SMALL_TALK = re.compile(r"^(?:you|i) (?:asked|said|told me|greeted|wished)\b", re.I)
+_focus = ""               # what he is talking about right now (set by the brain each turn)
+
+# ---------------------------------------------------------------- storage
+
+def _tokens(text: str) -> set[str]:
+    return {w for w in _WORD.findall(text.lower()) if w not in _STOP and len(w) > 1}
 
 
-def facts() -> list[str]:
+def _similar(a: str, b: str) -> float:
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
+
+
+def _subject(text: str) -> str:
+    """The one-value-only relation this note states ("lives in"), or "" if it states none."""
+    m = _SUBJECT.search(text)
+    return m.group(2).lower() if m else ""
+
+
+def _load() -> list[dict]:
     try:
         d = json.loads(config.MEMORY_FILE.read_text())
-        return [str(f) for f in d if str(f).strip()] if isinstance(d, list) else []
     except Exception:
         return []
+    if isinstance(d, dict) and isinstance(d.get("notes"), list):
+        return [n for n in d["notes"] if isinstance(n, dict) and str(n.get("text", "")).strip()]
+    if isinstance(d, list):                                  # version 1: a plain list of sentences
+        now = time.time()
+        notes = [_note(str(f), now=now) for f in d if str(f).strip()]
+        try:
+            bak = config.MEMORY_FILE.with_name(config.MEMORY_FILE.name + ".v1.bak")
+            if not bak.exists():
+                bak.write_text(config.MEMORY_FILE.read_text())
+        except OSError:
+            pass
+        _write(notes)
+        return notes
+    return []
 
 
-def _save(items: list[str]) -> None:
-    config.save_text(config.MEMORY_FILE, json.dumps(items[-MAX_FACTS:], indent=1))
+def _write(notes: list[dict]) -> None:
+    config.save_text(config.MEMORY_FILE, json.dumps({"version": 2, "notes": notes[-MAX_NOTES:]}, indent=1))
 
 
-def add(fact: str) -> bool:
+def _note(text: str, kind: str = "", now: float | None = None, source: str = "said") -> dict:
+    t = now or time.time()
+    return {"id": uuid.uuid4().hex[:8], "text": " ".join(text.split()), "kind": kind if kind in KINDS else _guess_kind(text),
+            "created": t, "updated": t, "used": 0, "last_used": 0, "source": source, "pinned": False, "history": []}
+
+
+def _guess_kind(text: str) -> str:
+    t = text.lower()
+    if re.search(r"\b(name is|is a (university |college )?student|studies|age|years old|born|from|lives)\b", t):
+        return "identity"
+    if re.search(r"\b(likes|loves|hates|prefers|wants|dislikes|favourite|favorite|enjoys)\b", t):
+        return "preference"
+    if re.search(r"\b(mom|dad|brother|sister|friend|boss|teacher|manager|wife|husband|cousin)\b", t):
+        return "person"
+    if re.search(r"\b(every|each|usually|always|routine|daily|weekly|each morning|at night)\b", t):
+        return "routine"
+    if re.search(r"\b(project|building|working on|startup|channel)\b", t):
+        return "project"
+    return "other"
+
+
+# ---------------------------------------------------------------- the public API (same names as before)
+
+def facts() -> list[str]:
+    """Every note's text, most important first. Kept for the older callers."""
+    return [n["text"] for n in sorted(_load(), key=_rank, reverse=True)]
+
+
+def add(fact: str, kind: str = "") -> bool:
+    """Learn a note. Returns False when it was already known (it refreshes the old one)."""
     fact = " ".join(str(fact).split())
-    items = facts()
-    if not fact or fact.lower() in (f.lower() for f in items):
+    if not fact or _SMALL_TALK.match(fact):   # "You asked how I am" is not a fact about him
         return False
-    _save(items + [fact])
+    notes = _load()
+    now = time.time()
+    for n in notes:                                          # the same thing said again
+        if n["text"].lower() == fact.lower() or _similar(n["text"], fact) >= 0.75:
+            n["updated"] = now
+            _write(notes)
+            return False
+    subj = _subject(fact)
+    if subj:                                                 # the same subject, newer wording: replace
+        for n in notes:
+            if _subject(n["text"]) == subj and not n.get("pinned"):
+                n.setdefault("history", []).append({"text": n["text"], "until": now})
+                n.update(text=fact, updated=now, source="said")
+                _write(notes)
+                return True
+    notes.append(_note(fact, kind or _guess_kind(fact), now=now))
+    _write(notes)
     return True
 
 
 def forget(text: str) -> list[str]:
-    """Remove every fact containing text. Returns what was removed."""
+    """Remove every note whose text contains this text (or whose id is this id). Returns what went."""
     t = str(text).lower().strip()
-    items = facts()
-    gone = [f for f in items if t and t in f.lower()]
+    notes = _load()
+    gone = [n for n in notes if t and (t in n["text"].lower() or t == n["id"])]
     if gone:
-        _save([f for f in items if f not in gone])
-    return gone
+        _write([n for n in notes if n not in gone])
+    return [n["text"] for n in gone]
+
+
+def pin(text: str) -> bool:
+    """Never let this note go and always include it."""
+    notes = _load()
+    hit = next((n for n in notes if str(text).lower().strip() in n["text"].lower()), None)
+    if not hit:
+        return False
+    hit["pinned"] = True
+    _write(notes)
+    return True
+
+
+def focus(text: str) -> None:
+    """Tell the memory what he is talking about now, so the right notes come up."""
+    global _focus
+    _focus = str(text or "")
+
+
+def _rank(n: dict) -> float:
+    age_days = max(0.0, (time.time() - n.get("updated", 0)) / 86400)
+    recency = 1.0 / (1.0 + age_days / 30)
+    return (100 if n.get("pinned") else 0) + (5 if n.get("kind") == "identity" else 0) + 2 * recency + min(n.get("used", 0), 20) * .1
+
+
+def context(query: str = "", limit: int = CONTEXT_LIMIT) -> list[str]:
+    """The notes that matter for this request: pinned and identity basics, then what the words match,
+    then the most recently used or updated. Bumps their use counts."""
+    notes = _load()
+    q = _tokens(query or _focus)
+    scored = []
+    for n in notes:
+        overlap = len(q & _tokens(n["text"])) if q else 0
+        scored.append((_rank(n) + overlap * 8, n))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    picked = [n for _, n in scored[:limit]]
+    now = time.time()
+    for n in picked:
+        n["used"] = n.get("used", 0) + 1
+        n["last_used"] = now
+    if picked:
+        _write(notes)
+    return [n["text"] for n in picked]
+
+
+def prune() -> int:
+    """Let go of notes nobody has needed for a long time. Pinned notes stay. Returns how many went."""
+    notes = _load()
+    cutoff = time.time() - KEEP_DAYS * 86400
+    keep = [n for n in notes if n.get("pinned") or max(n.get("last_used", 0), n.get("updated", 0)) >= cutoff]
+    if len(keep) != len(notes):
+        _write(keep)
+    return len(notes) - len(keep)
+
+
+def grouped() -> str:
+    notes = _load()
+    if not notes:
+        return "Nothing saved yet."
+    lines = []
+    for kind in KINDS:
+        items = [n["text"] for n in notes if n.get("kind") == kind]
+        if items:
+            lines.append(f"{kind.capitalize()}:")
+            lines += [f"- {t}" for t in items]
+    return "\n".join(lines)

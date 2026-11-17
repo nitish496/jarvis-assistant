@@ -1,0 +1,64 @@
+"""The structured memory: old files convert, repeats merge, a new fact on the same subject replaces the old."""
+import json
+import time
+
+import pytest
+
+from jarvis import config, memory
+
+
+@pytest.fixture
+def mem(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "MEMORY_FILE", tmp_path / "memory.json")
+    memory._focus = ""
+    return tmp_path / "memory.json"
+
+
+def test_old_list_file_is_converted_and_backed_up(mem):
+    mem.write_text(json.dumps(["His name is Alex.", "He likes tea."]))
+    assert memory.facts() == ["His name is Alex.", "He likes tea."] or set(memory.facts()) == {"His name is Alex.", "He likes tea."}
+    assert json.loads(mem.read_text())["version"] == 2
+    assert mem.with_name("memory.json.v1.bak").exists()
+    kinds = {n["text"]: n["kind"] for n in memory._load()}
+    assert kinds["His name is Alex."] == "identity" and kinds["He likes tea."] == "preference"
+
+
+def test_same_thing_twice_is_one_note(mem):
+    assert memory.add("He likes tea.") is True
+    assert memory.add("he likes tea") is False
+    assert len(memory._load()) == 1
+
+
+def test_newer_fact_on_same_subject_replaces_and_keeps_history(mem):
+    memory.add("He lives in Hyderabad.")
+    assert memory.add("He lives in Warangal.") is True
+    notes = memory._load()
+    assert [n["text"] for n in notes] == ["He lives in Warangal."]
+    assert notes[0]["history"][0]["text"] == "He lives in Hyderabad."
+
+
+def test_pinned_note_is_never_replaced(mem):
+    memory.add("He lives in Hyderabad.")
+    memory.pin("Hyderabad")
+    memory.add("He lives in Warangal.")
+    assert "He lives in Hyderabad." in [n["text"] for n in memory._load()]
+
+
+def test_context_picks_what_matters_now(mem):
+    memory.add("He is a university student.")
+    memory.add("His Mail app has two accounts: Google and iCloud.")
+    memory.add("His mom is called Lakshmi.")
+    memory.add("He likes cricket.")
+    got = memory.context("call my mom tonight")
+    assert "His mom is called Lakshmi." in got
+    assert "He is a university student." in got                # identity is always there
+
+
+def test_forget_and_prune(mem):
+    memory.add("He likes tea.")
+    memory.add("He is building a Jarvis app.")
+    assert memory.forget("tea") == ["He likes tea."]
+    notes = memory._load()
+    notes[0]["last_used"] = notes[0]["updated"] = time.time() - 400 * 86400
+    memory._write(notes)
+    assert memory.prune() == 1 and memory.facts() == []

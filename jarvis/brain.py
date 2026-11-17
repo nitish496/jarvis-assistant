@@ -109,7 +109,7 @@ def system_prompt() -> str:
     if sk:
         out += ("\nSkills (written methods). When a request matches one, call use_skill with its name first, then "
                 "follow it:\n" + sk + "\n")
-    facts = memory.facts()
+    facts = memory.context()                 # the notes that matter for what he just said
     if facts:
         out += ("\nWhat you know about the user (use it, do not recite it; address him as sir, never by name):\n"
                 + "\n".join(f"- {f}" for f in facts) + "\n")
@@ -517,6 +517,8 @@ class Brain:
                     m["content"] = MORNING_NOTE
 
     async def _chat(self, text: str) -> None:
+        from jarvis import memory
+        memory.focus(text)                  # the notes about what he is saying now come up first
         start = len(self.history)
         self._safe_len = start
         self._parts, self._said = [], ""

@@ -289,7 +289,7 @@ class OllamaBrain(Honest, Brain):
         import datetime
 
         from . import memory
-        facts = memory.facts()
+        facts = memory.context()
         out = f"It is {datetime.datetime.now().strftime('%A %d %B %Y, %H:%M')}."
         if facts:
             out += " What you know about him: " + " ".join(facts[:8])

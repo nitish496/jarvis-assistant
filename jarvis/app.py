@@ -183,6 +183,11 @@ class JarvisApp:
         from jarvis import mailwatch
         self._mailwatch = asyncio.create_task(mailwatch.run(hub))      # new mail that needs him is spoken
         self._start_notch()
+        from jarvis import memory
+        try:
+            memory.prune()                              # let go of notes nobody has needed for a year
+        except Exception as e:  # noqa: BLE001
+            log.error("memory prune: %r", e)
         from jarvis import tabs
         self._tabs = asyncio.create_task(tabs.sweep_forever())   # close the tabs Jarvis opened
         from jarvis import away

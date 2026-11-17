@@ -337,8 +337,8 @@ def test_small_files_are_saved_whole(tmp_path, monkeypatch):
     from jarvis import config, memory
     f = tmp_path / "memory.json"
     monkeypatch.setattr(config, "MEMORY_FILE", f)
-    memory._save(["one fact"])
-    assert memory.facts() == ["one fact"] and not (tmp_path / "memory.json.tmp").exists()
+    memory.add("He likes tea.")
+    assert memory.facts() == ["He likes tea."] and not (tmp_path / "memory.json.tmp").exists()
 
 
 def test_briefing_card_rows_match_the_gathered_day():

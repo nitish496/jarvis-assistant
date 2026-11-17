@@ -82,7 +82,7 @@ class TunedBrain(Honest, OpenAIBrain):
 
     def _system(self) -> str:
         # Exactly the shape it was trained on.
-        facts = memory.facts()
+        facts = memory.context()
         out = LOCAL_PROMPT + f"\nIt is {datetime.datetime.now().strftime('%A %d %B %Y, %H:%M')}."
         if facts:
             out += " What you know about him: " + " ".join(facts[:8])
@@ -183,7 +183,7 @@ class MixBrain(OllamaBrain):
         tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
                                                    "parameters": t["input_schema"]}}
                  for t in pick_tools(ask, self._params())]
-        facts = memory.facts()
+        facts = memory.context()
         system = LOCAL_PROMPT + f"\nIt is {datetime.datetime.now().strftime('%A %d %B %Y, %H:%M')}."
         if facts:
             system += " What you know about him: " + " ".join(facts[:8])
