@@ -57,12 +57,14 @@
     const log = $("log"); const empty = log.querySelector(".empty"); if (empty) empty.remove();
     const mine = role === "user";
     if (!mine && live) {                                   // a streaming reply grows in place
-      live.textContent = text;
+      live.querySelector(".body").textContent = text;
       if (final) { live.classList.remove("live"); live = null; }
     } else {
       const d = document.createElement("div");
       d.className = `msg ${mine ? "you" : "jarvis"}${final ? "" : " live"}`;
-      d.textContent = text;
+      d.innerHTML = `<button class="copy" type="button" title="Copy">COPY</button><span class="body"></span>`;
+      d.querySelector(".body").textContent = text;
+      d.querySelector(".copy").onclick = (e) => copyText(d.querySelector(".body").textContent, e.target);
       log.appendChild(d); if (!mine && !final) live = d;
       while (log.children.length > 40) log.firstChild.remove();
     }
@@ -77,11 +79,63 @@
   $("yes").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: true });
   $("no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
 
+  // ---------------------------------------------------------------- files: drop, paste, chips
+  const attached = [];
+  function drawChips() {
+    const box = $("chips"); box.innerHTML = "";
+    attached.forEach((p, i) => {
+      const name = p.replace(/\/$/, "").split("/").pop().replace(/^\d{10}_/, "");
+      const c = document.createElement("span"); c.className = "chip"; c.title = p;
+      c.innerHTML = `<b>FILE</b><i></i><button type="button" aria-label="Remove">×</button>`;
+      c.querySelector("i").textContent = name;
+      c.querySelector("button").onclick = () => { attached.splice(i, 1); drawChips(); };
+      box.appendChild(c);
+    });
+  }
+  async function upload(files) {
+    if (!files || !files.length) return;
+    const fd = new FormData(); [...files].forEach((f) => fd.append("file", f, f.name || "pasted.png"));
+    try {
+      const r = await fetch("/api/upload", { method: "POST", body: fd });
+      (await r.json()).paths?.forEach((p) => { if (!attached.includes(p)) attached.push(p); });
+      drawChips(); native({ hold: true }); $("text").focus();
+    } catch (e) { console.error(e); }
+  }
+  // drag a file anywhere over the notch; the veil shows while it is over the shell
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); native({ hold: true }); });
+  window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => {
+    e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+    upload(e.dataTransfer.files);
+  });
+  // paste: an image or a file from the clipboard is attached; text goes in the box as usual
+  window.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); upload(files); }
+  });
+  // send with the attachments: the same message format the dashboard uses
+  function sendWithFiles(text) {
+    const paths = attached.splice(0);
+    drawChips();
+    const body = text || (paths.length ? "Take a look at what I attached." : "");
+    if (!body) return;
+    send({ type: "command", text: paths.length ? body + "\n[Attached: " + paths.join(", ") + "]" : body });
+  }
+
+  // copy a reply: the button shows on hover, copies the words only
+  function copyText(text, el) {
+    const done = () => { if (el) { el.textContent = "COPIED"; setTimeout(() => (el.textContent = "COPY"), 1200); } };
+    navigator.clipboard?.writeText(text).then(done, () => {});
+  }
+
   // ---------------------------------------------------------------- typing and buttons
   $("say").onsubmit = (e) => {
     e.preventDefault();
-    const text = $("text").value.trim(); if (!text) return;
-    send({ type: "command", text }); $("text").value = ""; typingNow();
+    const text = $("text").value.trim();
+    if (!text && !attached.length) return;
+    sendWithFiles(text); $("text").value = ""; typingNow();
   };
   const typingNow = () => native({ typing: document.activeElement === $("text") && $("text").value.length > 0 });
   $("text").addEventListener("input", typingNow);
@@ -92,6 +146,13 @@
   $("talk").onpointerdown = () => ptt(true);
   window.addEventListener("pointerup", () => ptt(false));
   $("stop").onclick = () => send({ type: "stop" });
+  // ask about whatever is on the clipboard (text, or a file list), in one press
+  $("clip").onclick = async () => {
+    let text = "";
+    try { text = await navigator.clipboard.readText(); } catch (e) { /* no permission: fall back to the box */ }
+    if (!text.trim()) { $("text").focus(); return; }
+    send({ type: "command", text: "Here is what I copied, look at it and tell me what matters: " + text.slice(0, 4000) });
+  };
   $("dash").onclick = () => native({ dashboard: true });
 
   // the shell calls this when it opens or closes the panel

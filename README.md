@@ -79,7 +79,7 @@ ask for each permission again after a rebuild.
 
 ### Jarvis in the notch
 
-`scripts/build_notch.sh` builds `notch/JarvisNotch.app`; Jarvis starts it on launch (`JARVIS_NOTCH=off` to skip). It hides inside the camera notch. Move the cursor onto the notch and it opens: the core animation on the left, the chat on the right (type, allow or deny, hold to talk, stop, open the dashboard). It also opens by itself while Jarvis is speaking, and hides again after. Esc closes it.
+`scripts/build_notch.sh` builds `notch/JarvisNotch.app`; Jarvis starts it on launch (`JARVIS_NOTCH=off` to skip). It hides inside the camera notch. Move the cursor onto the notch and it opens: the core animation on the left, the chat on the right (type, allow or deny, hold to talk, stop, open the dashboard). Drop a file on it, or paste an image or a file (Cmd+V), and it is attached to your next message; hover a reply and press COPY; CLIPBOARD asks Jarvis about whatever you copied. It also opens by itself while Jarvis is speaking, and hides again after. Esc closes it.
 
 ### Talking without saying "Jarvis" every time, and Telugu
 

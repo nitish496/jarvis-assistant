@@ -128,10 +128,16 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func poll() {
         let m = NSEvent.mouseLocation
+        // a file being dragged across the top of the screen: open, so it can be dropped on the panel
+        if NSEvent.pressedMouseButtons & 1 == 1, dragging(), !isOpen { setOpen(true) }
         let r = frame(open: isOpen).insetBy(dx: isOpen ? -10 : -2, dy: isOpen ? -10 : 0)
         // the very top edge counts: the cursor stops at maxY and never goes above it
         let inside = m.x >= r.minX && m.x <= r.maxX && m.y >= r.minY && m.y <= r.maxY + 1
         if inside != wasInside { wasInside = inside; hover(inside) }
+    }
+
+    func dragging() -> Bool {
+        NSPasteboard(name: .drag).types?.contains(.fileURL) ?? false
     }
 
     func hover(_ inside: Bool) {

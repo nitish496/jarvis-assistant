@@ -46,6 +46,17 @@
   .ask.on { display: flex; }
   .ask span { flex: 1; min-width: 0; }
   .ask button { background: #2a1d08; color: #ffd18a; border: 1px solid #ffb24a66; border-radius: 7px; padding: 3px 9px; font: 600 11px var(--mono); cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .chips:empty { display: none; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; background: #0b1720; border: 1px solid var(--line); border-radius: 8px; padding: 3px 7px; font-size: 11px; max-width: 220px; }
+  .chip b { font: 700 9px var(--mono); color: var(--acc); letter-spacing: .1em; }
+  .chip i { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 0 0 0 2px; font-size: 13px; }
+  .msg .copy { display: none; float: right; margin: 1px 0 0 8px; background: none; border: 0; color: var(--dim); font: 600 9px var(--mono); letter-spacing: .1em; cursor: pointer; }
+  .msg:hover .copy { display: inline; }
+  .drop-veil { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; border: 2px dashed var(--acc); border-radius: 22px; background: rgba(4, 16, 24, .85); color: var(--acc); font: 700 12px var(--mono); letter-spacing: .14em; pointer-events: none; z-index: 5; }
+  body.dragging .drop-veil { display: flex; }
+  .tools button.wide { min-width: 0; }
   form { display: flex; gap: 6px; margin-top: 8px; }
   input { flex: 1; min-width: 0; background: #0b1720; border: 1px solid var(--line); border-radius: 18px; color: var(--ink);
     padding: 8px 13px; font: 13px -apple-system, sans-serif; outline: none; -webkit-user-select: text; }
@@ -59,7 +70,8 @@
 </style>
 </head>
 <body data-state="idle" class="offline">
-<div class="shell">
+<div class="shell" id="shell">
+  <div class="drop-veil">DROP TO ATTACH</div>
   <div class="wings">
     <div class="wing left"><i class="dot"></i><span class="word" id="word">JARVIS</span></div>
     <div class="gap"></div>
@@ -68,12 +80,13 @@
   <div class="panel">
     <div class="chat">
       <div class="log" id="log"><p class="empty">Say "Jarvis", or type here.</p></div>
+      <div class="chips" id="chips"></div>
       <div class="ask" id="ask"><span id="ask-t"></span><button id="yes">ALLOW</button><button id="no">DENY</button></div>
-      <form id="say" autocomplete="off"><input id="text" placeholder="Ask Jarvis" aria-label="Message"><button class="send" type="submit">SEND</button></form>
+      <form id="say" autocomplete="off"><input id="text" placeholder="Ask Jarvis, or drop / paste a file" aria-label="Message"><button class="send" type="submit">SEND</button></form>
     </div>
     <div class="side">
       <canvas id="big" aria-hidden="true"></canvas>
-      <div class="tools"><button id="talk" title="Hold to talk">HOLD TO TALK</button><button id="stop">STOP</button><button id="dash">DASHBOARD</button></div>
+      <div class="tools"><button id="talk" title="Hold to talk">HOLD TO TALK</button><button id="clip" title="Ask Jarvis about what is on the clipboard">CLIPBOARD</button><button id="stop">STOP</button><button id="dash">DASHBOARD</button></div>
     </div>
   </div>
 </div>
