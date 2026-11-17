@@ -190,6 +190,8 @@ class JarvisApp:
             log.error("memory prune: %r", e)
         from jarvis import tabs
         self._tabs = asyncio.create_task(tabs.sweep_forever())   # close the tabs Jarvis opened
+        from jarvis import reminders
+        self._reminders = asyncio.create_task(reminders.run(hub))   # speak reminders when they are due
         from jarvis import away
         self._away = asyncio.create_task(away.run(hub))                # away mode: draft replies, hold them
         await self._stop_async.wait()

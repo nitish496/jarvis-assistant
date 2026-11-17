@@ -454,3 +454,37 @@ def test_notch_has_battery_and_stops_drawing_when_closed():
     page, js, core = (web / "notch.html").read_text(), (web / "notch.js").read_text(), (web / "core.js").read_text()
     assert 'id="bat"' in page and "setBattery" in js and "battery_percent" in js
     assert "setPaused" in core and "big.setPaused(!open)" in js and "lite: true" in js
+
+
+def test_reminders_are_spoken_when_due(tmp_path, monkeypatch):
+    import datetime as dt
+    from jarvis import reminders
+    monkeypatch.setattr(reminders, "FILE", tmp_path / "reminders.json")
+    reminders.add("Call mom", dt.datetime.now() - dt.timedelta(minutes=1))
+    reminders.add("Later", dt.datetime.now() + dt.timedelta(hours=2))
+    assert [x["title"] for x in reminders.due()] == ["Call mom"]
+    reminders.mark_done([x["id"] for x in reminders.due()])
+    assert reminders.due() == [] and "Later" in reminders.pending_text()
+
+
+def test_dashboard_command_goes_to_the_dashboard(monkeypatch):
+    import asyncio
+    from jarvis.tools import apps
+    calls = []
+    async def fake_sh(cmd, timeout=10):
+        calls.append(cmd); return 0, ""
+    monkeypatch.setattr(apps.registry, "sh", fake_sh)
+    assert asyncio.run(apps.open_app("the dashboard")) == "Opened my dashboard."
+    assert calls[0][-1].endswith(":8765/")
+
+
+def test_gmail_tabs_are_recorded_for_closing(tmp_path, monkeypatch):
+    import asyncio
+    from jarvis import tabs
+    from jarvis.tools import mail
+    monkeypatch.setattr(tabs, "FILE", tmp_path / "tabs.json")
+    async def fake_sh(cmd, timeout=10):
+        return 0, ""
+    monkeypatch.setattr(mail.registry, "sh", fake_sh)
+    asyncio.run(mail.open_gmail("nobody@example.com"))
+    assert any("mail.google.com" in x["url"] for x in tabs._load())

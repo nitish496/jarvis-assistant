@@ -153,13 +153,16 @@ async def open_gmail(account: str = "") -> str:
                 email = m.group(0)
                 break
     if email:
-        await registry.sh(["open", "https://mail.google.com/mail/u/?authuser=" + email])
+        from jarvis.tabs import open_page
+        await open_page("https://mail.google.com/mail/u/?authuser=" + email)
         return f"Opened Gmail on {email}."
     if not account:
-        await registry.sh(["open", "https://mail.google.com/mail/"])
+        from jarvis.tabs import open_page
+        await open_page("https://mail.google.com/mail/")
         return "Opened Gmail in the browser."
     # Only a name is known: open Google's account chooser and pick the row with that name on it.
-    await registry.sh(["open", "https://accounts.google.com/AccountChooser?continue=https://mail.google.com/mail/"])
+    from jarvis.tabs import open_page
+    await open_page("https://accounts.google.com/AccountChooser?continue=https://mail.google.com/mail/")
     for wait in (3.0, 2.5):
         await asyncio.sleep(wait)
         hit = await screen.find_text(account)

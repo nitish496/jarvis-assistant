@@ -146,6 +146,9 @@ async def add_reminder(title: str, due: str = "") -> str:
     code, out = await registry.osa(script, timeout=30)
     if code != 0:
         raise _fail("Reminders", out)
+    if due:
+        from jarvis import reminders
+        reminders.add(title, _parse(due))              # Jarvis also speaks it at that time
     return "Reminder set" + (f" for {_parse(due).strftime('%A %d %B at %H:%M')}." if due else ".")
 
 

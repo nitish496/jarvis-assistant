@@ -50,6 +50,12 @@ def _match_app(name: str) -> Optional[str]:
 
 
 async def open_app(name: str) -> str:
+    if re.search(r"\bdashboard\b", name, re.I):             # Jarvis's own window, not a guessed app
+        from jarvis import config
+        code, out = await registry.sh(["open", f"http://127.0.0.1:{config.PORT}/"])
+        if code != 0:
+            raise ToolError(f"Could not open the dashboard: {out}")
+        return "Opened my dashboard."
     app = _match_app(name)
     if not app:
         raise ToolError(f"I could not find an app called {name}.")
