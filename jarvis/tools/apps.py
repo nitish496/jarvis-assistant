@@ -83,9 +83,8 @@ async def open_website(url: str) -> str:
         url = "https://" + url
     if not re.match(r"^https?://", url, re.I):
         raise ToolError("Only http and https addresses can be opened.")
-    code, out = await registry.sh(["open", url])
-    if code != 0:
-        raise ToolError(f"Could not open the site: {out}")
+    from jarvis.tabs import open_page
+    await open_page(url)
     return f"Opened {url}."
 
 

@@ -81,6 +81,10 @@ ask for each permission again after a rebuild.
 
 `scripts/build_notch.sh` builds `notch/JarvisNotch.app`; Jarvis starts it on launch (`JARVIS_NOTCH=off` to skip). It hides inside the camera notch. Move the cursor onto the notch and it opens: the core animation on the left, the chat on the right (type, allow or deny, hold to talk, stop, open the dashboard). Drop a file on it, or paste an image or a file (Cmd+V), and it is attached to your next message; hover a reply and press COPY; CLIPBOARD asks Jarvis about whatever you copied. It also opens by itself while Jarvis is speaking, and hides again after. Esc closes it.
 
+### Tabs
+
+Every page Jarvis opens (search results, sites it types into, links you ask for) is remembered, and Jarvis closes those tabs after 20 minutes. Say "close the tabs" to close them at once. It never closes a tab it did not open.
+
 ### Talking without saying "Jarvis" every time, and Telugu
 
 - **Conversation mode** (on by default): after Jarvis answers you by voice, you can keep talking for 25 seconds without his name. It starts a moment after he stops talking, ignores his own voice coming back through the mic and anything Whisper is unsure of, and ends when you say "thanks", "that's all" or "never mind". Say "conversation mode off" (or "on") to switch it. Music playing turns it off for that moment.

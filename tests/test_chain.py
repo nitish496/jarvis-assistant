@@ -436,3 +436,13 @@ def test_notch_page_exists_and_shares_the_core():
     assert 'src="core.js"' in page and 'src="notch.js"' in page and "row-reverse" in page
     assert 'src="core.js"' in (web / "index.html").read_text()
     assert "window.JarvisCore" in (web / "core.js").read_text()
+
+
+def test_tabs_are_recorded_and_matched(tmp_path, monkeypatch):
+    from jarvis import tabs
+    monkeypatch.setattr(tabs, "FILE", tmp_path / "tabs.json")
+    tabs.record("https://www.google.com/search?q=miraj")
+    tabs.record("https://www.google.com/search?q=miraj")          # not twice
+    assert len(tabs._load()) == 1
+    assert tabs._match("https://www.bookmyshow.com/explore/movies/") == "bookmyshow.com/explore/movies"
+    assert tabs._match("https://www.google.com/search?q=x") == "google.com/search"

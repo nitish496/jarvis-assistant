@@ -1,0 +1,122 @@
+"""Tabs Jarvis opened, so Jarvis can close them again.
+
+Every page Jarvis opens (search results, a site it types into, a link he asked for) is written down
+with its address and time. Tabs are closed after TAB_TTL minutes, or at once when he says "close the
+tabs". Only tabs whose address Jarvis itself recorded are ever closed; his own tabs are left alone.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+from jarvis import config
+from jarvis.tools import registry
+from jarvis.tools.registry import Tool, ToolError, aq, register, schema
+
+FILE = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "tabs.json"
+TAB_TTL = 20 * 60          # seconds a tab Jarvis opened may stay
+SWEEP_EVERY = 120
+
+
+def _load() -> list[dict]:
+    try:
+        d = json.loads(FILE.read_text())
+        return d if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def _save(items: list[dict]) -> None:
+    config.save_text(FILE, json.dumps(items[-200:]))
+
+
+def record(url: str) -> None:
+    """Remember a page Jarvis opened."""
+    items = [x for x in _load() if x.get("url") != url]
+    items.append({"url": url, "at": time.time()})
+    _save(items)
+
+
+async def open_page(url: str) -> None:
+    """Open a page in the browser and remember it. Use this instead of `open` directly."""
+    code, out = await registry.sh(["open", url])
+    if code != 0:
+        raise ToolError(f"Could not open the browser: {out}")
+    record(url)
+
+
+def _match(url: str) -> str:
+    """The part of an address that identifies its tab: host and path, no query."""
+    p = urlparse(url)
+    return (p.netloc.lower().removeprefix("www.") + p.path.rstrip("/")).strip("/")
+
+
+async def close_recorded(older_than: float = 0.0) -> int:
+    """Close the Safari and Chrome tabs whose address Jarvis recorded. Returns how many closed."""
+    items = _load()
+    now = time.time()
+    due = [x for x in items if now - x.get("at", 0) >= older_than]
+    if not due:
+        return 0
+    keys = sorted({_match(x["url"]) for x in due if _match(x["url"])})
+    closed = 0
+    for app in ("Safari", "Google Chrome"):
+        code, _ = await registry.sh(["pgrep", "-x", app.split()[-1]], 5)
+        if code != 0:
+            continue
+        conds = " or ".join(f"tabURL contains {aq(k)}" for k in keys)
+        script = f'''
+tell application "{app}"
+    set n to 0
+    repeat with w in windows
+        set i to (count of tabs of w)
+        repeat while i >= 1
+            set tabURL to ""
+            try
+                set tabURL to URL of tab i of w
+            end try
+            if tabURL is not "" and ({conds}) then
+                close tab i of w
+                set n to n + 1
+            end if
+            set i to i - 1
+        end repeat
+    end repeat
+    return n
+end tell'''
+        code, out = await registry.osa(script, timeout=30)
+        if code == 0 and out.strip().isdigit():
+            closed += int(out.strip())
+    _save([x for x in items if x not in due])
+    return closed
+
+
+async def sweep_forever() -> None:
+    """Background: close Jarvis's own tabs once they are older than TAB_TTL."""
+    await asyncio.sleep(90)
+    while True:
+        try:
+            if _load():
+                await close_recorded(older_than=TAB_TTL)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            print(f"[tabs] sweep error: {e!r}")
+        await asyncio.sleep(SWEEP_EVERY)
+
+
+async def close_tabs() -> str:
+    n = await close_recorded(0.0)
+    left = len(_load())
+    if n == 0 and left == 0:
+        return "There are no tabs of mine open."
+    return f"Closed {n} tab{'s' if n != 1 else ''} I opened." + (
+        "" if n else " Some were already closed by you; nothing else was touched.")
+
+
+register(Tool("close_tabs", "Close the browser tabs Jarvis opened (search results, sites, links he asked for). "
+              "Never closes his own tabs.", schema({}, []), "Web", 1, close_tabs, lambda i: "Closing my tabs"))

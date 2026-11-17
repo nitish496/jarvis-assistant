@@ -48,9 +48,8 @@ async def open_web_search(query: str) -> str:
     if not query.strip():
         raise ToolError("What should I search for?")
     url = "https://www.google.com/search?q=" + urllib.parse.quote_plus(query)
-    code, out = await registry.sh(["open", url])
-    if code != 0:
-        raise ToolError(f"Could not open the browser: {out}")
+    from jarvis.tabs import open_page
+    await open_page(url)
     return f"Opened a search for {query}."
 
 
@@ -108,15 +107,13 @@ async def ask_site(site: str, text: str) -> str:
     key = site.lower().strip().replace("chat gpt", "chatgpt").replace(" ", "")
     q = urllib.parse.quote(text)
     if key in ASK_SITES:
-        code, out = await registry.sh(["open", ASK_SITES[key].format(q=q)])
-        if code != 0:
-            raise ToolError(f"Could not open the browser: {out}")
+        from jarvis.tabs import open_page
+        await open_page(ASK_SITES[key].format(q=q))
         return (f"Opened {site} with that typed in. It normally sends itself; if look_at_screen shows it still "
                 "sitting in the box, wait two seconds and press return.")
     if key in TYPE_SITES:
-        code, out = await registry.sh(["open", TYPE_SITES[key]])
-        if code != 0:
-            raise ToolError(f"Could not open the browser: {out}")
+        from jarvis.tabs import open_page
+        await open_page(TYPE_SITES[key])
         await asyncio.sleep(4.0)
         ok, res = await registry.execute("type_text", {"text": text})
         if not ok:
