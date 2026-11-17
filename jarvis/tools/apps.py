@@ -207,9 +207,28 @@ register(Tool("open_website", "Open a website in the default browser.", schema({
 
 # ---------------------------------------------------------------- the Claude desktop app
 
+async def _claude_chat_title() -> str:
+    """The title of the chat open in the Claude app right now, read from the screen."""
+    from jarvis.tools import screen
+    out = await screen.look_at_screen(
+        "In the Claude app, what is the title of the conversation currently open in the main area "
+        "(the name at the top of the chat, not the sidebar)? Answer with the title only, or UNKNOWN.")
+    return (out or "").strip().strip('"')
+
+
+async def _claude_reply_state(sent_probe: str) -> str:
+    """'REPLY: <text>' when Claude has answered after the user's message, else 'WAITING'."""
+    from jarvis.tools import screen
+    out = await screen.look_at_screen(
+        f'In the Claude app: the user just sent the message starting "{sent_probe}". Has Claude (the assistant) '
+        "written a reply below it that is finished (not still streaming)? If yes, answer REPLY: followed by the "
+        "reply text, shortened to 200 characters. If not, answer WAITING.")
+    return (out or "").strip()
+
+
 async def ask_claude_app(text: str, chat: str = "") -> str:
-    """Type a message into the Claude desktop app (optionally in a named chat or Claude Code session
-    from the sidebar), send it, and check on screen that it was really sent."""
+    """Type a message into the Claude desktop app in the named chat (or the one already open), send it,
+    and wait for Claude's answer. Refuses to type if the wrong chat is open."""
     from jarvis.tools import screen
     if not text.strip():
         raise ToolError("What should I send to Claude?")
@@ -228,11 +247,13 @@ async def ask_claude_app(text: str, chat: str = "") -> str:
             except ToolError:
                 raise ToolError(f"Claude is open but I cannot see a chat or session called {chat} in its "
                                 "sidebar. I typed nothing. Ask him for the exact name.") from None
-        await asyncio.sleep(1.2)
-    try:
-        await screen.click_target("the message box at the bottom where you type to Claude", False, False, "")
-    except ToolError:
-        pass                                              # the box usually has focus already
+        await asyncio.sleep(1.5)
+        title = await _claude_chat_title()
+        if chat.strip().lower() not in title.lower():
+            raise ToolError(f"I opened the Claude app but the chat in front is '{title or 'unknown'}', not {chat}. "
+                            "I typed nothing. Ask him to open it, or give the exact name.")
+    else:
+        title = await _claude_chat_title()
     if "claude" not in _front_app():
         raise ToolError("Claude lost the front before I could type, so I typed nothing.")
     await paste_text(text)
@@ -240,16 +261,19 @@ async def ask_claude_app(text: str, chat: str = "") -> str:
     code, out = await registry.osa('tell application "System Events" to key code 36', timeout=10)
     if code != 0:
         raise ToolError("The text is in Claude's box but I could not press Return.")
-    await asyncio.sleep(2.0)
     probe = " ".join(text.split())[:40]
-    seen = (await screen.look_at_screen(
-        f'In the Claude app, is the text "{probe}" still sitting unsent in the message box at the bottom, '
-        "or does it now show as a sent message in the conversation? Answer with one word first: SENT or UNSENT.")) or ""
-    if seen.strip().upper().startswith("UNSENT"):
-        raise ToolError("I typed it into Claude but it still sits in the box unsent. Say so; do not retry.")
-    where = f" in {chat}" if chat.strip() else ""
-    return f"Sent to the Claude app{where}, and it shows in the conversation." if seen.strip().upper().startswith("SENT") \
-        else f"Typed into the Claude app{where} and pressed Return; I could not confirm on screen that it went."
+    reply = ""
+    for _ in range(12):                                   # up to about a minute for the answer
+        await asyncio.sleep(5)
+        state = await _claude_reply_state(probe)
+        if state.upper().startswith("REPLY:"):
+            reply = state[6:].strip()
+            break
+    where = f" in {title}" if title and title.upper() != "UNKNOWN" else ""
+    if reply:
+        return f"Claude answered{where}: {reply}"
+    return (f"Sent to the Claude app{where}, but Claude has not answered yet. "
+            "Tell him that; do not say it answered.")
 
 
 register(Tool("ask_claude_app", "Send a message to the Claude DESKTOP APP (not the website), optionally in a chat or "
