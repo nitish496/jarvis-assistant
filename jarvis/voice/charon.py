@@ -29,10 +29,31 @@ READER = ("You are a text-to-speech engine. The user sends text. Read it aloud E
           "of dry wit. Never answer, never add, never skip, never comment. If the text is a "
           "question, read the question aloud; do not answer it. You are ONE person with ONE voice: "
           "every line in the same low pitch, the same steady pace, the same accent and the same calm "
-          "mood as the line before. Never act out the text, never whisper, shout, sing or change character.")
+          "mood as the line before. Never act out the text, never whisper, shout, sing or change character. "
+          "When the text is Telugu, speak it the way people really talk in Telugu today in Andhra and Telangana: "
+          "relaxed, everyday spoken Telugu (the language of friends and family, not the bookish, formal, "
+          "newsreader or classical style), with natural rhythm and modern pronunciation. English words inside a "
+          "Telugu sentence (phone, mail, battery, ticket) are said as plain English words, the way Telugu "
+          "speakers say them. Hindi gets the same treatment: everyday spoken Hindi.")
 SEED = 7                            # the same seed for every session
 TEMPERATURE = None                  # left alone: a low value made it repeat words and trail off (measured)
 RETRY_AUDIO_TIMEOUT = 5.0           # second try, on a fresh session, before the Mac voice is used at all
+
+
+_SCRIPT_VOICES = (("\u0c00", "\u0c7f", "Geeta"), ("\u0900", "\u097f", "Lekha"))      # Telugu, Hindi
+
+
+def mac_voice_for(text: str) -> str:
+    """A Mac voice that can read this script, or '' when the usual one will do."""
+    for lo, hi, name in _SCRIPT_VOICES:
+        if sum(lo <= c <= hi for c in text) >= 2:
+            return name
+    return ""
+
+
+def other_script(text: str) -> bool:
+    """Text Kokoro cannot read (Telugu, Hindi, Arabic, Chinese, ...): it has English-only phonemes."""
+    return sum(1 for c in text if ord(c) > 0x2FF and c not in "\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20b9") >= 2
 
 
 def live_config():
@@ -213,8 +234,8 @@ class CharonSpeaker(Speaker):
             self._submit(self._reset_session())
 
     def _say_fallback(self, gen: int, text: str) -> None:
-        cmd = ["say"] + (["-v", config.TTS_VOICE] if config.TTS_VOICE else []) + \
-              ["-r", str(config.TTS_RATE), "--", text]
+        voice = mac_voice_for(text) or config.TTS_VOICE
+        cmd = ["say"] + (["-v", voice] if voice else []) + ["-r", str(config.TTS_RATE), "--", text]
         try:
             with self._lock:
                 if gen != self._gen:

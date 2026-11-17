@@ -17,6 +17,7 @@ import time
 import numpy as np
 
 from .. import config
+from . import charon
 from .charon import RATE, CharonSpeaker
 from .tts import Speaker, split_sentences
 
@@ -53,6 +54,13 @@ def render(text: str) -> bytes:
     return (np.clip(a, -1, 1) * 32767).astype(np.int16).tobytes()
 
 
+def cloud_render(text: str) -> bytes:
+    """A sentence Kokoro cannot read (Telugu, Hindi, ...): made by the cloud voice instead, which can.
+    If that is not available this raises, and the Mac's own voice for that script reads it."""
+    import asyncio
+    return asyncio.run(charon.render(text))
+
+
 class KokoroSpeaker(CharonSpeaker):
     def __init__(self, *a, **kw):
         self._buf = bytearray()
@@ -85,7 +93,7 @@ class KokoroSpeaker(CharonSpeaker):
                 for sent in split_sentences(text) or [text]:
                     if gen != self._gen:
                         break
-                    pcm = render(sent)
+                    pcm = cloud_render(sent) if charon.other_script(sent) else render(sent)
                     with self._buf_lock:
                         if gen == self._gen:
                             self._buf.extend(pcm)

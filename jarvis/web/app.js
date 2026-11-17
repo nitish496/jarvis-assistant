@@ -188,7 +188,7 @@
   let earsMode = "en";
   function setEars(m) {
     earsMode = m === "multi" ? "multi" : "en";
-    const b = $("ears"); b.textContent = earsMode === "multi" ? "EARS: ALL" : "EARS: EN";
+    const b = $("ears"); b.textContent = earsMode === "multi" ? "EARS: ALL" : "EARS: EN+TE";
     b.classList.toggle("local", earsMode === "multi");
   }
   $("ears").onclick = () => send({ type: "ears", mode: earsMode === "multi" ? "en" : "multi" });

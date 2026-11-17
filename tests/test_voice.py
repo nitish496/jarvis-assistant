@@ -561,3 +561,60 @@ def test_bare_name_is_answered_aloud(rig, wake, stt):
 def _words_eq(vc, text):
     from jarvis.voice.controller import _words
     return _words(text) == _words(vc._ack)
+
+
+# ------------------------------------------------------------------ conversation mode (no "Jarvis" every time)
+def _bare(rig, wake, stt):
+    vc = VoiceController(frame_source=iter(()), speaker=Speaker(hub=rig.hub, say_cmd=SLEEPER), stt=stt, wake=wake,
+                         use_hotkey=False, hub=rig.hub, chime=False, log=lambda *_: None)
+    vc.stt.last_lp = -0.3
+    return vc
+
+
+def test_conversation_window_opens_after_a_voice_turn(rig, wake, stt):
+    vc = _bare(rig, wake, stt)
+    vc._clock = 100.0
+    vc._on_event({"type": "state", "state": "thinking"})
+    vc._convo_turn = True
+    vc._on_event({"type": "state", "state": "speaking"})
+    vc._on_event({"type": "state", "state": "idle"})
+    assert vc._convo_end > 100.0 and vc._convo_turn is False
+    vc2 = _bare(rig, wake, stt)                                  # typed requests do not open it
+    vc2._on_event({"type": "state", "state": "thinking"})
+    vc2._on_event({"type": "state", "state": "idle"})
+    assert vc2._convo_end == 0.0
+
+
+def test_conversation_takes_a_followup_without_the_name(rig, wake, stt):
+    vc = _bare(rig, wake, stt)
+    rig.hub.transcript.append({"role": "jarvis", "text": "It is ten past four, sir."})
+    assert vc._convo_hears("and what is the weather like there") is True
+    rig.flush()
+    assert [t for t, _ in rig.submitted] == ["and what is the weather like there"]
+    assert vc._convo_turn is True
+
+
+def test_conversation_ignores_echo_doubt_and_noise(rig, wake, stt):
+    vc = _bare(rig, wake, stt)
+    rig.hub.transcript.append({"role": "jarvis", "text": "It is ten past four in the afternoon, sir."})
+    assert vc._convo_hears("it is ten past four in the afternoon") and rig.submitted == []   # own voice back
+    vc.stt.last_lp = -1.6
+    assert vc._convo_hears("open the pod bay doors please") and rig.submitted == []          # doubtful hearing
+    vc.stt.last_lp = -0.2
+    assert vc._convo_hears("hmm") and rig.submitted == []                                    # one stray word
+    vc._convo_end = 50.0
+    assert vc._convo_hears("ok thanks") and vc._convo_end == 0.0 and rig.submitted == []     # ends the chat
+    rig.flush()
+    assert rig.submitted == []
+
+
+def test_conversation_can_be_turned_off_by_voice(rig, wake, stt, tmp_path, monkeypatch):
+    from jarvis import config, settings
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "settings.json")
+    from jarvis.voice.controller import conversation_on
+    assert conversation_on() is True
+    vc = _bare(rig, wake, stt)
+    vc._act("turn conversation mode off", via="wake")
+    assert settings.get("conversation") == "off" and conversation_on() is False
+    vc._act("conversation mode on", via="wake")
+    assert conversation_on() is True

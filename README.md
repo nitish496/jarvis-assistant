@@ -77,6 +77,12 @@ and venv stay where they are and the build takes seconds. Moving the folder brea
 Jarvis with other people, the next step is py2app or briefcase. Because the app is ad-hoc signed, macOS may
 ask for each permission again after a rebuild.
 
+### Talking without saying "Jarvis" every time, and Telugu
+
+- **Conversation mode** (on by default): after Jarvis answers you by voice, you can keep talking for 25 seconds without his name. It starts a moment after he stops talking, ignores his own voice coming back through the mic and anything Whisper is unsure of, and ends when you say "thanks", "that's all" or "never mind". Say "conversation mode off" (or "on") to switch it. Music playing turns it off for that moment.
+- **Telugu**: the default ears (EARS: EN+TE) pick English or Telugu for each thing you say. Whisper's own language guess cannot tell Telugu from Tamil or Hindi, so Jarvis reads clear English as English and tries anything else in both languages and keeps the more confident reading. "EARS: ALL" lets Whisper choose from every language. Telugu stop and yes/no words work ("ఆపు", "అవును", "వద్దు"). Telugu replies are written in everyday spoken Telugu and read by the cloud voice (Kokoro has no Telugu); without a Gemini key the Mac's Geeta voice reads them.
+- **Pages with prices** (tickets, shops, bookings): `read_live_page` opens the link in Safari and reads what the page shows. For that, in Safari turn on Develop > **Allow JavaScript from Apple Events**; without it Jarvis reads the page off the screen instead, which is less reliable.
+
 ### Messages and away mode
 
 - **Morning briefing** now also covers unread **WhatsApp** chats and **Instagram** DMs, after mail.

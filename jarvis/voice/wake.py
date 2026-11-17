@@ -14,7 +14,7 @@ MODEL_NAME = "hey_jarvis"
 # Wake words accepted at the START of a transcript. Mis-hearings are only added when measured.
 WAKE_FORMS = ("jarvis",
               # how Whisper writes the name when it hears other languages
-              "జార్విస్", "జార్విస", "జార్వీస్", "जार्विस", "जारविस", "जार्विज़", "ஜார்விஸ்", "ಜಾರ್ವಿಸ್", "ജാർവിസ്",
+              "జార్విస్", "జార్విస", "జార్వీస్", "జర్విస్", "చార్విస్", "చెర్విస్", "జార్విస్\u200c", "జార్విస్‌", "जार्विस", "जारविस", "जार्विज़", "ஜார்விஸ்", "ಜಾರ್ವಿಸ್", "ജാർവിസ്",
               "জার্ভিস", "જાર્વિસ", "ਜਾਰਵਿਸ", "جارفيس", "جاروس", "جارویس", "джарвис", "ジャービス", "자비스",
               "贾维斯", "賈維斯", "τζάρβις", "ג'רוויס", "จาร์วิส", "yarvis", "jarvís", "žarvis", "dżarwis")
 LEAD_IN = ("hey", "ok", "okay", "hi", "hello", "yo")

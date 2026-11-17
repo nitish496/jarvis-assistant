@@ -11,10 +11,16 @@ from .. import config
 # Bias Whisper towards the wake word. Measured: without it the Indian-English test voice came back as
 # "Jara Mvis" / "Jarim Vase" / "Hijaravas"; with it every clip was transcribed "Jarvis" correctly, and
 # ordinary sentences (no wake word) were not changed.
-PROMPT = "Jarvis, open Safari. Hey Jarvis, ask Claude in the Claude app. Open Claude Code."
+PROMPT = "Jarvis, open Safari. Hey Jarvis, what time is it?"
+# Telugu pass: ordinary spoken Telugu with English loan words as people say them, so the
+# transcript comes out in everyday Telugu script and not in Tamil, Hindi or letters of English.
+TE_PROMPT = "జార్విస్, ఈ రోజు నా మెయిల్స్ చెక్ చేయి. మ్యూజిక్ ప్లే చెయ్యి."
+TE_MARGIN = 0.15                # Telugu must beat the English reading by this much (short English words come out as Telugu spellings)
+EN_SURE = 0.75                  # language detector: this sure it is English -> one English pass only
+
+import re as _re
 
 # Whisper hears the name Claude as "cloud". Fixed only where "cloud" cannot be meant.
-import re as _re
 _CLAUDE = [(_re.compile(r"\bcloud(?=[ -]?(?:code|desktop|app|ai|\.ai|chat|session|sonnet|opus)\b)", _re.I), "Claude"),
            (_re.compile(r"\b(ask|tell|open|switch to|go to|in|to) cloud\b(?! (?:storage|drive|backup|sync))", _re.I),
             lambda m: f"{m.group(1)} Claude"),
@@ -27,8 +33,42 @@ def fix_words(text: str) -> str:
         text = rx.sub(rep, text)
     return text
 
+
 # whisper hallucinates these on near-silence
-JUNK = {"you", "thank you.", "thanks for watching!", "bye.", ".", "thank you"}
+JUNK = {"you", "thank you.", "thanks for watching!", "bye.", ".", "thank you", "i'm sorry.", "!", "thanks.",
+        "thank you.", "you.", "okay.", "ok."}
+_LOOP = _re.compile(r"(.{2,40}?)\1{3,}", _re.S)           # the same stretch four times running
+_NORM = _re.compile(r"[\W_]+")
+
+
+def _norm(text: str) -> str:
+    return _NORM.sub(" ", text.lower()).strip()
+
+
+_ECHO = {_norm(x) for p_ in (PROMPT, TE_PROMPT) for x in _re.split(r"(?<=[.!?])\s+", p_)} - {""}
+
+
+def clean(text: str) -> str:
+    """Drop what Whisper makes up on noise: its own prompt read back, and stuck loops."""
+    text = (text or "").strip()
+    if not text or text.lower() in JUNK:
+        return ""
+    sents = [_norm(x) for x in _re.split(r"(?<=[.!?])\s+", text) if _norm(x)]
+    if len(sents) >= 2 and all(x in _ECHO for x in sents):   # silence -> the prompt echoed back
+        return ""
+    m = _LOOP.search(text)
+    if m:
+        before = text[:m.start()].strip()
+        if len(before.split()) >= 3:                         # real words, then the model got stuck: keep the words
+            return before
+        if len(m.group(0)) >= 0.5 * len(text):               # mostly a loop: made up from noise
+            return ""
+        text = _LOOP.sub(r"\1", text).strip()
+    return text
+
+
+def has_telugu(text: str) -> bool:
+    return len(_re.findall(r"[\u0C00-\u0C7F]", text)) >= 2
 
 
 def multi_ready() -> bool:
@@ -63,21 +103,61 @@ class STT:
         self.ready = True
         print(f"[voice] whisper warm ({self.model}) in {time.time() - t:.1f}s")
 
-    def transcribe(self, audio_i16: np.ndarray) -> str:
+    last_lp = 0.0                  # Whisper's average log-probability of the last clip (closer to 0 = surer)
+    last_lang = "en"
+
+    def _run(self, a, repo: str, language, prompt: str):
         import mlx_whisper
+        r = mlx_whisper.transcribe(a, path_or_hf_repo=repo, language=language, condition_on_previous_text=False,
+                                   temperature=(0.0, 0.2, 0.4), compression_ratio_threshold=2.4,
+                                   no_speech_threshold=0.6, verbose=None, fp16=True, initial_prompt=prompt)
+        segs = r.get("segments") or []
+        lp = float(np.mean([x.get("avg_logprob", -9.0) for x in segs])) if segs else -9.0
+        return (r.get("text") or "").strip(), lp
+
+    def _p_english(self, a, repo: str) -> float:
+        """How sure Whisper's language detector is that this is English (it cannot tell Telugu from
+        Tamil or Hindi, but it is reliable that clear English IS English)."""
+        import importlib
+
+        import mlx.core as mx
+        from mlx_whisper import audio, decoding
+        model = importlib.import_module("mlx_whisper.transcribe").ModelHolder.get_model(repo, mx.float16)
+        mel = audio.log_mel_spectrogram(a, n_mels=model.dims.n_mels, padding=audio.N_SAMPLES)
+        seg = audio.pad_or_trim(mel, audio.N_FRAMES, axis=-2).astype(mx.float16)
+        _, probs = decoding.detect_language(model, seg)
+        p = probs if isinstance(probs, dict) else probs[0]
+        return float(p.get("en", 0.0))
+
+    def transcribe(self, audio_i16: np.ndarray) -> str:
         a = audio_i16.astype(np.float32) / 32768.0
         with self._lock:
             multi = self.mode == "multi"
             if self._big is None:
                 self._big = multi_ready()
-            # The big model hears accents far better than the small English one, so it is used for
-            # English as well whenever it is on this Mac. "multi" also lets it pick the language.
-            r = mlx_whisper.transcribe(a, path_or_hf_repo=config.WHISPER_MULTI if (multi or self._big) else self.model,
-                                       language=None if multi else "en",
-                                       condition_on_previous_text=False, temperature=0.0,
-                                       no_speech_threshold=0.6, verbose=None, fp16=True,
-                                       initial_prompt=PROMPT)
-        text = (r.get("text") or "").strip()
-        if text.lower() in JUNK or text.strip() == PROMPT:   # silence -> echo of the prompt
-            return ""
-        return fix_words(text)
+            if multi:                                   # every language: let Whisper choose
+                text, self.last_lp = self._run(a, config.WHISPER_MULTI, None, PROMPT)
+                self.last_lang = "auto"
+                return fix_words(clean(text))
+            if not self._big:                           # only the small English model is here
+                text, self.last_lp = self._run(a, self.model, "en", PROMPT)
+                self.last_lang = "en"
+                return fix_words(clean(text))
+            # English and Telugu: clear English gets one English pass; anything else is tried in
+            # both languages and the one Whisper is surer about (and is not a loop) is kept.
+            repo = config.WHISPER_MULTI
+            try:
+                p_en = self._p_english(a, repo)
+            except Exception as e:  # noqa: BLE001
+                print(f"[voice] language check failed: {e!r}")
+                p_en = 1.0
+            en, lp_en = self._run(a, repo, "en", PROMPT)
+            self.last_lp, self.last_lang = lp_en, "en"
+            if p_en >= EN_SURE:
+                return fix_words(clean(en))
+            te, lp_te = self._run(a, repo, "te", TE_PROMPT)
+            te = clean(te)
+            if te and has_telugu(te) and lp_te >= lp_en + TE_MARGIN:
+                self.last_lp, self.last_lang = lp_te, "te"
+                return te
+            return fix_words(clean(en))

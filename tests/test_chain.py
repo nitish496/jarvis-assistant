@@ -380,3 +380,32 @@ def test_claude_is_heard_as_claude():
     assert fix_words("ask cloud to make me a video") == "ask Claude to make me a video"
     for keep in ("save it to cloud storage", "iCloud is full", "the cloud is grey today", "the chart shows sales"):
         assert fix_words(keep) == keep
+
+
+def test_whisper_noise_is_cleaned():
+    from jarvis.voice.stt import clean, has_telugu
+    assert clean("Jarvis, open Safari.") == "Jarvis, open Safari."                       # a real command survives
+    assert clean("Jarvis, open Safari. Hey Jarvis, what time is it?") == ""             # its own hint read back
+    assert clean("I am going to go to the next video. " * 6) == ""                      # a stuck loop on noise
+    assert clean("Open the door ఆయాయాయాయాయాయాయాయాయాయాయాయాయ").startswith("Open the door")
+    assert clean("") == "" and clean("Thank you.") == ""
+    assert has_telugu("ఈ రోజు") and not has_telugu("today")
+
+
+def test_other_scripts_are_not_read_by_the_english_voice():
+    from jarvis.voice.charon import mac_voice_for, other_script
+    assert other_script("రేపు ఉదయం ఎనిమిదింటికి లేపుతాను సర్") and other_script("नमस्ते सर")
+    assert not other_script("It is ten past four, sir. “Done” — 40%…")
+    assert mac_voice_for("మీ phone battery తక్కువ ఉంది") == "Geeta" and mac_voice_for("hello") == ""
+
+
+def test_telugu_wake_spellings():
+    from jarvis.voice.wake import strip_wake
+    for w in ("జార్విస్", "చెర్విస్", "చార్విస్"):
+        assert strip_wake(f"{w} ఈ రోజు వాతావరణం ఎలా ఉంది") == (True, "ఈ రోజు వాతావరణం ఎలా ఉంది")
+
+
+def test_live_page_tool_is_registered():
+    import jarvis.tools  # noqa: F401
+    from jarvis.tools.registry import REGISTRY
+    assert REGISTRY["read_live_page"].level == 2 and REGISTRY["read_live_page"].group == "Web"

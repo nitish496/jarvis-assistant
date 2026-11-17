@@ -54,6 +54,9 @@ PREROLL = 8                 # frames kept from before speech onset
 FIRST_WINDOW = 19           # ~1.5 s
 FOLLOWUP_SECONDS = 6.0
 ACK_EXTRA = 4.0             # more time to start talking when Jarvis answered the call aloud first
+CONVO_SECONDS = 25.0         # after a reply, he can keep talking without the name for this long
+CONVO_COOLDOWN = 0.7        # ... starting a moment after Jarvis stops, so his own voice is not taken as an answer
+CONVO_MIN_LP = -1.0         # ... and only for speech Whisper is fairly sure of
 GREET_AFTER = 1800.0        # a bare "Jarvis" after this long a gap gets a greeting, not just "Yes, sir?"
 ACKS = ("Yes, sir?", "I'm here, sir.", "Go ahead, sir.", "Listening, sir.")
 PROBE_FRAMES = 30           # 2.4 s window checked for the wake word while Jarvis talks
@@ -66,15 +69,32 @@ ACOUSTIC_BUSY_SECONDS = 30.0
 FRAME_SECONDS = FRAME / RATE
 DEBUG = bool(os.getenv("JARVIS_VOICE_DEBUG"))
 
-STOP_SET = {"stop", "wait", "cancel", "quiet", "enough", "be quiet", "shut up", "hold on", "pause"}
+STOP_SET = {"stop", "wait", "cancel", "quiet", "enough", "be quiet", "shut up", "hold on", "pause",
+            "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "ఆపేయ్", "ఆపేయండి", "చాలు", "స్టాప్", "స్టాప", "వెయిట్", "సైలెంట్", "ఆపు ఆపు"}
 STOP_FILLER = {"please", "now", "it", "jarvis", "talking", "that", "thats", "that's", "is", "up", "ok",
                "okay", "thanks", "thank", "you", "for", "a", "second", "moment", "just"}
-YES = {"yes", "yeah", "yep", "confirm", "do it", "go ahead", "sure", "okay", "ok", "proceed", "allow"}
-NO = {"no", "nope", "don't", "do not", "cancel", "deny", "never mind", "stop"}
+YES = {"yes", "yeah", "yep", "confirm", "do it", "go ahead", "sure", "okay", "ok", "proceed", "allow",
+       "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "పంపు", "అలాగే"}
+NO = {"no", "nope", "don't", "do not", "cancel", "deny", "never mind", "stop", "వద్దు", "కాదు", "లేదు", "ఆపు", "క్యాన్సిల్"}
+
+
+END_CONVO = re.compile(r"^(?:ok(?:ay)?[ ,.]*)?(?:thanks?(?: you| a lot)?|thank you|that'?s all|that is all|never ?mind|"
+                       r"stop listening|bye|goodbye|good night|that'?ll do|ధన్యవాదాలు|థాంక్స్|థ్యాంక్స్|సరే చాలు|అంతే)[ ,.!]*(?:jarvis|sir)?[ ,.!]*$", re.I)
+CONVO_ONE_WORD = {"yes", "no", "stop", "pause", "play", "next", "previous", "continue", "repeat", "louder", "quieter", "mute"}
+CONVO_CMD = re.compile(r"\b(?:conversation|continuous|hands[- ]?free) mode\b", re.I)
+
+
+def conversation_on() -> bool:
+    from .. import settings
+    return settings.get("conversation", "on") != "off"
+
+
+def _norm_word(text: str) -> str:
+    return re.sub(r"[^a-z]+", "", text.lower())
 
 
 def _words(text: str) -> list[str]:
-    return re.sub(r"[^a-z' ]+", " ", text.lower().replace("’", "'")).split()
+    return re.sub(r"[^a-z'\u0900-\u0dff\u200c\u200d ]+", " ", text.lower().replace("’", "'")).split()
 
 
 def is_stop(text: str) -> bool:
@@ -155,6 +175,9 @@ class VoiceController:
         self._ptt_active = False                    # held, or latched until its utterance ends
         self._followup_t = 0.0                      # stream time at which a bare "Jarvis" was heard
         self._followup_any = False
+        self._convo_end = 0.0                       # stream time at which the last voice turn finished
+        self._convo_turn = False                    # a voice request is being answered right now
+        self._prev_state = "idle"
         self._ack = ""                              # what was last said in answer to a bare "Jarvis"
         self._ack_n = 0
         self._ack_at = 0.0
@@ -211,6 +234,12 @@ class VoiceController:
             return
         if ev.get("type") == "ptt":
             self.ptt_down() if ev.get("down") else self.ptt_up()
+        if ev.get("type") == "state":                    # a voice turn just finished: open the conversation window
+            st = ev.get("state")
+            if st == "idle" and self._convo_turn and self._prev_state in ("thinking", "speaking"):
+                self._convo_turn = False
+                self._convo_end = self._clock + CONVO_COOLDOWN
+            self._prev_state = st
 
     def _idle_if_listening(self) -> None:
         loop = self.hub.loop
@@ -537,7 +566,9 @@ class VoiceController:
         # No wake-model pre-filter: measured live (speaker -> Mac mic) the wake model scored real wake
         # phrases at only 0.009-0.03, so it filtered out genuine commands. Whisper costs ~0.15 s per
         # utterance, so every utterance is transcribed and the transcript is the gate.
-        if u.ptt or followup:
+        convo = (self._convo_end > 0 and conversation_on() and not u.ptt and not u.busy and not u.speaking
+                 and -CONVO_COOLDOWN <= u.t_start - self._convo_end <= CONVO_SECONDS)
+        if u.ptt or followup or convo:
             self._set_listening()
         audio = np.concatenate(u.frames)
         t0 = time.time()
@@ -576,6 +607,8 @@ class VoiceController:
                     rest = tail
             self._act(rest, via="wake")
             return
+        if convo and not followup and self._convo_hears(text):
+            return
         if followup:
             if self._ack and _words(text) == _words(self._ack):     # its own "Yes, sir?" came back in
                 self._decide("ignored-own-voice", text)
@@ -585,10 +618,57 @@ class VoiceController:
             return
         self._decide("ignored-nowakeword", text)
 
+    def _convo_hears(self, text: str) -> bool:
+        """He is mid-conversation and spoke without the name. Take it as a request, unless it is only
+        Jarvis's own words coming back through the mic, a doubtful transcript, or him ending the chat.
+        Returns True when it was handled (acted on or deliberately ignored)."""
+        words = text.split()
+        if END_CONVO.search(text) and len(words) <= 6:
+            self._convo_end = 0.0
+            self._decide("convo-end", text)
+            return True
+        if getattr(self.stt, "last_lp", 0.0) < CONVO_MIN_LP:
+            self._decide("ignored-unsure", text)
+            return True
+        if len(words) < 2 and _norm_word(text) not in CONVO_ONE_WORD:
+            self._decide("ignored-short", text)
+            return True
+        try:                                                 # Jarvis's own last line, heard back
+            last = next((t for t in reversed(self.hub.transcript) if t.get("role") == "jarvis"), None)
+        except Exception:
+            last = None
+        if last:
+            mine, said = set(_words(text)), set(_words(str(last.get("text", ""))))
+            if mine and len(mine & said) / len(mine) >= 0.7:
+                self._decide("ignored-own-voice", text)
+                return True
+        from .stt import _ECHO, _norm
+        if _norm(text) in _ECHO:                             # Whisper reading its own hint back
+            self._decide("ignored-unsure", text)
+            return True
+        self._convo_end = 0.0                                # re-opened when this turn is answered
+        self._act(text, via="convo")
+        return True
+
     def _act(self, text: str, via: str) -> None:
         text = drop_trailing_wake(text)
         text = text.strip()
         hub = self.hub
+        m = CONVO_CMD.search(text)
+        if m and len(text.split()) <= 8:
+            from .. import settings
+            on = bool(re.search(r"\b(on|start|enable|resume)\b", text, re.I)) and not re.search(r"\b(off|stop|disable)\b", text, re.I)
+            settings.put("conversation", "on" if on else "off")
+            self._convo_end = 0.0
+            self._decide("convo-setting", text)
+            try:
+                self.speaker.speak("Conversation mode on, sir. You can carry on without my name." if on else
+                                   "Conversation mode off, sir. Say my name each time.")
+            except Exception:
+                pass
+            return
+        if via in ("voice", "wake", "followup", "convo", "ptt"):
+            self._convo_turn = True
         if hub.has_pending_permission and hub.loop:
             if _answer(text, YES):
                 hub.loop.call_soon_threadsafe(hub.resolve_permission, None, True)

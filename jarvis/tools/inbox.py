@@ -95,11 +95,15 @@ _IG_JS = ("(function(){try{var x=new XMLHttpRequest();"
           "x.send();return x.status+' '+x.responseText;}catch(e){return 'ERR '+e;}})()")
 
 
-async def _safari_js(url: str, js: str, settle: float = 0.0, keep_open: bool = False) -> str:
-    """Open url in a new Safari tab, wait for it, run js there, close the tab, return the result."""
+async def _safari_js(url: str, js: str, settle: float = 0.0, keep_open: bool = False, launch: bool = False) -> str:
+    """Open url in a new Safari tab, wait for it, run js there, close the tab, return the result.
+    launch: start Safari if it is not running (for a page he asked to see; never for background checks)."""
     code, _ = await registry.sh(["pgrep", "-x", "Safari"], 5)
     if code != 0:
-        raise ToolError("Safari is not open, so Instagram was not read.")
+        if not launch:
+            raise ToolError("Safari is not open, so Instagram was not read.")
+        await registry.sh(["open", "-a", "Safari"], 10)
+        await asyncio.sleep(2.5)
     script = f'''
 tell application "Safari"
     if (count of windows) is 0 then make new document
