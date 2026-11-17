@@ -226,7 +226,7 @@ async def _claude_reply_state(sent_probe: str) -> str:
     return (out or "").strip()
 
 
-async def ask_claude_app(text: str, chat: str = "") -> str:
+async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bool = True) -> str:
     """Type a message into the Claude desktop app in the named chat (or the one already open), send it,
     and wait for Claude's answer. Refuses to type if the wrong chat is open."""
     from jarvis.tools import screen
@@ -236,11 +236,17 @@ async def ask_claude_app(text: str, chat: str = "") -> str:
     await asyncio.sleep(1.5)
     if "claude" not in _front_app():
         raise ToolError("The Claude app did not come to the front, so I typed nothing.")
+    if code:                                              # Claude Code sessions sit under the Code tab
+        try:
+            await screen.click_target("Code tab at the top of the Claude app", False, False, "Code")
+            await asyncio.sleep(1.2)
+        except ToolError:
+            pass                                          # already on it, or the tab reads differently
     if chat.strip():
         try:
             await screen.click_target(f"{chat} in the sidebar", False, False, chat)
         except ToolError:
-            try:                                          # Claude Code sessions sit under the Code tab
+            try:
                 await screen.click_target("Code tab", False, False, "Code")
                 await asyncio.sleep(1.0)
                 await screen.click_target(f"{chat} in the sidebar", False, False, chat)
@@ -261,6 +267,9 @@ async def ask_claude_app(text: str, chat: str = "") -> str:
     code, out = await registry.osa('tell application "System Events" to key code 36', timeout=10)
     if code != 0:
         raise ToolError("The text is in Claude's box but I could not press Return.")
+    where = f" in {title}" if title and title.upper() != "UNKNOWN" else ""
+    if not wait:
+        return f"Sent to the Claude app{where}."
     probe = " ".join(text.split())[:40]
     reply = ""
     for _ in range(12):                                   # up to about a minute for the answer
@@ -279,6 +288,7 @@ async def ask_claude_app(text: str, chat: str = "") -> str:
 register(Tool("ask_claude_app", "Send a message to the Claude DESKTOP APP (not the website), optionally in a chat or "
               "Claude Code session named in its sidebar. Use for 'ask Claude in the app', 'tell Claude Code to...', "
               "'go to the session X and ask it to...'. It opens the app, picks the chat, sends, and checks.",
-              schema({"text": {"type": "string"}, "chat": {"type": "string"}}, ["text"]), "Apps", 2,
+              schema({"text": {"type": "string"}, "chat": {"type": "string"}, "code": {"type": "boolean"},
+                      "wait": {"type": "boolean"}}, ["text"]), "Apps", 2,
               ask_claude_app, lambda i: f"Asking the Claude app{(' in ' + i['chat']) if i.get('chat') else ''}: "
                                         f"{str(i.get('text', ''))[:60]}"))

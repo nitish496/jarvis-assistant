@@ -278,6 +278,11 @@ def briefing_rows(data: str) -> list[dict]:
     return rows
 
 
+_VIDEO = re.compile(r"^(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:(?:please|can you|could you|go ahead and|now)[ ,]+)*"
+                    r"make (?:me )?(?:a|another|one more|a new)\s+(?:new\s+)?(?:youtube\s+)?(?:short video|video|short)"
+                    r"(?:\s+for me)?(?:\s+((?:about|on|of|explaining|showing)\b.*?))?(?:\s+(?:please|for me))?[ .!?]*$", re.I)
+
+
 MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, messages, calendar, meetings, the day.)"
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
 
@@ -428,6 +433,10 @@ class Brain:
         if _MORNING.match(text.strip()) and not self.quiet:
             await self._morning()
             return True
+        m = _VIDEO.match(text.strip())
+        if m and not self.quiet:
+            await self._video((m.group(1) or "").strip())
+            return True
         m = _ADD_TASK.match(text.strip())
         if m:
             title, due = tasks.split_due(m.group(1).strip().rstrip("."))
@@ -438,6 +447,27 @@ class Brain:
 
     # ---------------------------------------------------------------- Claude chat
     _talk_only = False       # the request in hand already holds all it needs: answer, call nothing
+
+    async def _video(self, extra: str = "") -> None:
+        """He said "make a video": the same route every time. Claude desktop app, Code tab, the
+        script-and-animation session, send the ask, then keep tabs on it until its turn ends."""
+        from jarvis import claudewatch
+        ask = config.VIDEO_ASK + (f" {extra}" if extra else "") + "."
+        hub.activity(f"Video: sending to Claude Code ({config.VIDEO_CHAT})", "info")
+        self._state("thinking", "opening Claude Code")
+        watch = claudewatch.start(config.VIDEO_CHAT, label="the video")   # turn count taken before sending
+        ok, out = await registry.execute("ask_claude_app", {"text": ask, "chat": config.VIDEO_CHAT,
+                                                            "code": True, "wait": False})
+        if not ok:
+            claudewatch.stop()
+            await self._reply_short(f"I could not hand it over, sir. {out}")
+            return
+        if watch is None:
+            await self._reply_short(f"Asked, sir: {config.VIDEO_CHAT} has it. I cannot find its session log, "
+                                    "so I cannot keep tabs on it this time.")
+            return
+        await self._reply_short(f"Right away, sir. Claude Code has it in {config.VIDEO_CHAT}, and I'll keep an eye "
+                                "on it and tell you when it finishes or needs you.")
 
     async def _morning(self) -> None:
         """He said good morning. Gather the day (news, mail, calendar, tasks, weather) at once, here,

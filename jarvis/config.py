@@ -109,6 +109,9 @@ WAKE_REPLY = os.getenv("JARVIS_WAKE_REPLY", "1") != "0"         # answer a bare 
 LOCAL_ENGINE = os.getenv("JARVIS_LOCAL", "auto").lower()      # auto | tuned | ollama
 
 # Butler persona: address the user as "sir". JARVIS_SIR=0 turns it off.
+# "Jarvis, make a video": sent to this Claude Code session in the Claude desktop app, then watched.
+VIDEO_CHAT = os.getenv("JARVIS_VIDEO_CHAT", "Script and animation workflow")
+VIDEO_ASK = os.getenv("JARVIS_VIDEO_ASK", "Make a video")
 PERSONA_SIR = os.getenv("JARVIS_SIR", "1").lower() not in ("0", "false", "no", "off")
 
 # Voice

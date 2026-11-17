@@ -2,6 +2,7 @@
 from jarvis.tools import registry  # noqa: F401
 from jarvis.tools import agent, apps, briefing, skill_tools, files, mail, memory_tools, music, personal, screen, system, tasks_tools, web, whatsapp, inbox  # noqa: F401
 from jarvis import away  # noqa: F401,E402  (its tools: away mode)
+from jarvis import claudewatch  # noqa: F401,E402  (keeping tabs on Claude Code)
 
 
 def load_all() -> None:
