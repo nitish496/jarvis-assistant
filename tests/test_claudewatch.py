@@ -61,3 +61,13 @@ def test_make_a_video_phrases():
     assert _VIDEO.match("make a short about the moon").group(1) == "about the moon"
     for t in ("make video calls", "make a short call to mom", "make a shortcut"):
         assert not _VIDEO.match(t), t
+
+
+def test_context_fraction_reads_the_last_answer(tmp_path, monkeypatch):
+    mf, meta, log = _setup(tmp_path)
+    monkeypatch.setattr(cw, "CONTEXT_WINDOW", 1000)
+    _add(log, {"type": "assistant", "message": {"usage": {"input_tokens": 100, "cache_read_input_tokens": 200,
+                                                          "cache_creation_input_tokens": 50}}})
+    _add(log, {"type": "assistant", "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 390,
+                                                          "cache_creation_input_tokens": 8}}})
+    assert abs(cw.context_fraction(meta, projects=tmp_path / "projects") - 0.40) < 1e-9

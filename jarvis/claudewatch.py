@@ -24,6 +24,53 @@ GIVE_UP = 6 * 3600           # stop watching after this long without a finished 
 IDLE_STOP = 3600             # after a turn ends, keep watching this long for more turns
 
 _watch: "Watch | None" = None
+CONTEXT_WINDOW = int(os.getenv("JARVIS_CONTEXT_WINDOW", "1000000"))   # tokens; Sonnet 5.5 is a 1M window
+COMPACT_AT = float(os.getenv("JARVIS_COMPACT_AT", "0.40"))             # compact when fuller than this
+COMPACT_WAIT = 600                                                     # seconds to wait for /compact to finish
+
+
+def context_fraction(meta: dict, projects: Path = PROJECTS) -> float:
+    """How full the session's context is: the last answer's input (fresh + cached) over the window."""
+    path = log_path(meta, projects)
+    if not path or not path.exists():
+        return 0.0
+    last = None
+    try:
+        with path.open("rb") as fh:
+            fh.seek(max(0, path.stat().st_size - 2_000_000))   # the end of the file is enough
+            for line in fh.read().splitlines():
+                if b'"usage"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                u = (d.get("message") or {}).get("usage")
+                if d.get("type") == "assistant" and u:
+                    last = u
+    except OSError:
+        return 0.0
+    if not last:
+        return 0.0
+    used = (last.get("input_tokens") or 0) + (last.get("cache_read_input_tokens") or 0) \
+        + (last.get("cache_creation_input_tokens") or 0)
+    return used / CONTEXT_WINDOW
+
+
+async def wait_for_turn_end(title: str, after_turns: int, timeout: float = COMPACT_WAIT) -> bool:
+    """Wait until the session has finished one more turn than after_turns (e.g. /compact is done)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        await asyncio.sleep(5)
+        hit = find_session(title)
+        if hit and int(hit[1].get("completedTurns") or 0) > after_turns:
+            return True
+    return False
+
+
+def turns_now(title: str) -> int | None:
+    hit = find_session(title)
+    return int(hit[1].get("completedTurns") or 0) if hit else None
 
 
 def find_session(title: str, root: Path = SESSIONS) -> tuple[Path, dict] | None:

@@ -455,6 +455,21 @@ class Brain:
         ask = config.VIDEO_ASK + (f" {extra}" if extra else "") + "."
         hub.activity(f"Video: sending to Claude Code ({config.VIDEO_CHAT})", "info")
         self._state("thinking", "opening Claude Code")
+        hit = claudewatch.find_session(config.VIDEO_CHAT)
+        frac = claudewatch.context_fraction(hit[1]) if hit else 0.0
+        if frac >= claudewatch.COMPACT_AT:                       # too full: compact it first, then send
+            hub.activity(f"Context is {frac:.0%} full: compacting before the video", "info")
+            await self._reply_short(f"The session is {frac:.0%} full, sir. I'll compact it first.")
+            before = claudewatch.turns_now(config.VIDEO_CHAT) or 0
+            ok, out = await registry.execute("ask_claude_app", {"text": "/compact", "chat": config.VIDEO_CHAT,
+                                                                "code": True, "wait": False})
+            if not ok:
+                await self._reply_short(f"I could not compact it, sir. {out}")
+                return
+            if not await claudewatch.wait_for_turn_end(config.VIDEO_CHAT, before):
+                await self._reply_short("Compacting is taking longer than I like, sir. I have not sent the video yet.")
+                return
+            hub.activity("Context compacted", "info")
         watch = claudewatch.start(config.VIDEO_CHAT, label="the video")   # turn count taken before sending
         ok, out = await registry.execute("ask_claude_app", {"text": ask, "chat": config.VIDEO_CHAT,
                                                             "code": True, "wait": False})
