@@ -39,8 +39,8 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let notchW: CGFloat
     let barH: CGFloat
     let wing: CGFloat = 96
-    let openW: CGFloat = 520
-    let openH: CGFloat = 178
+    let openW: CGFloat = 430
+    let openH: CGFloat = 150
 
     var isOpen = false
     var hovering = false
@@ -117,7 +117,8 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // Where the cursor counts as "on the notch": the closed notch, or the whole open panel.
     func hitRect() -> NSRect {
         let f = screen.frame
-        if isOpen { return frame(open: true).insetBy(dx: -3, dy: -3) }
+        // Open: generous on every side, and up to the very top of the screen, so reaching the top edge never closes it.
+        if isOpen { return frame(open: true).insetBy(dx: -14, dy: -14).union(NSRect(x: f.midX - openW / 2 - 14, y: f.maxY - 2, width: openW + 28, height: 40)) }
         return NSRect(x: f.midX - notchW / 2 - 2, y: f.maxY - barH, width: notchW + 4, height: barH)
     }
 

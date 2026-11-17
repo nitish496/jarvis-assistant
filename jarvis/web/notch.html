@@ -14,7 +14,7 @@
   .shell { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: var(--notch); height: var(--bar);
     background: var(--bg); border-radius: 0 0 12px 12px; overflow: hidden;
     transition: width .26s cubic-bezier(.2, .8, .2, 1), height .26s cubic-bezier(.2, .8, .2, 1), border-radius .26s ease; }
-  body.open .shell { width: var(--open-w, 520px); height: var(--open-h, 178px); border-radius: 0 0 22px 22px; }
+  body.open .shell { width: var(--open-w, 430px); height: var(--open-h, 150px); border-radius: 0 0 22px 22px; }
   .panel { position: absolute; left: 0; right: 0; top: var(--bar); bottom: 0; display: flex; padding: 2px 16px 12px;
     opacity: 0; visibility: hidden; transform: translateY(-4px); pointer-events: none;
     transition: opacity .14s ease, transform .2s ease, visibility 0s .2s;
@@ -54,14 +54,14 @@
   .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
   /* left: the core, with the state under it; small icons appear on hover */
-  .side { width: 128px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
-  #big { width: 128px; height: 98px; margin-top: 22px; }
+  .side { width: 104px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
+  #big { width: 104px; height: 72px; margin-top: 18px; }
   .word { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
   body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
   body.offline .word { color: #ff5b5b; }
   .corner { position: absolute; top: 0; left: -4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .15s; }
   .panel:hover .corner { opacity: 1; }
-  .bat { position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; font: 600 10px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
+  .bat { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; font: 600 10px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
   .side { padding-top: 0; }
   .bat svg { width: 20px; height: 10px; }
   .bat .shell-b { fill: none; stroke: currentColor; stroke-width: 1.2; }
