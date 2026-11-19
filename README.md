@@ -77,6 +77,13 @@ and venv stay where they are and the build takes seconds. Moving the folder brea
 Jarvis with other people, the next step is py2app or briefcase. Because the app is ad-hoc signed, macOS may
 ask for each permission again after a rebuild.
 
+### Phone (Android)
+
+- **Notifications:** install the free **ntfy** app on the Android phone. Open `~/Jarvis/.env` and copy the two topic names from `JARVIS_NTFY_OUT` (Jarvis to you) and `JARVIS_NTFY_IN` (you to Jarvis) into the app as subscriptions. Treat them like passwords. Mail that needs you and reminders then also arrive on the phone. Jarvis can ask you a question on the phone; answer by publishing to the IN topic starting with the question code shown.
+- **Calls:** not included. A real phone call needs a paid service (for example Twilio), so Jarvis notifies you instead.
+- **Controlling the phone:** connect the phone with a cable, turn on Developer options and USB debugging, and tap Allow on the phone. Then Jarvis can read the screen, tap things by their text, type, open apps and press back/home. Sending a message is always asked first.
+- **Old chats:** every conversation is saved on this Mac (one file a day, kept a year). Ask "what did I say about ..." to search them.
+
 ### Voice typing and the microphone
 
 - **Typing mode:** say "Jarvis, start typing". Each phrase you say after that is typed into the app in front of you, after a short pause. Say "stop typing" to end it. Jarvis never types into its own window.

@@ -71,6 +71,12 @@ async def run(hub=None) -> None:
                     hub.activity(line, "ask")
                     hub.say("jarvis", line)
                     hub.emit("announce", text=line)
+                    try:
+                        from . import phone
+                        if phone.configured():
+                            await phone.notify(line, title="Reminder")
+                    except Exception:
+                        pass
                 mark_done([x["id"] for x in ready])
         except asyncio.CancelledError:
             raise

@@ -125,6 +125,8 @@ class Hub:
         elif type == "transcript" and ev.get("final", True):
             self.transcript.append(ev)
             del self.transcript[:-200]
+            from . import chatlog                       # keep every finished line for later search
+            chatlog.record(str(ev.get("role", "")), str(ev.get("text", "")), str(ev.get("source", "")))
         for fn in list(self._listeners):
             try:
                 fn(ev)

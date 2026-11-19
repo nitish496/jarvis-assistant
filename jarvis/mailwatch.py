@@ -64,6 +64,13 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     hub.activity(f"Mail needs attention: {new[0]['sender']} - {new[0]['subject'][:70]}", "ask")
     hub.say("jarvis", line)
     hub.emit("announce", text=line)
+    try:
+        import asyncio as _a
+        from . import phone
+        if phone.configured():
+            _a.ensure_future(phone.notify(line, title="Mail needs you", priority="high"))   # and on the phone
+    except Exception:
+        pass
     _save(seen + [r["id"] for r in new])
     return new
 
