@@ -127,6 +127,47 @@ class GeminiBrain(Brain):
             self._said += " "
         return parts, finish
 
+    HEDGE_AFTER = 5.0            # seconds: if the main model has not started answering by then, ask the other too
+
+    async def _hedged(self):
+        """Open a stream on the main model; if it is slow, ask the backup too and take whichever starts first.
+        Returns (stream, first_chunk), or None to use the ordinary one-by-one path. Nothing is yielded here,
+        so falling back is always safe."""
+        backups = [m for m in config.GEMINI_BACKUPS if m != config.GEMINI_MODEL]
+        if not backups or getattr(self, "smart", False):
+            return None
+
+        async def open_one(model):
+            stream = await self._get_client().aio.models.generate_content_stream(
+                model=model, contents=self._contents(), config=self._gen_config())
+            it = stream.__aiter__()
+            return it, await it.__anext__()
+
+        first = asyncio.ensure_future(open_one(config.GEMINI_MODEL))
+        tasks = [first]
+        try:
+            done, _ = await asyncio.wait({first}, timeout=self.HEDGE_AFTER)
+            if not done:
+                hub.activity(f"Main model is slow, asking {backups[0]} too", "info")
+                tasks.append(asyncio.ensure_future(open_one(backups[0])))
+            while tasks:
+                done, _ = await asyncio.wait(set(tasks), return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    tasks.remove(t)
+                    if t.exception() is None:
+                        for other in tasks:
+                            other.cancel()
+                        return t.result()
+            return None
+        except asyncio.CancelledError:
+            for t in tasks:
+                t.cancel()
+            raise
+        except Exception:  # noqa: BLE001
+            for t in tasks:
+                t.cancel()
+            return None
+
     async def _chunks(self, client):
         """Stream from the main model; if it fails with a server error BEFORE sending anything,
         try once more, then the backup models. (Gemini models are often overloaded: 503/504.)"""
@@ -135,6 +176,13 @@ class GeminiBrain(Brain):
         models = models + models + models               # three quick rounds before giving up
         if getattr(self, "smart", False):               # sub-agents think harder: the stronger model first
             models = [config.GEMINI_SMART] + models
+        won = await self._hedged()
+        if won is not None:
+            it, first = won
+            yield first
+            async for chunk in it:
+                yield chunk
+            return
         last: Exception | None = None
         for n, model in enumerate(models):
             started = False

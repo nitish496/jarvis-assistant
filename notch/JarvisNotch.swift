@@ -5,6 +5,7 @@
 //
 // Build: scripts/build_notch.sh   (makes notch/JarvisNotch.app; Jarvis starts it on launch)
 import Cocoa
+import IOKit.ps
 import WebKit
 
 let PORT = ProcessInfo.processInfo.environment["JARVIS_PORT"] ?? "8765"
@@ -52,6 +53,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var speakTimer: Timer?
     let debug = ProcessInfo.processInfo.environment["JARVIS_NOTCH_DEBUG"] != nil
     var pollTimer: Timer?
+    var batteryTimer: Timer?
     var wasInside = false
 
     override init() {
@@ -100,6 +102,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         // The menu-bar strip does not deliver mouse-enter events to a window, so watch the cursor itself
         // (no permission needed). 20 times a second is free and feels instant.
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.poll() }
+        batteryTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.pushBattery() }
         RunLoop.main.add(pollTimer!, forMode: .common)
         panel.orderFrontRegardless()
         web.load(URLRequest(url: PAGE))
@@ -125,6 +128,24 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if isOpen { return frame(open: true).insetBy(dx: -10, dy: -10).union(NSRect(x: f.midX - openW / 2 - 10, y: f.maxY - 2, width: openW + 20, height: 40)) }
         // Closed: exactly the black notch itself (its real width and height), nothing around it.
         return NSRect(x: f.midX - notchW / 2, y: f.maxY - notchH, width: notchW, height: notchH)
+    }
+
+    // The battery, read from macOS directly, so it keeps changing even when Jarvis itself is offline.
+    func batteryInfo() -> (Int, Bool)? {
+        let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+        let list = IOPSCopyPowerSourcesList(info).takeRetainedValue() as Array
+        for ps in list {
+            guard let d = IOPSGetPowerSourceDescription(info, ps).takeUnretainedValue() as? [String: Any],
+                  let cap = d[kIOPSCurrentCapacityKey] as? Int, let mx = d[kIOPSMaxCapacityKey] as? Int, mx > 0 else { continue }
+            let charging = (d[kIOPSIsChargingKey] as? Bool) ?? false
+            return (cap * 100 / mx, charging)
+        }
+        return nil
+    }
+
+    func pushBattery() {
+        guard let (pct, charging) = batteryInfo() else { return }
+        web.evaluateJavaScript("window.nativeBattery && window.nativeBattery(\(pct), \(charging ? "true" : "false"))")
     }
 
     func log(_ m: String) {
@@ -216,6 +237,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
         web.evaluateJavaScript("window.notchSize(\(Int(notchW)), \(Int(barH))); window.notchOpen(\(isOpen))")
+        pushBattery()
     }
     // Jarvis not running yet: try again every few seconds.
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { retry() }

@@ -30,7 +30,7 @@
         (ev.transcript || []).slice(-30).forEach((t) => add(t.role, t.text, true));
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Say "Jarvis", or type here.</p>';
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
-        if (ev.stats) setBattery(ev.stats);
+        if (ev.stats) setBattery({ ...ev.stats, __server: true });
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
       case "transcript":
@@ -40,12 +40,15 @@
         if (ev.status === "pending") asks.set(ev.id, ev); else asks.delete(ev.id);
         showAsk(); break;
       case "level": if (open) cores.forEach((c) => c.push(ev.v || 0, ev.source)); break;
-      case "stats": setBattery(ev); break;
+      case "stats": setBattery({ ...ev, __server: true }); break;
       case "stop": cores.forEach((c) => c.push(0, "voice")); break;
     }
   }
 
+  window.nativeBattery = (pct, charging) => { native_ok = true; setBattery({ battery_percent: pct, battery_charging: charging }); };
+  let native_ok = false;                                    // macOS's own reading wins when the shell provides it
   function setBattery(s) {
+    if (native_ok && s.__server) return;
     const el = $("bat"), pct = s.battery_percent;
     if (pct == null) { el.hidden = true; return; }               // a desktop Mac has no battery
     el.hidden = false;

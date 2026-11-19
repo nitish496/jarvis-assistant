@@ -745,7 +745,9 @@ class BrainHost:
             return chain
         ready = [p for p in chain if self._cool.get(p, 0) < time.time()]
         tail = [p for p in chain if p not in ready]
-        last = [] if os.getenv("JARVIS_LOCAL_FALLBACK", "1").lower() in ("0", "no", "off", "false") else ["local"]
+        # The local model never answers by itself when the cloud is busy: it has none of the conversation, so
+        # it gave unrelated replies. He switches to local himself (JARVIS_LOCAL_FALLBACK=1 brings the old behaviour).
+        last = ["local"] if os.getenv("JARVIS_LOCAL_FALLBACK", "0").lower() in ("1", "yes", "on", "true") else []
         return ready + tail + last
 
     async def handle(self, text: str, source: str) -> None:

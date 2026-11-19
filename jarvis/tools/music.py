@@ -201,6 +201,13 @@ _DOWN = {"volume down", "quieter", "turn it down", "turn down the volume", "decr
          "decrease the volume", "lower the volume", "turn the volume down"}
 
 
+async def _music_paused() -> bool:
+    if not await _running():
+        return False
+    code, out = await registry.osa('tell application "Music" to return (player state as string)', timeout=5)
+    return code == 0 and "paused" in out.lower()
+
+
 async def try_direct(text: str) -> Optional[str]:
     """Handle plain music/volume commands locally. Returns the short spoken reply, or None
     if this is not a music command (then the model gets it)."""
@@ -212,6 +219,10 @@ async def try_direct(text: str) -> Optional[str]:
     if t in _PAUSE:
         call, reply_ok = ("pause_music", {}), "Paused."
     elif t in _RESUME:
+        # "continue" on its own usually means "go on with what you were saying". It is a music command
+        # only when Music really is paused right now.
+        if t == "continue" and not await _music_paused():
+            return None
         call, reply_ok = ("resume_music", {}), "Resumed."
     elif t in _NEXT:
         call, reply_ok = ("next_track", {}), "Skipped."

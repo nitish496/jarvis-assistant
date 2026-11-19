@@ -488,3 +488,25 @@ def test_gmail_tabs_are_recorded_for_closing(tmp_path, monkeypatch):
     monkeypatch.setattr(mail.registry, "sh", fake_sh)
     asyncio.run(mail.open_gmail("nobody@example.com"))
     assert any("mail.google.com" in x["url"] for x in tabs._load())
+
+
+def test_bare_continue_is_not_music_unless_music_is_paused(monkeypatch):
+    import asyncio
+    from jarvis.tools import music
+    async def paused(): return False
+    monkeypatch.setattr(music, "_music_paused", paused)
+    assert asyncio.run(music.try_direct("continue")) is None            # goes on with the last answer
+    async def really_paused(): return True
+    async def fake_exec(name, inp): return True, "ok"
+    monkeypatch.setattr(music, "_music_paused", really_paused)
+    monkeypatch.setattr(music.registry, "execute", fake_exec)
+    assert asyncio.run(music.try_direct("continue")) is not None
+
+
+def test_local_model_is_not_a_silent_fallback(monkeypatch):
+    from jarvis.brain import BrainHost
+    monkeypatch.delenv("JARVIS_LOCAL_FALLBACK", raising=False)
+    h = BrainHost.__new__(BrainHost)
+    h.mode, h._cool = "cloud", {}
+    h._chain = lambda: ["gemini"]
+    assert h._order() == ["gemini"]
