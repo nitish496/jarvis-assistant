@@ -31,7 +31,7 @@
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Say "Jarvis", or type here.</p>';
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         if (ev.stats) setBattery({ ...ev.stats, __server: true });
-        micAsleep = !!ev.mic_sleeping;
+        micAsleep = !!ev.mic_sleeping; setMicOff(!!ev.listening_paused);
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
       case "transcript":
@@ -42,6 +42,7 @@
         showAsk(); break;
       case "level": if (open) cores.forEach((c) => c.push(ev.v || 0, ev.source)); break;
       case "stats": setBattery({ ...ev, __server: true }); break;
+      case "listening": setMicOff(!!ev.paused); break;
       case "mic_sleep": micAsleep = !!ev.sleeping; setState(shown); break;
       case "stop": cores.forEach((c) => c.push(0, "voice")); break;
     }
@@ -63,13 +64,13 @@
   }
 
   // ---------------------------------------------------------------- state, chat, questions
-  let shown = "idle", micAsleep = false;
+  let shown = "idle", micAsleep = false, micOff = false;
   function setState(s) {
     if (s === "speaking" && shown !== "speaking") native({ speaking: true });       // show while Jarvis talks
     else if (s !== "speaking" && shown === "speaking") native({ speaking: false }); // then hide again
     shown = s;
     document.body.dataset.state = s;
-    if (!document.body.classList.contains("offline")) $("word").textContent = (micAsleep && s === "idle") ? "MIC ASLEEP" : (WORD[s] || s.toUpperCase());
+    if (!document.body.classList.contains("offline")) $("word").textContent = (micOff && s === "idle") ? "MIC OFF" : (micAsleep && s === "idle") ? "MIC ASLEEP" : (WORD[s] || s.toUpperCase());
     cores.forEach((c) => c.setState(s));
   }
   function add(role, text, final) {
@@ -165,6 +166,13 @@
   $("talk").onpointerdown = () => ptt(true);
   window.addEventListener("pointerup", () => ptt(false));
   $("stop").onclick = () => send({ type: "stop" });
+  // microphone on / off: off closes the microphone itself (the orange dot goes out), not just ignores it
+  function setMicOff(off) {
+    micOff = !!off; $("mic").classList.toggle("off", micOff); $("mic").setAttribute("aria-pressed", String(!micOff));
+    $("mic").title = micOff ? "Microphone is off: click to turn it on" : "Microphone is on: click to turn it off";
+    setState(shown);
+  }
+  $("mic").onclick = () => send({ type: "listening", paused: !micOff });
   // ask about whatever is on the clipboard (text, or a file list), in one press
   $("clip").onclick = async () => {
     let text = "";

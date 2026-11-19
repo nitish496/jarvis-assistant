@@ -723,3 +723,21 @@ def test_spoken_start_typing_then_a_phrase_is_typed(rig, wake, stt, monkeypatch)
     assert "dictate-on" in kinds, vc.events
     assert typed and "meeting" in typed[0].lower(), (typed, vc.events)
     assert rig.submitted == [], rig.submitted
+
+
+def test_mic_is_not_closed_while_push_to_talk_is_held(rig, wake, stt, monkeypatch):
+    import jarvis.power as power
+    vc = _bare(rig, wake, stt)
+    class FakeMic:
+        def __init__(self): self.running = True
+        def stop(self): self.running = False
+        def start(self): self.running = True
+        def read(self, t=0.2): return None
+    vc.mic = FakeMic(); vc.frame_source = None
+    monkeypatch.setattr(power, "away", lambda limit: True)
+    rig.hub.listening_paused = True
+    vc._ptt_active = True
+    waits = iter([False, True])
+    monkeypatch.setattr(vc._stop, "wait", lambda t: next(waits))
+    vc._sleep_watch()
+    assert vc.mic.running is True and vc.mic_sleeping is False

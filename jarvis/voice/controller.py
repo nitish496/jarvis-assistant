@@ -222,6 +222,8 @@ class VoiceController:
         while not self._stop.wait(1.0):
             if self.mic is None or self.frame_source is not None:
                 continue
+            if self._ptt_active or self._ptt_down:      # push-to-talk in progress: never close the mic under it
+                continue
             try:
                 limit = config.MIC_SLEEP_MIN * 60
                 # Paused by him (MIC OFF) always closes the microphone: the orange dot must go out.
