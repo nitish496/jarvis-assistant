@@ -112,10 +112,10 @@ def test_level_assignments():
     assert registry.REGISTRY["move_to_trash"].ask is None and registry.REGISTRY["send_mail"].ask is None
 
 
-def test_harmless_command_runs_without_asking(isolated):
-    ok, out = run(with_loop(lambda: registry.execute("run_command", {"command": "ls ~/Desktop | head -5"})))
-    assert ok and not [e for e in isolated["events"] if e["type"] == "permission"]
-    assert actionlog.recent(1)[0]["level"] == 2
+def test_shell_commands_always_ask_even_harmless_ones(isolated):
+    # Policy since the safety pass: any shell command asks first (registry.ALWAYS_ASK).
+    run(with_loop(lambda: registry.execute("run_command", {"command": "ls ~/Desktop | head -5"})))
+    assert [e for e in isolated["events"] if e["type"] == "permission"]
 
 
 def test_risky_command_detection():
@@ -220,7 +220,9 @@ def test_open_website_rules(isolated):
     assert not ok
 
 
-def test_files_basic(tmp_path):
+def test_files_basic(tmp_path, monkeypatch):
+    from jarvis.tools import files as F
+    monkeypatch.setattr(F, "HOME", tmp_path)          # the temp folder counts as home for this test
     d = tmp_path / "newdir"
     assert "Created" in run(registry.run("create_folder", {"path": str(d)}))
     f = d / "a.txt"
