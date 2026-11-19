@@ -146,7 +146,10 @@ HOTKEYS = [h.strip() for h in os.getenv("JARVIS_HOTKEYS", "<alt>+<space>,<ctrl>+
 # Mail that needs him. UNI_DOMAINS: the university's mail domains (set in .env), so its mail is
 # always counted as needing attention. MAIL_WATCH: minutes between checks for new such mail (0 = off).
 UNI_DOMAINS = [d for d in os.getenv("JARVIS_UNI_DOMAINS", "").split(",") if d.strip()]
-MAIL_WATCH = float(os.getenv("JARVIS_MAIL_WATCH", "10"))
+MAIL_WATCH = float(os.getenv("JARVIS_MAIL_WATCH", "20"))
+# The microphone sleeps (stream closed, nothing listens) when the screen is locked or the display is off, or after
+# this many minutes with no key or mouse; it wakes on the first touch. 0 = never sleep on idle.
+MIC_SLEEP_MIN = float(os.getenv("JARVIS_MIC_SLEEP_MIN", "10"))
 # The university Google address, when that account cannot be added to the Mail app. Its unread mail
 # is then read through Safari, where he is signed in to it (set in .env; nothing is stored here).
 UNI_MAIL = os.getenv("JARVIS_UNI_MAIL", "").strip()

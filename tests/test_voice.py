@@ -618,3 +618,35 @@ def test_conversation_can_be_turned_off_by_voice(rig, wake, stt, tmp_path, monke
     assert settings.get("conversation") == "off" and conversation_on() is False
     vc._act("conversation mode on", via="wake")
     assert conversation_on() is True
+
+
+def test_power_helpers_work_and_away_rules():
+    from jarvis import power
+    assert power.idle_seconds() >= 0.0
+    assert isinstance(power.screen_locked(), bool) and isinstance(power.display_asleep(), bool)
+    assert power.away(0) in (True, False)
+
+
+def test_microphone_sleeps_when_away_and_wakes_on_touch(rig, wake, stt, monkeypatch):
+    import jarvis.power as power
+    vc = _bare(rig, wake, stt)
+
+    class FakeMic:
+        def __init__(self): self.running = True
+        def stop(self): self.running = False
+        def start(self): self.running = True
+        def read(self, t=0.2): return None
+    vc.mic = FakeMic()
+    vc.frame_source = None
+    state = {"away": True}
+    monkeypatch.setattr(power, "away", lambda limit: state["away"])
+    monkeypatch.setattr("jarvis.voice.controller.VoiceController._stop", vc._stop, raising=False)
+    waits = iter([False, False, True])                                  # two rounds, then stop
+    monkeypatch.setattr(vc._stop, "wait", lambda t: next(waits))
+    vc._sleep_watch()
+    assert vc.mic_sleeping is True and vc.mic.running is False
+    state["away"] = False
+    waits = iter([False, True])
+    monkeypatch.setattr(vc._stop, "wait", lambda t: next(waits))
+    vc._sleep_watch()
+    assert vc.mic_sleeping is False and vc.mic.running is True

@@ -43,6 +43,9 @@ def line_for(new: list[dict]) -> str:
 async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     """One pass. Returns the messages announced."""
     hub = hub or _hub
+    from . import power
+    if rows is None and power.away(0):          # locked or display off: nobody to tell, do not wake Mail or Safari
+        return []
     if rows is None:
         from .tools.mail import unread_rows
         rows = await unread_rows(quiet=True)         # never starts Mail or Safari by itself

@@ -162,7 +162,7 @@ class Hub:
         return {"state": self.state, "detail": self.state_detail,
                 "activity": self.activity_log[-100:], "transcript": self.transcript[-100:],
                 "capabilities": dict(self.capabilities),
-                "provider": {"mode": self.provider, "model": self.provider_model}, "ears": self.ears, "listening_paused": self.listening_paused,
+                "provider": {"mode": self.provider, "model": self.provider_model}, "ears": self.ears, "listening_paused": self.listening_paused, "mic_sleeping": getattr(self, "mic_sleeping", False),
                 "permissions": [dict(v) for v in self._pending_info.values()]}
 
     # ---------------------------------------------------------------- commands

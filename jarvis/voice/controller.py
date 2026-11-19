@@ -175,6 +175,7 @@ class VoiceController:
         self._ptt_active = False                    # held, or latched until its utterance ends
         self._followup_t = 0.0                      # stream time at which a bare "Jarvis" was heard
         self._followup_any = False
+        self.mic_sleeping = False
         self._convo_end = 0.0                       # stream time at which the last voice turn finished
         self._convo_turn = False                    # a voice request is being answered right now
         self._prev_state = "idle"
@@ -211,6 +212,31 @@ class VoiceController:
     @property
     def paused(self) -> bool:
         return bool(self.hub.listening_paused)
+
+    def _sleep_watch(self) -> None:
+        """Let the microphone sleep when nobody is at the Mac, and wake it on the first touch."""
+        from .. import power
+        while not self._stop.wait(5.0):
+            if self.mic is None or self.frame_source is not None:
+                continue
+            try:
+                limit = config.MIC_SLEEP_MIN * 60
+                away = power.away(limit)
+                busy = self.speaker.is_speaking or self.hub.state in ("thinking", "speaking") or self.hub.has_pending_permission
+                if away and not self.mic_sleeping and not busy:
+                    self.mic_sleeping = True
+                    self.mic.stop()
+                    self.log("[voice] microphone asleep (nobody at the Mac)")
+                    self.hub.mic_sleeping = True
+                    self.hub.emit_threadsafe("mic_sleep", sleeping=True)
+                elif not away and self.mic_sleeping:
+                    self.mic_sleeping = False
+                    self.mic.start()
+                    self.log("[voice] microphone awake")
+                    self.hub.mic_sleeping = False
+                    self.hub.emit_threadsafe("mic_sleep", sleeping=False)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"[voice] sleep watch: {e!r}")
 
     def _media(self) -> bool:
         if self.media_override is not None:
@@ -298,7 +324,7 @@ class VoiceController:
         if settings.get("ears") == "multi" and multi_ready():
             self.stt.mode = "multi"
         self.hub.set_ears_handler(self._set_ears, getattr(self.stt, "mode", "en"))
-        for target, name in ((self._stt_worker, "voice-stt"), (self._frame_loop, "voice-frames")):
+        for target, name in ((self._stt_worker, "voice-stt"), (self._frame_loop, "voice-frames"), (self._sleep_watch, "voice-sleep")):
             t = threading.Thread(target=target, daemon=True, name=name)
             t.start()
             self._threads.append(t)
@@ -403,12 +429,17 @@ class VoiceController:
                     pass
             wk = self.wake
             try:
-                sc = wk.score(fr) if wk is not None else 0.0
+                # The wake model only needs to see audio with sound in it. Silence cannot contain "Jarvis", and
+                # skipping it saves most of the model's work. (While Jarvis speaks or a clip is being gathered,
+                # it always runs: barge-in depends on it.)
+                quiet = (rms < max(MIN_RMS * 0.6, self._floor * 1.6) and not in_utt and not self._ptt_active
+                         and not (self.speaker.is_speaking or time.time() < self.speaker.speaking_until))
+                sc = wk.score(fr) if (wk is not None and not quiet) else 0.0
             except Exception as e:
                 sc = 0.0
                 self.log(f"[voice] wake error: {e}")
             spk = self.speaker.is_speaking or time.time() < self.speaker.speaking_until
-            med = self._media()
+            med = self._media() if (not quiet or in_utt) else False      # the check spawns a process: only when there is sound
             thr = max(MIN_RMS, self._floor * 2.6)
             loud = rms > thr
             sustain = rms > thr * 0.6

@@ -31,6 +31,7 @@
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Say "Jarvis", or type here.</p>';
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         if (ev.stats) setBattery({ ...ev.stats, __server: true });
+        micAsleep = !!ev.mic_sleeping;
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
       case "transcript":
@@ -41,6 +42,7 @@
         showAsk(); break;
       case "level": if (open) cores.forEach((c) => c.push(ev.v || 0, ev.source)); break;
       case "stats": setBattery({ ...ev, __server: true }); break;
+      case "mic_sleep": micAsleep = !!ev.sleeping; setState(shown); break;
       case "stop": cores.forEach((c) => c.push(0, "voice")); break;
     }
   }
@@ -61,13 +63,13 @@
   }
 
   // ---------------------------------------------------------------- state, chat, questions
-  let shown = "idle";
+  let shown = "idle", micAsleep = false;
   function setState(s) {
     if (s === "speaking" && shown !== "speaking") native({ speaking: true });       // show while Jarvis talks
     else if (s !== "speaking" && shown === "speaking") native({ speaking: false }); // then hide again
     shown = s;
     document.body.dataset.state = s;
-    if (!document.body.classList.contains("offline")) $("word").textContent = WORD[s] || s.toUpperCase();
+    if (!document.body.classList.contains("offline")) $("word").textContent = (micAsleep && s === "idle") ? "MIC ASLEEP" : (WORD[s] || s.toUpperCase());
     cores.forEach((c) => c.setState(s));
   }
   function add(role, text, final) {

@@ -21,7 +21,7 @@ from .core import hub, keep
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 NO_CACHE = {"Cache-Control": "no-store"}
-STATS_INTERVAL = 2.0
+STATS_INTERVAL = 5.0
 
 
 # ------------------------------------------------------------------ tasks (lazy import + fallback)
