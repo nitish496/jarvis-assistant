@@ -113,6 +113,11 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 
 Say "order my usual" or "order lunch". Jarvis opens your food app on the Android phone (see Phone above), builds the cart from what it has learned you like, and reads you the restaurant, items and total. It places the order only after you say yes. It never types card or bank details; the app's saved payment method is used. Any tap that pays or places an order asks you again on the Mac. Tell it your favourites once ("I like veg biryani from ...") and it remembers them.
 
+### Personality and exams
+
+- **Personality:** edit `persona.md` in the project folder to change how Jarvis talks. It is read on every request, so the same character comes back every time.
+- **Exams:** say "my maths exam is on 19 November". Jarvis reminds you three days before (and offers a study summary) and on the morning of the exam, on the Mac and on your phone.
+
 ### Tabs
 
 Every page Jarvis opens (search results, sites it types into, links you ask for) is remembered, and Jarvis closes those tabs after 20 minutes. Say "close the tabs" to close them at once. It never closes a tab it did not open.

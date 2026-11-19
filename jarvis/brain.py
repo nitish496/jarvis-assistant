@@ -96,6 +96,18 @@ Music at 3 am: "Playing it. Quietly, I'd suggest, for the neighbours' sake."
 """
 
 
+PERSONA_FILE = config.ROOT / "persona.md"
+
+
+def persona_text() -> str:
+    """The personality, from persona.md (edit it to change how Jarvis talks). Missing file = the default."""
+    try:
+        t = PERSONA_FILE.read_text(encoding="utf-8").strip()
+        return t[:4000] if t else ""
+    except OSError:
+        return ""
+
+
 def system_prompt() -> str:
     """The persona plus what Jarvis has learned about the user and roughly what time it is."""
     import datetime
@@ -104,7 +116,9 @@ def system_prompt() -> str:
     now = datetime.datetime.now()
     part = ("the small hours of the night" if now.hour < 5 else "morning" if now.hour < 12 else
             "afternoon" if now.hour < 17 else "evening" if now.hour < 22 else "late at night")
-    out = SYSTEM_PROMPT + f"\nRight now it is {now.strftime('%A')}, {part}.\n"
+    persona = persona_text()
+    out = (("YOUR PERSONALITY (keep to it in every reply):\n" + persona + "\n\n") if persona else "") \
+        + SYSTEM_PROMPT + f"\nRight now it is {now.strftime('%A')}, {part}.\n"
     from jarvis import skills
     sk = skills.menu()
     if sk:
