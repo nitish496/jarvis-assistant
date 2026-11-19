@@ -51,3 +51,10 @@ def test_food_skill_forbids_card_details_and_unconfirmed_orders():
     from pathlib import Path
     text = (Path(__file__).resolve().parent.parent / "skills" / "order-food.md").read_text()
     assert "Never type card" in text and "Shall I place it" in text and "ONLY after he says yes" in text
+
+
+def test_no_pretending_to_have_read_a_page():
+    from pathlib import Path
+    from jarvis import brain
+    assert "did not open" in (Path(__file__).resolve().parent.parent / "persona.md").read_text()
+    assert "Search snippets are not reviews" in brain.SYSTEM_PROMPT
