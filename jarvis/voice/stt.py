@@ -108,6 +108,18 @@ class STT:
         self.ready = True
         print(f"[voice] whisper warm ({self.model}) in {time.time() - t:.1f}s")
 
+    def transcribe_fast(self, audio_i16: np.ndarray) -> str:
+        """A quick English pass with the small model, used only to decide whether to bother with the big
+        one. Costs a fraction of the GPU time, so background noise does not keep the Mac busy."""
+        a = audio_i16.astype(np.float32) / 32768.0
+        with self._lock:
+            import mlx_whisper
+            r = mlx_whisper.transcribe(a, path_or_hf_repo=config.WHISPER_MODEL, language="en",
+                                       condition_on_previous_text=False, temperature=0.0, no_speech_threshold=0.6,
+                                       verbose=None, fp16=True, initial_prompt=PROMPT)
+        text = (r.get("text") or "").strip()
+        return "" if text.lower() in JUNK else text
+
     last_lp = 0.0                  # Whisper's average log-probability of the last clip (closer to 0 = surer)
     last_lang = "en"
 

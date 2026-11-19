@@ -60,7 +60,7 @@ CONVO_MIN_LP = -1.0         # ... and only for speech Whisper is fairly sure of
 GREET_AFTER = 1800.0        # a bare "Jarvis" after this long a gap gets a greeting, not just "Yes, sir?"
 ACKS = ("Yes, sir?", "I'm here, sir.", "Go ahead, sir.", "Listening, sir.")
 PROBE_FRAMES = 30           # 2.4 s window checked for the wake word while Jarvis talks
-PROBE_EVERY = 4             # ... every ~0.32 s
+PROBE_EVERY = 10            # ... every ~0.8 s (each check is a GPU job: keep it rare)
 PROBE_MIN = 10
 MIN_SPEECH_FRAMES = 3
 MIN_RMS = 150.0             # absolute energy floor for "speech"
@@ -541,7 +541,7 @@ class VoiceController:
         try:
             if not (self.speaker.is_speaking or time.time() < self.speaker.speaking_until):
                 return
-            text = self.stt.transcribe(np.concatenate(frames))
+            text = self.stt.transcribe_fast(np.concatenate(frames))
             if DEBUG:
                 self.log(f"[voice] probe: {text!r}")
             if text and wake_anywhere(text)[0]:
@@ -572,6 +572,16 @@ class VoiceController:
             self._set_listening()
         audio = np.concatenate(u.frames)
         t0 = time.time()
+        # Gate: only speech that starts with the wake word (or push-to-talk, a follow-up, or a live
+        # conversation) gets the full transcription. Background noise and Jarvis's own voice stop here,
+        # so they no longer keep the GPU busy.
+        if not (u.ptt or followup or convo):
+            quick = self.stt.transcribe_fast(audio)
+            if not quick or not strip_wake(quick)[0] and not wake_anywhere(quick)[0]:
+                self.stats["transcribed"] += 1
+                self.log(f"[voice] quick check: {quick!r} (no wake word, not transcribed in full)")
+                self._decide("ignored-nowakeword", quick)
+                return
         text = self.stt.transcribe(audio)
         self.stats["transcribed"] += 1
         self.log(f"[voice] heard: {text!r} (wake peak {first_peak:.3f}, whisper {time.time() - t0:.2f}s"
