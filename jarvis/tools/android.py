@@ -142,8 +142,11 @@ register(Tool("phone_look_picture", "Describe the Android phone screen from a pi
               "Personal", 1, phone_screenshot_to_look, lambda i: "Looking at the phone"))
 register(Tool("phone_open_app", "Open an app on the Android phone by its name (e.g. WhatsApp, Gmail, Maps).",
               schema({"name": S}, ["name"]), "Personal", 2, phone_open_app, lambda i: f"Opening {i.get('name', '')} on the phone"))
-register(Tool("phone_tap", "Tap something on the Android phone screen by its visible text (a button, a chat name, a tab).",
-              schema({"text": S}, ["text"]), "Personal", 2, phone_tap, lambda i: f"Tapping {i.get('text', '')} on the phone"))
+PAY_WORDS = re.compile(r"\b(place order|place the order|pay|payment|checkout|confirm order|buy|book now|proceed to pay|order now|send)\b", re.I)
+register(Tool("phone_tap", "Tap something on the Android phone screen by its visible text (a button, a chat name, a tab). "
+              "Tapping anything that pays or places an order always asks him first.",
+              schema({"text": S}, ["text"]), "Personal", 3, phone_tap, lambda i: f"Tapping {i.get('text', '')} on the phone",
+              ask=lambda i: bool(PAY_WORDS.search(str(i.get("text", ""))))))
 register(Tool("phone_type", "Type text into the field that is open on the Android phone. Does not send.",
               schema({"text": S}, ["text"]), "Personal", 2, phone_type, lambda i: f"Typing on the phone: {str(i.get('text', ''))[:60]}"))
 register(Tool("phone_key", "Press back, home or enter on the Android phone. Enter/send asks the user first.",

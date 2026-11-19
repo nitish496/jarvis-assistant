@@ -109,6 +109,10 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 - **Always asks:** sending mail or messages, deleting, moving to Trash and shell commands always ask first, whatever their normal level.
 - **Diagnostics (D):** state, mic, CPU, memory, battery, errors in the last hour, and the shortcuts. M toggles the mic, F sends feedback.
 
+### Ordering food
+
+Say "order my usual" or "order lunch". Jarvis opens your food app on the Android phone (see Phone above), builds the cart from what it has learned you like, and reads you the restaurant, items and total. It places the order only after you say yes. It never types card or bank details; the app's saved payment method is used. Any tap that pays or places an order asks you again on the Mac. Tell it your favourites once ("I like veg biryani from ...") and it remembers them.
+
 ### Tabs
 
 Every page Jarvis opens (search results, sites it types into, links you ask for) is remembered, and Jarvis closes those tabs after 20 minutes. Say "close the tabs" to close them at once. It never closes a tab it did not open.

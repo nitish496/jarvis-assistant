@@ -38,3 +38,16 @@ def test_diagnostics_endpoint_answers(monkeypatch):
             d = await r.json()
             assert r.status == 200 and "shortcuts" in d and "always_ask" in d and d["tools"] > 50
     asyncio.run(go())
+
+
+def test_paying_taps_always_ask_and_ordinary_taps_do_not():
+    t = REGISTRY["phone_tap"]
+    assert t.must_ask({"text": "Place order"}) is True
+    assert t.must_ask({"text": "Pay now"}) is True
+    assert t.must_ask({"text": "Biryani"}) is False
+
+
+def test_food_skill_forbids_card_details_and_unconfirmed_orders():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parent.parent / "skills" / "order-food.md").read_text()
+    assert "Never type card" in text and "Shall I place it" in text and "ONLY after he says yes" in text
