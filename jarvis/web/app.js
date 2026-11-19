@@ -255,6 +255,11 @@
   }));
   let held = false;
   const ptt = (down) => { if (down === held) return; held = down; $("ptt").classList.toggle("held", down); send({ type: "ptt", down }); };
+  $("feedback").onclick = async () => {
+    const text = window.prompt("What should I fix or add? (saved on this Mac)");
+    if (!text || !text.trim()) return;
+    try { await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }); $("feedback").textContent = "THANKS"; setTimeout(() => ($("feedback").textContent = "FEEDBACK"), 1500); } catch (e) { console.error(e); }
+  };
   $("ptt").onpointerdown = () => ptt(true);
   window.addEventListener("pointerup", () => ptt(false));
   const typing = () => /INPUT|TEXTAREA/.test(document.activeElement.tagName);

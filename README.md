@@ -77,6 +77,11 @@ and venv stay where they are and the build takes seconds. Moving the folder brea
 Jarvis with other people, the next step is py2app or briefcase. Because the app is ad-hoc signed, macOS may
 ask for each permission again after a rebuild.
 
+### Learned tasks and feedback (from the NUS idea, made ours)
+
+- **Remember a job:** after a multi-step job that works, Jarvis asks "remember this for next time?". If you say yes, it is saved as a recipe in `skills/`. The first three runs are said step by step; after that only the result.
+- **Feedback:** the FEEDBACK button on the dashboard saves a note to `feedback.jsonl` on this Mac. Nothing is sent anywhere.
+
 ### Phone (Android)
 
 - **Notifications:** install the free **ntfy** app on the Android phone. Open `~/Jarvis/.env` and copy the two topic names from `JARVIS_NTFY_OUT` (Jarvis to you) and `JARVIS_NTFY_IN` (you to Jarvis) into the app as subscriptions. Treat them like passwords. Mail that needs you and reminders then also arrive on the phone. Jarvis can ask you a question on the phone; answer by publishing to the IN topic starting with the question code shown.

@@ -243,6 +243,21 @@ def _make_app() -> web.Application:
             paths.append(str(dest))
         return web.json_response({"paths": paths})
 
+    async def feedback(request: web.Request) -> web.Response:
+        """A note from the dashboard, saved on this Mac (feedback.jsonl). Nothing is sent anywhere."""
+        try:
+            d = await request.json()
+            text = " ".join(str(d.get("text", "")).split())[:2000]
+        except Exception:
+            return web.json_response({"ok": False}, status=400)
+        if not text:
+            return web.json_response({"ok": False, "error": "empty"}, status=400)
+        path = config.DATA_DIR / "feedback.jsonl"
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": time.time(), "text": text}, ensure_ascii=False) + "\n")
+        return web.json_response({"ok": True})
+
+    app.router.add_post("/api/feedback", feedback)
     app.router.add_post("/api/upload", upload)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name:.+}", static)
