@@ -118,7 +118,12 @@ class STT:
                                        condition_on_previous_text=False, temperature=0.0, no_speech_threshold=0.6,
                                        verbose=None, fp16=True, initial_prompt=PROMPT)
         text = (r.get("text") or "").strip()
+        segs = r.get("segments") or []
+        self.fast_lp = float(np.mean([x.get("avg_logprob", -9.0) for x in segs])) if segs else -9.0
         return "" if text.lower() in JUNK else text
+
+    fast_lp = -9.0
+    FAST_SURE = -0.5            # the quick model's average confidence above which its words are used as they are
 
     last_lp = 0.0                  # Whisper's average log-probability of the last clip (closer to 0 = surer)
     last_lang = "en"

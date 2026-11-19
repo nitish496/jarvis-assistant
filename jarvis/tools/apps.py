@@ -231,6 +231,14 @@ async def _claude_reply_state(sent_probe: str) -> str:
     return (out or "").strip()
 
 
+async def dictate_text(text: str) -> None:
+    """Type what he said into the app in front (typing mode). Never into Jarvis's own window."""
+    _guard_front()
+    t = " ".join(str(text).split())
+    if t:
+        await paste_text(t + " ")
+
+
 async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bool = True) -> str:
     """Type a message into the Claude desktop app in the named chat (or the one already open), send it,
     and wait for Claude's answer. Refuses to type if the wrong chat is open."""

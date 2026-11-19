@@ -54,6 +54,8 @@ PREROLL = 8                 # frames kept from before speech onset
 FIRST_WINDOW = 19           # ~1.5 s
 FOLLOWUP_SECONDS = 6.0
 ACK_EXTRA = 4.0             # more time to start talking when Jarvis answered the call aloud first
+DICTATE_ON = {"start typing", "start dictation", "type for me", "typing mode on", "start typing mode"}
+DICTATE_OFF = {"stop typing", "stop dictation", "typing mode off", "stop typing mode", "end typing"}
 CONVO_SECONDS = 25.0         # after a reply, he can keep talking without the name for this long
 CONVO_COOLDOWN = 0.7        # ... starting a moment after Jarvis stops, so his own voice is not taken as an answer
 CONVO_MIN_LP = -1.0         # ... and only for speech Whisper is fairly sure of
@@ -176,6 +178,7 @@ class VoiceController:
         self._followup_t = 0.0                      # stream time at which a bare "Jarvis" was heard
         self._followup_any = False
         self.mic_sleeping = False
+        self.dictating = False
         self._convo_end = 0.0                       # stream time at which the last voice turn finished
         self._convo_turn = False                    # a voice request is being answered right now
         self._prev_state = "idle"
@@ -216,20 +219,21 @@ class VoiceController:
     def _sleep_watch(self) -> None:
         """Let the microphone sleep when nobody is at the Mac, and wake it on the first touch."""
         from .. import power
-        while not self._stop.wait(5.0):
+        while not self._stop.wait(1.0):
             if self.mic is None or self.frame_source is not None:
                 continue
             try:
                 limit = config.MIC_SLEEP_MIN * 60
-                away = power.away(limit)
+                # Paused by him (MIC OFF) always closes the microphone: the orange dot must go out.
+                away = power.away(limit) or self.paused
                 busy = self.speaker.is_speaking or self.hub.state in ("thinking", "speaking") or self.hub.has_pending_permission
-                if away and not self.mic_sleeping and not busy:
+                if away and not self.mic_sleeping and (not busy or self.paused):
                     self.mic_sleeping = True
                     self.mic.stop()
-                    self.log("[voice] microphone asleep (nobody at the Mac)")
+                    self.log("[voice] microphone off (paused by you)" if self.paused else "[voice] microphone asleep (nobody at the Mac)")
                     self.hub.mic_sleeping = True
                     self.hub.emit_threadsafe("mic_sleep", sleeping=True)
-                elif not away and self.mic_sleeping:
+                elif not away and self.mic_sleeping and not self.paused:
                     self.mic_sleeping = False
                     self.mic.start()
                     self.log("[voice] microphone awake")
@@ -370,11 +374,19 @@ class VoiceController:
         self.ptt_up()
 
     def ptt_down(self) -> None:
+        self._wake_mic()                        # push-to-talk opens the microphone even when it was asleep
         if self.speaker.is_speaking:
             self.speaker.stop()                 # its own voice must not become the command
         self._ptt_down = True
         self._ptt_active = True
         self._set_listening()
+
+    def _wake_mic(self) -> None:
+        if self.mic is not None and self.mic_sleeping:
+            self.mic_sleeping = False
+            self.mic.start()
+            self.hub.mic_sleeping = False
+            self.hub.emit_threadsafe("mic_sleep", sleeping=False)
 
     def ptt_up(self) -> None:
         self._ptt_down = False                  # _ptt_active stays latched until the utterance ends
@@ -606,19 +618,43 @@ class VoiceController:
         # Gate: only speech that starts with the wake word (or push-to-talk, a follow-up, or a live
         # conversation) gets the full transcription. Background noise and Jarvis's own voice stop here,
         # so they no longer keep the GPU busy.
-        if not (u.ptt or followup or convo):
+        quick = None
+        if not (u.ptt or followup or convo or self.dictating):
             quick = self.stt.transcribe_fast(audio)
             if not quick or not strip_wake(quick)[0] and not wake_anywhere(quick)[0]:
                 self.stats["transcribed"] += 1
                 self.log(f"[voice] quick check: {quick!r} (no wake word, not transcribed in full)")
                 self._decide("ignored-nowakeword", quick)
                 return
-        text = self.stt.transcribe(audio)
+        # Speed: a clear command the quick model already heard is used straight away; only unclear speech
+        # goes to the large model (which takes several times longer).
+        if quick and not u.busy and self.stt.fast_lp >= self.stt.FAST_SURE and not self.stt.mode == "multi":
+            text = quick
+            self.stt.last_lp, self.stt.last_lang = self.stt.fast_lp, "en-fast"
+        else:
+            text = self.stt.transcribe(audio)
         self.stats["transcribed"] += 1
         self.log(f"[voice] heard: {text!r} (wake peak {first_peak:.3f}, whisper {time.time() - t0:.2f}s"
                  f"{', busy' if u.busy else ''}{', speaking' if u.speaking else ''})")
         if not text:
             self._decide("empty")
+            return
+        _has, _rest = strip_wake(text)                     # "Jarvis, start typing" -> "start typing"
+        phrase = " ".join(_words(_rest if _has else text))
+        # Typing mode: "start typing" / "stop typing". While it is on, what he says is typed into the app in
+        # front, phrase by phrase (after each short pause), instead of being sent to Jarvis.
+        if phrase in DICTATE_ON:
+            self.dictating = True
+            self._decide("dictate-on", text)
+            self._say_line("Typing mode on, sir. Speak, and I will type it.")
+            return
+        if phrase in DICTATE_OFF:
+            self.dictating = False
+            self._decide("dictate-off", text)
+            self._say_line("Typing mode off, sir.")
+            return
+        if self.dictating and not wake_anywhere(text)[0] and not u.ptt:
+            self._type_phrase(text)
             return
         # Playback-aware: while media plays or Jarvis speaks, only the exact word counts
         # (no measured mis-hearings), so lyrics have a higher bar to clear.
@@ -658,6 +694,27 @@ class VoiceController:
             self._act(text, via="followup")
             return
         self._decide("ignored-nowakeword", text)
+
+    def _type_phrase(self, text: str) -> None:
+        from ..tools import apps
+        loop = self.hub.loop
+        if loop is None:
+            return
+        import asyncio as _a
+        fut = _a.run_coroutine_threadsafe(apps.dictate_text(text), loop)
+        try:
+            fut.result(timeout=8)
+            self._decide("dictated", text)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"[voice] could not type: {e}")
+            self._decide("dictate-failed", str(e)[:80])
+            self._say_line("I could not type that, sir.")
+
+    def _say_line(self, text: str) -> None:
+        try:
+            self.speaker.speak(text)
+        except Exception:
+            pass
 
     def _convo_hears(self, text: str) -> bool:
         """He is mid-conversation and spoke without the name. Take it as a request, unless it is only

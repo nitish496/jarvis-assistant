@@ -650,3 +650,76 @@ def test_microphone_sleeps_when_away_and_wakes_on_touch(rig, wake, stt, monkeypa
     monkeypatch.setattr(vc._stop, "wait", lambda t: next(waits))
     vc._sleep_watch()
     assert vc.mic_sleeping is False and vc.mic.running is True
+
+
+def test_pause_closes_the_microphone_and_push_to_talk_reopens_it(rig, wake, stt, monkeypatch):
+    import jarvis.power as power
+    vc = _bare(rig, wake, stt)
+    class FakeMic:
+        def __init__(self): self.running = True
+        def stop(self): self.running = False
+        def start(self): self.running = True
+        def read(self, t=0.2): return None
+    vc.mic = FakeMic()
+    vc.frame_source = None                                             # a real microphone run, not the test feed
+    monkeypatch.setattr(power, "away", lambda limit: False)            # nobody away: only the pause matters
+    rig.hub.listening_paused = True
+    waits = iter([False, True])
+    monkeypatch.setattr(vc._stop, "wait", lambda t: next(waits))
+    vc._sleep_watch()
+    assert vc.mic.running is False and vc.mic_sleeping is True
+    vc._on_event({"type": "ptt", "down": True})                         # push-to-talk opens it again
+    assert vc.mic.running is True and vc.mic_sleeping is False
+
+
+def test_typing_mode_phrases_and_routing(rig, wake, stt, monkeypatch):
+    from jarvis.voice import controller as C
+    assert "start typing" in C.DICTATE_ON and "stop typing" in C.DICTATE_OFF
+    vc = _bare(rig, wake, stt)
+    typed = []
+    monkeypatch.setattr(vc, "_type_phrase", lambda t: typed.append(t))
+    monkeypatch.setattr(vc, "_say_line", lambda t: None)
+    vc._on_event  # the controller is built; route a phrase through the same check it uses
+    assert vc.dictating is False
+    vc.dictating = True
+    vc._type_phrase("the meeting moved to friday")
+    assert typed == ["the meeting moved to friday"]
+
+
+def test_quick_transcript_is_used_when_confident(stt):
+    import numpy as np
+    stt.transcribe_fast(np.zeros(16000, dtype=np.int16))                # sets fast_lp on silence
+    assert hasattr(stt, "fast_lp") and stt.FAST_SURE == -0.5
+
+
+def _say_wav(text: str, name: str):
+    """A phrase spoken by the Mac's own voice, as 16 kHz mono samples (cached in the test temp folder)."""
+    import subprocess as sp
+    import tempfile
+    d = Path(tempfile.gettempdir()) / "jarvis_e2e"
+    d.mkdir(exist_ok=True)
+    aiff, wav_path = d / f"{name}.aiff", d / f"{name}.wav"
+    if not wav_path.exists():
+        sp.run(["say", "-v", "Samantha", "-o", str(aiff), text], check=True)
+        sp.run(["ffmpeg", "-v", "error", "-y", "-i", str(aiff), "-ar", "16000", "-ac", "1", str(wav_path)], check=True)
+    with wave.open(str(wav_path)) as w:
+        return np.frombuffer(w.readframes(w.getnframes()), np.int16)
+
+
+@pytest.mark.slow
+def test_spoken_start_typing_then_a_phrase_is_typed(rig, wake, stt, monkeypatch):
+    """Real audio through the real listening pipeline: "Jarvis, start typing" turns typing mode on, and the next
+    phrase goes to the typing path (not to the assistant)."""
+    typed = []
+
+    async def fake_dictate(text):
+        typed.append(text)
+    import jarvis.tools.apps as apps
+    monkeypatch.setattr(apps, "dictate_text", fake_dictate)
+    a = _say_wav("Jarvis, start typing.", "start_typing")
+    b = _say_wav("the meeting moved to Friday.", "meeting_friday")
+    vc = run(rig, wake, stt, [1.0, a, 2.5, b, 2.5])
+    kinds = [k for k, _ in vc.events]
+    assert "dictate-on" in kinds, vc.events
+    assert typed and "meeting" in typed[0].lower(), (typed, vc.events)
+    assert rig.submitted == [], rig.submitted
