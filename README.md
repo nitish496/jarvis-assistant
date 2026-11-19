@@ -103,6 +103,12 @@ ask for each permission again after a rebuild.
 
 Jarvis keeps what it learns about you as structured notes (`memory.json`, version 2): each note has a kind (identity, preference, person, place, routine, project, other), when it was learned and last used. Only the notes that matter for what you just said come into each request, so it stays small as memory grows. Saying the same thing twice updates one note; a new "lives in ..." replaces the old one and keeps the old text as history. Notes nobody has needed for a year are let go; pinned notes stay ("pin that ..."). The old file is converted on first use, with a backup at `memory.json.v1.bak`.
 
+### Safety and the diagnostics panel (from the JARVIS repo, made ours)
+
+- **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused.
+- **Always asks:** sending mail or messages, deleting, moving to Trash and shell commands always ask first, whatever their normal level.
+- **Diagnostics (D):** state, mic, CPU, memory, battery, errors in the last hour, and the shortcuts. M toggles the mic, F sends feedback.
+
 ### Tabs
 
 Every page Jarvis opens (search results, sites it types into, links you ask for) is remembered, and Jarvis closes those tabs after 20 minutes. Say "close the tabs" to close them at once. It never closes a tab it did not open.

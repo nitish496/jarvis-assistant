@@ -268,6 +268,9 @@
     else if (e.key === "/" && !typing()) { e.preventDefault(); document.querySelector('.tab[data-tab="chat"]').click(); $("text").focus(); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("text").focus(); }
     else if (e.code === "Space" && !typing() && !e.repeat) { e.preventDefault(); ptt(true); }
+    else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "d") { e.preventDefault(); toggleDiag(); }
+    else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "m") { e.preventDefault(); $("listen").click(); }
+    else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("feedback").click(); }
   });
   window.addEventListener("keyup", (e) => { if (e.code === "Space" && held) ptt(false); });
   setInterval(() => {
@@ -280,4 +283,33 @@
   const core = window.JarvisCore($("core"));
 
   connect();
+})();
+
+// ---------------------------------------------------------------- diagnostics panel (D)
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  window.toggleDiag = async () => {
+    const box = $("diag"); box.hidden = !box.hidden;
+    if (!box.hidden) await refresh();
+  };
+  async function refresh() {
+    let d;
+    try { d = await (await fetch("/api/diagnostics", { cache: "no-store" })).json(); }
+    catch (e) { $("diag-rows").innerHTML = "<dt>server</dt><dd>not reachable</dd>"; return; }
+    const s = d.stats || {};
+    const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`;
+    $("diag-rows").innerHTML = [
+      row("state", d.state), row("provider", (d.provider && d.provider.model) || "?"),
+      row("mic", d.mic_asleep ? "asleep" : d.listening ? "on" : "off (paused)"),
+      row("cpu", s.cpu_percent != null ? Math.round(s.cpu_percent) + "%" : "?"),
+      row("memory", s.memory_percent != null ? Math.round(s.memory_percent) + "%" : "?"),
+      row("battery", s.battery_percent != null ? Math.round(s.battery_percent) + "%" + (s.battery_charging ? " (charging)" : "") : "n/a"),
+      row("errors (last hour)", d.errors_last_hour), row("tools", d.tools),
+    ].join("");
+    $("diag-keys").innerHTML = Object.entries(d.shortcuts || {}).map(([k, v]) => row(k, v)).join("");
+    $("diag-ask").textContent = (d.always_ask || []).join(", ");
+  }
+  $("diag-x").onclick = () => { $("diag").hidden = true; };
+  setInterval(() => { if (!$("diag").hidden) refresh(); }, 3000);
 })();

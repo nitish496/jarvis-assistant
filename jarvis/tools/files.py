@@ -19,8 +19,24 @@ PROTECTED = {"/", "/Users", "/System", "/Library", "/Applications", "/private", 
              str(HOME / "Library"), str(HOME / "Movies"), str(HOME / "Music"), str(HOME / "Pictures")}
 
 
+SECRET_DIRS = [HOME / ".ssh", HOME / ".aws", HOME / ".gnupg", HOME / ".config" / "gcloud", HOME / "Library" / "Keychains",
+               HOME / ".docker", HOME / ".kube", HOME / ".npmrc", HOME / ".netrc"]
+
+
 def _p(path: str) -> Path:
-    return Path(os.path.expanduser(path)).expanduser()
+    """The path he named, checked: file tools stay inside his home folder and never touch secret folders
+    (SSH keys, cloud logins, Keychain). Anything else is refused with a plain reason."""
+    p = Path(os.path.expanduser(path)).expanduser()
+    try:
+        real = p.resolve()
+    except Exception:
+        real = p
+    if not (real == HOME or HOME in real.parents):
+        raise ToolError("That is outside your home folder. I only work inside it.")
+    for s in SECRET_DIRS:
+        if real == s or s in real.parents:
+            raise ToolError("That holds secrets (keys or logins), so I will not touch it.")
+    return p
 
 
 def _is_protected(p: Path) -> bool:

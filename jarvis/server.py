@@ -257,6 +257,32 @@ def _make_app() -> web.Application:
             f.write(json.dumps({"t": time.time(), "text": text}, ensure_ascii=False) + "\n")
         return web.json_response({"ok": True})
 
+    async def diagnostics(request: web.Request) -> web.Response:
+        """What is working right now, for the dashboard's diagnostics panel (D). Nothing private."""
+        import json as _j
+        recent_errors = 0
+        try:
+            cutoff = time.time() - 3600
+            for line in (config.DATA_DIR / "actions.jsonl").read_text().splitlines()[-400:]:
+                d = _j.loads(line)
+                if d.get("outcome") == "error" and d.get("ts", 0) > cutoff:
+                    recent_errors += 1
+        except Exception:
+            pass
+        return web.json_response({
+            "stats": st.last_stats,
+            "listening": not hub.listening_paused,
+            "mic_asleep": bool(getattr(hub, "mic_sleeping", False)),
+            "state": hub.state,
+            "provider": hub.provider,
+            "errors_last_hour": recent_errors,
+            "tools": len(__import__("jarvis.tools.registry", fromlist=["REGISTRY"]).REGISTRY),
+            "always_ask": sorted(__import__("jarvis.tools.registry", fromlist=["ALWAYS_ASK"]).ALWAYS_ASK),
+            "shortcuts": {"Space": "talk without the wake word", "Esc": "stand down (stop)",
+                          "D": "this panel", "F": "feedback", "M": "mic on or off"},
+        })
+
+    app.router.add_get("/api/diagnostics", diagnostics)
     app.router.add_post("/api/feedback", feedback)
     app.router.add_post("/api/upload", upload)
     app.router.add_get("/ws", ws_handler)
