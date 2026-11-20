@@ -49,3 +49,9 @@ def test_snooze_brings_last_spoken_back():
     assert "Snoozed for 5 minutes: Call home" in asyncio.run(night.snooze(5))
     waiting = [x for x in reminders._load() if not x["done"]]
     assert len(waiting) == 1 and 4 * 60 < waiting[0]["at"] - time.time() <= 5 * 60
+
+
+def test_reminder_is_said_in_the_script_it_was_written_in():
+    assert reminders.spoken_line("Call home") == "Sir, a reminder: Call home."
+    assert reminders.spoken_line("అమ్మకి ఫోన్ చేయి") == "సర్, రిమైండర్: అమ్మకి ఫోన్ చేయి."
+    assert reminders.spoken_line("माँ को फोन करो") == "सर, रिमाइंडर: माँ को फोन करो।"

@@ -81,6 +81,15 @@ def pending_text() -> str:
     return "\n".join(f"{dt.datetime.fromtimestamp(x['at']):%A %d %B at %H:%M}: {x['title']}" for x in sorted(left, key=lambda x: x["at"]))
 
 
+def spoken_line(title: str) -> str:
+    """The reminder as Jarvis says it, in the script the reminder was written in."""
+    if any("\u0c00" <= c <= "\u0c7f" for c in title):
+        return f"సర్, రిమైండర్: {title}."
+    if any("\u0900" <= c <= "\u097f" for c in title):
+        return f"सर, रिमाइंडर: {title}।"
+    return f"Sir, a reminder: {title}."
+
+
 async def run(hub=None) -> None:
     """Background: speak each reminder when its time comes, once."""
     hub = hub or _hub
@@ -90,7 +99,7 @@ async def run(hub=None) -> None:
             ready = due()
             if ready and not (hub.busy or hub.state != "idle"):
                 for x in ready:
-                    line = f"Sir, a reminder: {x['title']}."
+                    line = spoken_line(x["title"])
                     hub.activity(line, "ask")
                     hub.say("jarvis", line)
                     hub.emit("announce", text=line)
