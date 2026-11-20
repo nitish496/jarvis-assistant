@@ -17,6 +17,8 @@ PROMPT = "Jarvis, open Safari. Hey Jarvis, what time is it?"
 TE_PROMPT = "జార్విస్, ఈ రోజు నా మెయిల్స్ చెక్ చేయి. మ్యూజిక్ ప్లే చెయ్యి."
 TE_MARGIN = 0.15                # Telugu must beat the English reading by this much (short English words come out as Telugu spellings)
 TE_STAMPS = True                # Telugu decodes better with timestamps on (measured: 0.87 vs 0.82)
+EARLY_CLOUD = 0.3               # English probability below this: the cloud request starts at once, in parallel with the local passes
+CLOUD_BUDGET = 5.0              # seconds the cloud may take, counted from when its request started; then the local reading is used
 EN_SURE = 0.75                  # language detector: this sure it is English -> one English pass only
 
 import re as _re
@@ -215,6 +217,14 @@ class STT:
                 if txt:
                     self.last_lp, self.last_lang = lp, lang
                     return clean(txt)
+            early, t_cloud = None, 0.0
+            if p_en < EARLY_CLOUD:                      # clearly not English: ask Gemini now, while the local passes run
+                from . import geminiears as _g
+                if _g.enabled() and _g.MIN_S <= len(a) / 16000 <= _g.MAX_S:
+                    from concurrent.futures import ThreadPoolExecutor
+                    _ex = ThreadPoolExecutor(1)
+                    early, t_cloud = _ex.submit(_g.transcribe, audio_i16), time.time()
+                    _ex.shutdown(wait=False)
             en, lp_en = self._decode(model, feats, "en", PROMPT)
             self.last_lp, self.last_lang = lp_en, "en"
             if p_en >= EN_SURE:
@@ -232,7 +242,16 @@ class STT:
                 best_lp, best = lp_en, fix_words(clean(en))
             from . import geminiears                    # not clear English and Whisper unsure: Gemini listens too
             if geminiears.wanted(p_en, best_lp, len(a), telugu=has_telugu(best) or geminiears.foreign_script(best)):
-                heard = geminiears.transcribe(audio_i16)
+                heard = ""
+                try:
+                    if early is None:
+                        from concurrent.futures import ThreadPoolExecutor
+                        _ex2 = ThreadPoolExecutor(1)
+                        early, t_cloud = _ex2.submit(geminiears.transcribe, audio_i16), time.time()
+                        _ex2.shutdown(wait=False)
+                    heard = early.result(timeout=max(0.3, CLOUD_BUDGET - (time.time() - t_cloud)))
+                except Exception as e:  # noqa: BLE001      (a timeout: the local reading stands)
+                    print(f"[voice] cloud ears gave up after {time.time() - t_cloud:.1f}s ({type(e).__name__}); using the local reading")
                 if heard:
                     self.last_lp, self.last_lang = max(best_lp, -0.3), "te-cloud" if has_telugu(heard) else "cloud"
                     return clean(heard) if geminiears.foreign_script(heard) else fix_words(clean(heard))
