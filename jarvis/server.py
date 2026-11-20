@@ -288,6 +288,8 @@ def _make_app() -> web.Application:
             "speed": __import__("jarvis.timing", fromlist=["summary"]).summary(),
             "online": __import__("jarvis.netwatch", fromlist=["online"]).online,
             "cloud_ears": __import__("jarvis.voice.geminiears", fromlist=["used"]).used,
+            "focus": __import__("jarvis.autopilot", fromlist=["focusing"]).focusing(),
+            "quiet_now": __import__("jarvis.autopilot", fromlist=["quiet_now"]).quiet_now(),
             "tools": len(__import__("jarvis.tools.registry", fromlist=["REGISTRY"]).REGISTRY),
             "always_ask": sorted(__import__("jarvis.tools.registry", fromlist=["ALWAYS_ASK"]).ALWAYS_ASK),
             "shortcuts": {"Space": "talk without the wake word", "Esc": "stand down (stop)",

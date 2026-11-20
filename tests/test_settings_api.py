@@ -131,6 +131,17 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(g["conversation"])
         self.assertFalse(controller.conversation_on())
 
+    async def test_diagnostics_shows_whether_jarvis_is_holding_its_tongue(self):
+        from jarvis import autopilot
+        d = await (await self.http.get(self.base + "/api/diagnostics")).json()
+        self.assertIn("focus", d); self.assertIn("quiet_now", d)
+        try:
+            autopilot.focus(15)
+            d = await (await self.http.get(self.base + "/api/diagnostics")).json()
+            self.assertTrue(d["focus"] and d["quiet_now"])
+        finally:
+            autopilot.focus(0)
+
     async def test_order_saved(self):
         os.environ["NVIDIA_API_KEY"] = "x"
         r = await self.http.post(self.base + "/api/settings", json={"what": "order", "order": ["nvidia", "groq"]})
