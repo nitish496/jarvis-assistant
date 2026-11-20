@@ -231,3 +231,7 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 .set .sw-c[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 8px currentColor; }
 .set input[type="color"] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
 .set .check { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; color: var(--ink); line-height: 1.4; }
+
+/* settings: dropdowns match the dark panel */
+#set select { background: #07131f; color: var(--ink); border: 1px solid var(--line); padding: 4px 8px; font: inherit; border-radius: 2px; }
+#set select:focus { outline: 1px solid var(--acc, #6ec8f0); }
