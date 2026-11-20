@@ -18,10 +18,19 @@ def _slug(name: str) -> str:
     return s or "recipe"
 
 
+def real_steps(steps) -> list[str]:
+    """The steps that say something: at least three letters or digits. A model once saved a recipe whose steps were just
+    "[" and "]"; that must not become a skill."""
+    return [s.strip() for s in (steps or []) if isinstance(s, str) and sum(c.isalnum() for c in s) >= 3]
+
+
 def save(name: str, description: str, steps: list[str]) -> str:
-    """Write a recipe. Returns its skill name."""
+    """Write a recipe. Returns its skill name. Raises ValueError when there is no real step to save."""
+    steps = real_steps(steps)
+    if not steps:
+        raise ValueError("no real steps")
     slug = _slug(name)
-    body = "\n".join(f"{i}. {s.strip()}" for i, s in enumerate(steps, 1) if s.strip())
+    body = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
     text = (f"# {slug}: {' '.join(description.split())}\n\n"
             f"Steps (do them in order; check the screen after each one):\n{body}\n")
     DIR.mkdir(exist_ok=True)

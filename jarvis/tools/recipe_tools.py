@@ -8,7 +8,11 @@ S = {"type": "string"}
 
 
 async def save_recipe(name: str, description: str, steps: list[str]) -> str:
-    slug = recipes.save(name, description, steps)
+    try:
+        slug = recipes.save(name, description, steps)
+    except ValueError:
+        from jarvis.tools.registry import ToolError
+        raise ToolError("I need the actual steps, in words, to save a recipe.")
     return f"Saved as {slug}. Next time I will already know the way."
 
 

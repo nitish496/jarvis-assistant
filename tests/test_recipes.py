@@ -35,3 +35,20 @@ def test_feedback_is_saved_locally(tmp_path, monkeypatch):
     asyncio.run(go())
     rows = [json.loads(l) for l in (tmp_path / "feedback.jsonl").read_text().splitlines()]
     assert rows[-1]["text"] == "the mic dot stays on"
+
+
+def test_symbols_are_not_steps_and_nothing_is_saved_for_them(tmp_path, monkeypatch):
+    import asyncio
+
+    import pytest
+    from jarvis.tools import recipe_tools
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    assert recipes.real_steps(["[", "]", "ok", "open the app", " ", None]) == ["open the app"]
+    with pytest.raises(ValueError):
+        recipes.save("junk", "no description", ["[", "]"])
+    assert list(tmp_path.glob("*.md")) == []
+    with pytest.raises(Exception):
+        asyncio.run(recipe_tools.save_recipe("junk", "x", ["[", "]"]))
+    assert list(tmp_path.glob("*.md")) == []
+    name = recipes.save("good one", "d", ["[", "open the app", "click save"])
+    assert "1. open the app" in (tmp_path / f"{name}.md").read_text() and "[" not in (tmp_path / f"{name}.md").read_text()
