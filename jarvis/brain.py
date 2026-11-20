@@ -492,6 +492,12 @@ class Brain:
             hub.activity(reply.rstrip("."), "info")
             await self._reply_short(reply)
             return True
+        from jarvis import fastinfo
+        quick = fastinfo.answer(text)                     # the time and the date: no model call needed
+        if quick is not None:
+            hub.activity(quick.rstrip(".。"), "info")
+            await self._reply_short(quick)
+            return True
         if _MORNING.match(text.strip()) and not self.quiet:
             await self._morning()
             return True

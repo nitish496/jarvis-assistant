@@ -1,0 +1,69 @@
+"""Questions Jarvis can answer himself in a blink: the time and the date, in English, Telugu and Hindi.
+No model call, so the answer is spoken at once (the model path takes 2 to 3 seconds for the same thing)."""
+from __future__ import annotations
+
+import datetime as dt
+
+from jarvis import config, textnorm
+
+_TIME_EN = {"what time is it", "whats the time", "what is the time", "what time is it now", "what is the time now",
+            "tell me the time", "time please", "current time", "the time", "what time is it right now", "whats the time now",
+            "what's the time", "can you tell me the time", "do you have the time"}
+_DATE_EN = {"whats the date", "what is the date", "whats the date today", "what is the date today", "todays date",
+            "what is todays date", "whats todays date", "what day is it", "what day is it today", "what day is today",
+            "which day is it", "which day is today", "what is today", "whats today", "what date is it"}
+_TIME_TE = {"టైమ్ ఎంత", "ఇప్పుడు టైమ్ ఎంత", "టైమ్ ఎంత అయింది", "ఇప్పుడు టైమ్ ఎంత అయింది", "సమయం ఎంత", "ఇప్పుడు సమయం ఎంత",
+            "టైమ్ చెప్పు", "ఇప్పుడు టైమ్ చెప్పు", "టైమ్ ఎంత అయ్యింది", "టైం ఎంత", "ఇప్పుడు టైం ఎంత"}
+_DATE_TE = {"ఈ రోజు ఏ తేదీ", "ఈరోజు ఏ తేదీ", "ఈ రోజు తేదీ ఎంత", "ఈరోజు తేదీ ఎంత", "ఈ రోజు ఏ రోజు", "ఈరోజు ఏ రోజు", "ఈ రోజు డేట్ ఎంత", "ఈరోజు డేట్ ఎంత"}
+_TIME_HI = {"समय क्या है", "टाइम क्या है", "अभी समय क्या है", "अभी टाइम क्या है", "टाइम क्या हुआ है", "कितने बजे हैं", "अभी कितने बजे हैं", "कितना बजा है"}
+_DATE_HI = {"आज की तारीख क्या है", "आज कौन सा दिन है", "आज तारीख क्या है", "आज क्या तारीख है", "आज कौन सी तारीख है"}
+
+_TE_DAYS = ["సోమవారం", "మంగళవారం", "బుధవారం", "గురువారం", "శుక్రవారం", "శనివారం", "ఆదివారం"]
+_HI_DAYS = ["सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"]
+_TE_MONTHS = ["జనవరి", "ఫిబ్రవరి", "మార్చి", "ఏప్రిల్", "మే", "జూన్", "జూలై", "ఆగస్టు", "సెప్టెంబర్", "అక్టోబర్", "నవంబర్", "డిసెంబర్"]
+_HI_MONTHS = ["जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"]
+
+
+def _te_period(h: int) -> str:
+    return "ఉదయం" if 4 <= h < 12 else "మధ్యాహ్నం" if h < 16 else "సాయంత్రం" if h < 19 else "రాత్రి"
+
+
+def _hi_period(h: int) -> str:
+    return "सुबह" if 4 <= h < 12 else "दोपहर" if h < 16 else "शाम" if h < 19 else "रात"
+
+
+def _kind(text: str) -> tuple[str, str] | None:
+    t = textnorm.clean(text, "'").replace("'", "")
+    for words, kind, lang in ((_TIME_EN, "time", "en"), (_DATE_EN, "date", "en"), (_TIME_TE, "time", "te"),
+                              (_DATE_TE, "date", "te"), (_TIME_HI, "time", "hi"), (_DATE_HI, "date", "hi")):
+        if t in {textnorm.clean(w, "'").replace("'", "") for w in words}:
+            return kind, lang
+    return None
+
+
+def answer(text: str, now: dt.datetime | None = None) -> str | None:
+    """The spoken answer, or None when this is not a plain time or date question."""
+    k = _kind(text)
+    if k is None:
+        return None
+    kind, lang = k
+    now = now or dt.datetime.now()
+    sir = config.PERSONA_SIR
+    h12 = now.hour % 12 or 12
+    if lang == "en":
+        if kind == "time":
+            out = f"It is {h12}:{now.minute:02d} {'AM' if now.hour < 12 else 'PM'}"
+        else:
+            out = f"It is {now:%A}, {now.day} {now:%B}"
+        return out + (", sir." if sir else ".")
+    if lang == "te":
+        if kind == "time":
+            out = f"ఇప్పుడు {_te_period(now.hour)} {h12} గంటల {now.minute} నిమిషాలు"
+        else:
+            out = f"ఈ రోజు {_TE_DAYS[now.weekday()]}, {now.day} {_TE_MONTHS[now.month - 1]}"
+        return out + (" సర్." if sir else ".")
+    if kind == "time":
+        out = f"अभी {_hi_period(now.hour)} के {h12} बजकर {now.minute} मिनट हुए हैं"
+    else:
+        out = f"आज {_HI_DAYS[now.weekday()]}, {now.day} {_HI_MONTHS[now.month - 1]} है"
+    return out + (" सर।" if sir else "।")
