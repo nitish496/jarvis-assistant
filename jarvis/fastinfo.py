@@ -18,6 +18,12 @@ _DATE_TE = {"ఈ రోజు ఏ తేదీ", "ఈరోజు ఏ తేద�
 _TIME_HI = {"समय क्या है", "टाइम क्या है", "अभी समय क्या है", "अभी टाइम क्या है", "टाइम क्या हुआ है", "कितने बजे हैं", "अभी कितने बजे हैं", "कितना बजा है"}
 _DATE_HI = {"आज की तारीख क्या है", "आज कौन सा दिन है", "आज तारीख क्या है", "आज क्या तारीख है", "आज कौन सी तारीख है"}
 
+_BAT_EN = {"battery", "whats the battery", "what is the battery", "how much battery", "how much battery do i have", "how much battery is left",
+           "battery level", "whats my battery", "what is my battery", "hows my battery", "how is my battery", "battery percentage",
+           "how much charge is left", "battery status", "check the battery", "check my battery"}
+_BAT_TE = {"బ్యాటరీ ఎంత ఉంది", "బ్యాటరీ ఎంత", "బ్యాటరీ ఎంత ఉంది ఇప్పుడు", "బ్యాటరీ ఎంత శాతం ఉంది", "ఛార్జింగ్ ఎంత ఉంది", "చార్జింగ్ ఎంత ఉంది"}
+_BAT_HI = {"बैटरी कितनी है", "बैटरी कितनी बची है", "बैटरी कितना है", "बैटरी कितने प्रतिशत है", "चार्जिंग कितनी है"}
+
 _TE_DAYS = ["సోమవారం", "మంగళవారం", "బుధవారం", "గురువారం", "శుక్రవారం", "శనివారం", "ఆదివారం"]
 _HI_DAYS = ["सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"]
 _TE_MONTHS = ["జనవరి", "ఫిబ్రవరి", "మార్చి", "ఏప్రిల్", "మే", "జూన్", "జూలై", "ఆగస్టు", "సెప్టెంబర్", "అక్టోబర్", "నవంబర్", "డిసెంబర్"]
@@ -34,21 +40,45 @@ def _hi_period(h: int) -> str:
 
 def _kind(text: str) -> tuple[str, str] | None:
     t = textnorm.clean(text, "'").replace("'", "")
-    for words, kind, lang in ((_TIME_EN, "time", "en"), (_DATE_EN, "date", "en"), (_TIME_TE, "time", "te"),
+    for words, kind, lang in ((_BAT_EN, "battery", "en"), (_BAT_TE, "battery", "te"), (_BAT_HI, "battery", "hi"), (_TIME_EN, "time", "en"), (_DATE_EN, "date", "en"), (_TIME_TE, "time", "te"),
                               (_DATE_TE, "date", "te"), (_TIME_HI, "time", "hi"), (_DATE_HI, "date", "hi")):
         if t in {textnorm.clean(w, "'").replace("'", "") for w in words}:
             return kind, lang
     return None
 
 
-def answer(text: str, now: dt.datetime | None = None) -> str | None:
-    """The spoken answer, or None when this is not a plain time or date question."""
+def battery() -> tuple[float | None, bool]:
+    """(percent, plugged in) from this Mac; (None, True) on a desktop without a battery."""
+    try:
+        import psutil
+        b = psutil.sensors_battery()
+        return (b.percent, bool(b.power_plugged)) if b else (None, True)
+    except Exception:  # noqa: BLE001
+        return None, True
+
+
+def answer(text: str, now: dt.datetime | None = None, bat=None) -> str | None:
+    """The spoken answer, or None when this is not a plain time, date or battery question."""
     k = _kind(text)
     if k is None:
         return None
     kind, lang = k
     now = now or dt.datetime.now()
     sir = config.PERSONA_SIR
+    if kind == "battery":
+        pct, plugged = (bat or battery())
+        if pct is None:
+            return {"en": "This Mac has no battery", "te": "ఈ మ్యాక్‌కి బ్యాటరీ లేదు", "hi": "इस मैक में बैटरी नहीं है"}[lang] + \
+                   {"en": ", sir." if sir else ".", "te": " సర్." if sir else ".", "hi": " सर।" if sir else "।"}[lang]
+        p = round(pct)
+        if lang == "en":
+            out = f"Battery is at {p} percent" + (", charging" if plugged else "")
+            return out + (", sir." if sir else ".")
+        if lang == "te":
+            out = f"బ్యాటరీ {p} శాతం ఉంది" + (", ఛార్జ్ అవుతోంది" if plugged else "")
+            return out + (" సర్." if sir else ".")
+        out = f"बैटरी {p} प्रतिशत है" + (", चार्ज हो रही है" if plugged else "")
+        return out + (" सर।" if sir else "।")
     h12 = now.hour % 12 or 12
     if lang == "en":
         if kind == "time":

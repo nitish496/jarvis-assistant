@@ -61,3 +61,24 @@ def test_brain_answers_without_calling_the_model():
 
 def test_a_bare_word_is_not_enough():
     assert fastinfo.answer("time", NOW) is None and fastinfo.answer("time?", NOW) is None and fastinfo.answer("date", NOW) is None
+
+
+@pytest.mark.parametrize("text,expect", [
+    ("how much battery do I have?", "Battery is at 84 percent, sir."),
+    ("battery", "Battery is at 84 percent, sir."),
+    ("బ్యాటరీ ఎంత ఉంది", "బ్యాటరీ 84 శాతం ఉంది సర్."),
+    ("बैटरी कितनी है", "बैटरी 84 प्रतिशत है सर।"),
+])
+def test_battery_questions(text, expect):
+    assert fastinfo.answer(text, NOW, bat=(83.6, False)) == expect
+
+
+def test_battery_charging_and_no_battery():
+    assert fastinfo.answer("how's my battery", NOW, bat=(40, True)) == "Battery is at 40 percent, charging, sir."
+    assert fastinfo.answer("battery level", NOW, bat=(None, True)) == "This Mac has no battery, sir."
+    assert fastinfo.answer("బ్యాటరీ ఎంత", NOW, bat=(None, True)) == "ఈ మ్యాక్‌కి బ్యాటరీ లేదు సర్."
+
+
+def test_battery_in_other_sentences_goes_to_the_model():
+    assert fastinfo.answer("my battery died yesterday", NOW, bat=(50, False)) is None
+    assert fastinfo.answer("tell me about battery technology", NOW, bat=(50, False)) is None
