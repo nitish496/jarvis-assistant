@@ -18,6 +18,10 @@ from .brain import (HISTORY_LIMIT, MAX_STEPS, MAX_TOKENS, Brain, SentenceChunker
 from .core import hub
 from .tools import registry
 
+class _Stalled(Exception):
+    """The stream started and then went silent: the server is holding the connection open."""
+
+
 MISSING_GEMINI_KEY = "I need a Gemini API key. Add it to the dot env file in the project folder."
 
 
@@ -92,34 +96,49 @@ class GeminiBrain(Brain):
             self._safe_len = len(self.history)
         hub.activity("Stopped after too many steps", "warn")
 
+    STALL = 4.0                  # seconds of silence, once an answer has started, before the stream is given up on
+
     async def _stream_once(self, client):
-        """One model call. Streams text out sentence by sentence; returns (parts, finish_reason)."""
-        chunker = SentenceChunker()
-        round_text, parts, finish = "", [], None
-        async for chunk in self._chunks(client):
-            cand = (chunk.candidates or [None])[0]
-            if cand is None:
-                continue
-            if cand.finish_reason is not None:
-                finish = getattr(cand.finish_reason, "name", str(cand.finish_reason))
-            for p in (cand.content.parts if cand.content and cand.content.parts else []):
-                if getattr(p, "thought", False):
-                    parts.append(p)
-                    continue
-                if getattr(p, "function_call", None):
-                    parts.append(p)
-                    continue
-                delta = p.text or ""
-                parts.append(p)
-                if not delta:
-                    continue
-                if hub.state != "speaking":
-                    self._state("speaking")
-                round_text += delta
-                self._said += delta
-                self._partial()
-                for sent in chunker.feed(delta):
-                    self._say_chunk(sent)
+        """One model call. Streams text out sentence by sentence; returns (parts, finish_reason).
+        A stream that stalls after it started: if there is text or a tool call, that is the answer; if there is
+        nothing yet, ask once more (nothing has been spoken, so nothing is said twice)."""
+        for attempt in (1, 2):
+            chunker = SentenceChunker()
+            round_text, parts, finish = "", [], None
+            try:
+                async for chunk in self._chunks(client):
+                    cand = (chunk.candidates or [None])[0]
+                    if cand is None:
+                        continue
+                    if cand.finish_reason is not None:
+                        finish = getattr(cand.finish_reason, "name", str(cand.finish_reason))
+                    for p in (cand.content.parts if cand.content and cand.content.parts else []):
+                        if getattr(p, "thought", False):
+                            parts.append(p)
+                            continue
+                        if getattr(p, "function_call", None):
+                            parts.append(p)
+                            continue
+                        delta = p.text or ""
+                        parts.append(p)
+                        if not delta:
+                            continue
+                        if hub.state != "speaking":
+                            self._state("speaking")
+                        round_text += delta
+                        self._said += delta
+                        self._partial()
+                        for sent in chunker.feed(delta):
+                            self._say_chunk(sent)
+                break
+            except _Stalled:
+                useful = round_text.strip() or any(getattr(p, "function_call", None) for p in parts)
+                if useful:
+                    hub.activity("The answer stalled, using what arrived", "warn")
+                    break
+                if attempt == 2:
+                    raise asyncio.TimeoutError("the model went silent")
+                hub.activity("The answer stalled before it began, asking again", "warn")
         for sent in chunker.flush():
             self._say_chunk(sent)
         if round_text.strip():
@@ -214,7 +233,13 @@ class GeminiBrain(Brain):
             it, first = won
             timing.mark("model_first_chunk")
             yield first
-            async for chunk in it:
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(it.__anext__(), self.STALL)
+                except StopAsyncIteration:
+                    return
+                except asyncio.TimeoutError:
+                    raise _Stalled()
                 yield chunk
             return
         last: Exception | None = None
