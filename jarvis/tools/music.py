@@ -186,18 +186,34 @@ def _norm(text: str) -> str:
     return textnorm.clean(text, "'%-")
 
 
-_PAUSE = {"pause", "pause music", "pause the music", "pause it", "pause the song", "pause playback"}
+_PAUSE = {"pause", "pause music", "pause the music", "pause it", "pause the song", "pause playback",
+          "పాట పాజ్ చేయి", "మ్యూజిక్ పాజ్ చేయి", "పాజ్", "పాట ఆపు", "మ్యూజిక్ ఆపు", "गाना रोको", "म्यूजिक रोको", "गाना पॉज़ करो"}
 _RESUME = {"resume", "resume music", "resume the music", "continue", "continue music", "unpause",
-           "play", "play music", "play the music", "continue playing", "keep playing", "resume playing"}
+           "play", "play music", "play the music", "continue playing", "keep playing", "resume playing",
+           "మళ్ళీ ప్లే చేయి", "మ్యూజిక్ ప్లే చేయి", "పాట ప్లే చేయి", "गाना चलाओ", "म्यूजिक चलाओ"}
 _NEXT = {"skip", "next", "next song", "next track", "skip song", "skip this", "skip this song", "skip track",
-         "skip it", "play next", "play the next song"}
+         "skip it", "play next", "play the next song",
+         "నెక్స్ట్ సాంగ్", "నెక్స్ట్ పాట", "తరువాత పాట", "ఇంకో పాట", "अगला गाना", "अगला"}
 _PREV = {"previous", "previous song", "previous track", "go back", "last song", "play previous",
-         "play the previous song", "go to the previous song"}
-_STOP = {"stop music", "stop the music", "stop playing", "stop the song", "stop playing music", "stop song"}
+         "play the previous song", "go to the previous song",
+         "ముందు పాట", "ప్రివియస్ సాంగ్", "పాత పాట", "पिछला गाना", "पिछला"}
+_STOP = {"stop music", "stop the music", "stop playing", "stop the song", "stop playing music", "stop song",
+         "పాట స్టాప్ చేయి", "మ్యూజిక్ స్టాప్ చేయి", "गाना बंद करो", "म्यूजिक बंद करो"}
 _UP = {"volume up", "louder", "turn it up", "turn up the volume", "increase volume", "increase the volume",
-       "raise the volume", "turn the volume up"}
+       "raise the volume", "turn the volume up",
+       "వాల్యూమ్ పెంచు", "సౌండ్ పెంచు", "సౌండ్ పెంచండి", "आवाज़ बढ़ाओ", "आवाज बढ़ाओ", "वॉल्यूम बढ़ाओ"}
 _DOWN = {"volume down", "quieter", "turn it down", "turn down the volume", "decrease volume",
-         "decrease the volume", "lower the volume", "turn the volume down"}
+         "decrease the volume", "lower the volume", "turn the volume down",
+         "వాల్యూమ్ తగ్గించు", "సౌండ్ తగ్గించు", "సౌండ్ తగ్గించండి", "आवाज़ कम करो", "आवाज कम करो", "वॉल्यूम कम करो"}
+
+
+def _in_his_language(said: str, english: str, telugu: str, hindi: str) -> str:
+    """The short reply in the script he spoke: Telugu letters, Devanagari, else English."""
+    if any("\u0c00" <= c <= "\u0c7f" for c in said):
+        return telugu
+    if any("\u0900" <= c <= "\u097f" for c in said):
+        return hindi
+    return english
 
 
 async def _music_paused() -> bool:
@@ -258,6 +274,6 @@ async def try_direct(text: str) -> Optional[str]:
     ok, out = await registry.execute(*call)
     if ok:
         if out.startswith("Music is not"):
-            return "Nothing is playing."
-        return reply_ok
+            return _in_his_language(text, "Nothing is playing.", "ఏ పాటా ప్లే అవ్వడం లేదు సర్.", "कुछ नहीं चल रहा है।")
+        return _in_his_language(text, reply_ok, "సరే సర్.", "ठीक है।") if not reply_ok.startswith(("Playing", "Volume")) else reply_ok
     return out
