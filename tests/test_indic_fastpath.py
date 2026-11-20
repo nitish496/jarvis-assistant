@@ -35,3 +35,11 @@ def test_morning_greeting_starts_the_briefing(text):
 def test_longer_or_other_greetings_do_not(text):
     from jarvis.brain import _MORNING
     assert not _MORNING.match(text.strip())
+
+
+def test_voice_controller_knows_hindi_stop_yes_no_and_goodbye():
+    from jarvis.voice import controller as c
+    assert c.is_stop("रुको") and c.is_stop("బస్".replace("బస్", "बस")) and c.is_stop("ఆపు")
+    assert not c.is_stop("गाना बंद करो ज़ोर से")
+    assert c._answer("हाँ", c.YES) and c._answer("ठीक है", c.YES) and c._answer("नहीं", c.NO) and c._answer("అవును", c.YES)
+    assert c.END_CONVO.match("धन्यवाद") and c.END_CONVO.match("ధన్యవాదాలు") and not c.END_CONVO.match("गाना चलाओ")

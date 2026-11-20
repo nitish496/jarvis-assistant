@@ -72,16 +72,19 @@ FRAME_SECONDS = FRAME / RATE
 DEBUG = bool(os.getenv("JARVIS_VOICE_DEBUG"))
 
 STOP_SET = {"stop", "wait", "cancel", "quiet", "enough", "be quiet", "shut up", "hold on", "pause",
-            "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "ఆపేయ్", "ఆపేయండి", "చాలు", "స్టాప్", "స్టాప", "వెయిట్", "సైలెంట్", "ఆపు ఆపు"}
+            "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "ఆపేయ్", "ఆపేయండి", "చాలు", "స్టాప్", "స్టాప", "వెయిట్", "సైలెంట్", "ఆపు ఆపు",
+            "रुको", "रुकिए", "बस", "चुप", "बंद करो", "रुक जाओ", "रुको रुको"}
 STOP_FILLER = {"please", "now", "it", "jarvis", "talking", "that", "thats", "that's", "is", "up", "ok",
                "okay", "thanks", "thank", "you", "for", "a", "second", "moment", "just"}
 YES = {"yes", "yeah", "yep", "confirm", "do it", "go ahead", "sure", "okay", "ok", "proceed", "allow",
-       "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "పంపు", "అలాగే"}
-NO = {"no", "nope", "don't", "do not", "cancel", "deny", "never mind", "stop", "వద్దు", "కాదు", "లేదు", "ఆపు", "క్యాన్సిల్"}
+       "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "పంపు", "అలాగే",
+       "हाँ", "हां", "जी", "ठीक है", "कर दो", "भेज दो", "ज़रूर", "जरूर"}
+NO = {"no", "nope", "don't", "do not", "cancel", "deny", "never mind", "stop", "వద్దు", "కాదు", "లేదు", "ఆపు", "క్యాన్సిల్",
+      "नहीं", "मत करो", "रहने दो", "कैंसल"}
 
 
 END_CONVO = re.compile(r"^(?:ok(?:ay)?[ ,.]*)?(?:thanks?(?: you| a lot)?|thank you|that'?s all|that is all|never ?mind|"
-                       r"stop listening|bye|goodbye|good night|that'?ll do|ధన్యవాదాలు|థాంక్స్|థ్యాంక్స్|సరే చాలు|అంతే)[ ,.!]*(?:jarvis|sir)?[ ,.!]*$", re.I)
+                       r"stop listening|bye|goodbye|good night|that'?ll do|ధన్యవాదాలు|థాంక్స్|థ్యాంక్స్|సరే చాలు|అంతే|धन्यवाद|शुक्रिया|बस इतना ही|शुभ रात्रि)[ ,.!]*(?:jarvis|sir)?[ ,.!]*$", re.I)
 CONVO_ONE_WORD = {"yes", "no", "stop", "pause", "play", "next", "previous", "continue", "repeat", "louder", "quieter", "mute"}
 CONVO_CMD = re.compile(r"\b(?:conversation|continuous|hands[- ]?free) mode\b", re.I)
 
