@@ -296,6 +296,15 @@ def briefing_rows(data: str) -> list[dict]:
             rows.append({"label": "TIP", "value": tip[1]})
     except Exception as e:  # noqa: BLE001
         print(f"[brief] habit tip skipped: {e!r}")
+    try:                                                   # a routine you keep repeating: offer once a month
+        from jarvis import routines
+        from jarvis.tools import registry as _reg
+        steps = routines.offer(set(_reg.REGISTRY))
+        if steps:
+            routines.mark_offered(steps)
+            rows.append({"label": "ROUTINE", "value": routines.line(steps)})
+    except Exception as e:  # noqa: BLE001
+        print(f"[brief] routine offer skipped: {e!r}")
     if chats:
         rows.append({"label": "CHATS", "value": " · ".join(chats)})
     cal = find("calendar")
