@@ -236,8 +236,9 @@ def test_morning_pages_count_the_day():
 def test_mail_that_needs_him(monkeypatch, tmp_path):
     import asyncio
 
-    from jarvis import config, mailwatch
+    from jarvis import config, mailwatch, reminders
     from jarvis.tools import mail
+    monkeypatch.setattr(reminders, "FILE", tmp_path / "reminders.json")      # the autopilot sets a reminder: not in the real file
     monkeypatch.setattr(config, "UNI_DOMAINS", ["student.example.edu", "example.edu"])
     assert mail.judge("Dean", "dean@example.edu", "Circular: exam registration last date")[0] >= 2
     assert mail.judge("Faculty", "x@example.edu", "Hello class")[0] >= 2                  # university mail always
@@ -262,7 +263,8 @@ def test_mail_that_needs_him(monkeypatch, tmp_path):
     assert asyncio.run(mailwatch.check(h, [row("a", 4)])) == [] and h.said == []          # first pass: quiet
     assert asyncio.run(mailwatch.check(h, [row("a", 4)])) == []                           # nothing new
     assert len(asyncio.run(mailwatch.check(h, [row("a", 4), row("b", 4), row("c", 0)]))) == 1
-    assert h.said == ["Sir, new university mail needs you: from Dean, Fee due."]
+    assert len(h.said) == 1 and h.said[0].startswith("Sir, new university mail needs you: from Dean, Fee due.")
+    assert "reminder" in h.said[0]                                                        # and it set one on its own
     assert asyncio.run(mailwatch.check(h, [row("a", 4), row("b", 4)])) == []              # told once only
     h.state = "speaking"
     assert asyncio.run(mailwatch.check(h, [row("d", 4)])) == []                           # not while he is busy
