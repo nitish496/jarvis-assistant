@@ -115,3 +115,40 @@ def test_brain_speaks_the_tool_result_without_the_model(monkeypatch):
     b._chat = boom
     asyncio.run(b.handle("plan my day", "voice"))
     assert said == ["Today's focus: 1. Lab report."]
+
+
+@pytest.mark.parametrize("text,expect", [
+    ("pomodoro", ("start_pomodoro", {})), ("Start a pomodoro", ("start_pomodoro", {})),
+    ("focus mode", ("set_focus", {"minutes": 60})), ("focus for 30 minutes", ("set_focus", {"minutes": 30})),
+    ("focus for two hours", ("set_focus", {"minutes": 120})), ("focus for an hour", ("set_focus", {"minutes": 60})),
+    ("do not disturb for half an hour", ("set_focus", {"minutes": 30})),
+    ("turn off focus mode", ("set_focus", {"minutes": 0})), ("stop do not disturb", ("set_focus", {"minutes": 0})),
+    ("snooze", ("snooze_reminder", {"minutes": 10})), ("snooze that for 20 minutes", ("snooze_reminder", {"minutes": 20})),
+    ("snooze it for an hour", ("snooze_reminder", {"minutes": 60})),
+])
+def test_small_commands_run_at_once(text, expect):
+    assert fastinfo.action_for(text) == expect
+
+
+@pytest.mark.parametrize("text", ["I need to focus on my exam notes", "snooze my alarm tomorrow morning", "focus the camera",
+                                  "tell me about the pomodoro technique", "focus for", "remind me to snooze"])
+def test_other_sentences_are_left_to_the_model(text):
+    assert fastinfo.action_for(text) is None
+
+
+def test_brain_runs_a_small_command_without_the_model(monkeypatch):
+    from jarvis.brain import Brain
+    from jarvis.tools import registry
+    said, calls = [], []
+    b = Brain(client=object(), speak=lambda t: said.append(t))
+
+    async def fake(name, args):
+        calls.append((name, args))
+        return True, "Focus on for 30 minutes."
+    monkeypatch.setattr(registry, "execute", fake)
+
+    async def boom(*a, **k):
+        raise AssertionError("the model must not be called")
+    b._chat = boom
+    asyncio.run(b.handle("focus for 30 minutes", "voice"))
+    assert calls == [("set_focus", {"minutes": 30})] and said == ["Focus on for 30 minutes."]

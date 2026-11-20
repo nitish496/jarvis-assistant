@@ -498,6 +498,12 @@ class Brain:
             hub.activity(quick.rstrip(".。"), "info")
             await self._reply_short(quick)
             return True
+        act = fastinfo.action_for(text)                   # focus, snooze, pomodoro: small, reversible, done at once
+        if act is not None:
+            ok, out = await registry.execute(act[0], act[1])
+            hub.activity(out.rstrip(".") if out else act[0], "info" if ok else "warn")
+            await self._reply_short(out or "Done.")
+            return True
         own = fastinfo.tool_for(text)                     # his own lists and plans: the tool's words are the answer
         if own is not None:
             ok, out = await registry.execute(own, {})

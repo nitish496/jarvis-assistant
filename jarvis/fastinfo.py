@@ -125,3 +125,42 @@ def tool_for(text: str) -> str | None:
         if t in {textnorm.clean(p, "'").replace("'", "") for p in phrases}:
             return tool
     return None
+
+
+import re
+
+_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+        "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty five": 45, "forty": 40, "fifty": 50, "sixty": 60}
+_N = r"(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty five|forty|fifty|sixty)"
+_UNIT = r"(minutes?|mins?|hours?|hrs?)"
+_FOCUS = re.compile(rf"^(?:please )?(?:start |turn on |go into |enable )?(?:focus(?: mode)?|do not disturb|dont disturb me)(?: (?:for|on for) (?:{_N} {_UNIT}|half an hour|half hour))?$")
+_FOCUS_OFF = re.compile(r"^(?:please )?(?:turn off|stop|end|disable|cancel) (?:the )?(?:focus(?: mode)?|do not disturb)$|^focus off$")
+_SNOOZE = re.compile(rf"^(?:please )?snooze(?: (?:it|that|this|the reminder))?(?: for {_N} {_UNIT})?$")
+_POMO = re.compile(r"^(?:please )?(?:start |begin |run )?(?:a |the )?pomodoro(?: timer| round| session)?$")
+
+
+def _minutes(n: str | None, unit: str | None, half: bool) -> float | None:
+    if half:
+        return 30
+    if not n:
+        return None
+    v = int(n) if n.isdigit() else _NUM[n]
+    return v * 60 if unit.startswith("h") else v
+
+
+def action_for(text: str) -> tuple[str, dict] | None:
+    """(tool, arguments) for a plain command that changes something small and reversible: focus on or off, snooze, pomodoro."""
+    t = textnorm.clean(text, "'").replace("'", "")
+    if _POMO.match(t):
+        return "start_pomodoro", {}
+    if _FOCUS_OFF.match(t):
+        return "set_focus", {"minutes": 0}
+    m = _FOCUS.match(t)
+    if m and t.split()[-1] != "please" and ("focus" in t or "disturb" in t):
+        mins = _minutes(m.group(1), m.group(2), "half" in t)
+        return "set_focus", {"minutes": mins or 60}
+    m = _SNOOZE.match(t)
+    if m:
+        mins = _minutes(m.group(1), m.group(2), False)
+        return "snooze_reminder", {"minutes": mins or 10}
+    return None
