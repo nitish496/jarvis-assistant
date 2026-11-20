@@ -48,7 +48,7 @@ async def focus(minutes: float = 60) -> str:
     return f"Focus on for {round(min(m, 720))} minutes. I will hold mail and battery news, but reminders still ring."
 
 
-register(Tool("set_focus", "Focus mode: hold spoken mail and battery news for a number of minutes while he studies or works (reminders still ring). minutes 0 turns it off.",
+register(Tool("set_focus", "Focus mode: hold spoken mail and battery news for a number of minutes while he studies or works (reminders still ring). Use for focus, do not disturb, studying, working, concentrate. minutes 0 turns it off.",
               {"type": "object", "properties": {"minutes": {"type": "number"}}, "required": ["minutes"]}, "System", 1, focus,
               summary=lambda i: f"Focus for {i.get('minutes', '')} minutes"))
 
