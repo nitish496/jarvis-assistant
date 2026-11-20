@@ -52,3 +52,20 @@ def test_no_streak_line_under_three_days(tmp_path, monkeypatch):
 def test_new_feature_tips_exist():
     names = {t for t, _ in habits.FEATURES}
     assert {"set_voice", "set_colour"} <= names
+
+
+def test_week_recap_counts_and_orders(tmp_path, monkeypatch):
+    import time
+    now = time.time()
+    rows = [{"ts": now - 60, "tool": "check_mail", "outcome": "ok"}] * 3 + \
+           [{"ts": now - 60, "tool": "news", "outcome": "ok"},
+            {"ts": now - 20 * 86400, "tool": "news", "outcome": "ok"},
+            {"ts": now - 60, "tool": "x", "outcome": "error"}]
+    _log(tmp_path, monkeypatch, rows)
+    out = habits.week_recap(now)
+    assert "4 things" in out and out.index("check mail 3") < out.index("news 1")
+
+
+def test_week_recap_empty(tmp_path, monkeypatch):
+    _log(tmp_path, monkeypatch, [])
+    assert "Nothing logged" in habits.week_recap()

@@ -108,3 +108,31 @@ def streak_line(now: float | None = None) -> str | None:
     """A short line once the streak reaches 3 days; None otherwise."""
     n = streak(now)
     return f"{n} days in a row working together." if n >= 3 else None
+
+
+def week_counts(now: float | None = None, days: int = 7) -> dict[str, int]:
+    """Successful runs per tool over the last `days` days, from the action log."""
+    now = now or time.time()
+    out: dict[str, int] = {}
+    try:
+        with open(config.ACTION_LOG, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("outcome") == "ok" and now - float(e.get("ts", 0)) <= days * 86400:
+                    out[e["tool"]] = out.get(e["tool"], 0) + 1
+    except OSError:
+        pass
+    return out
+
+
+def week_recap(now: float | None = None) -> str:
+    c = week_counts(now)
+    if not c:
+        return "Nothing logged this week yet."
+    total = sum(c.values())
+    top = sorted(c.items(), key=lambda kv: -kv[1])[:3]
+    names = ", ".join(f"{t.replace('_', ' ')} {n} times" for t, n in top)
+    return f"This week I did {total} things for you. Most used: {names}."

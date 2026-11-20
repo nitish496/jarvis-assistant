@@ -62,3 +62,13 @@ async def _set_colour(colour: str = "", **_) -> str:
 register(Tool("set_colour", "Change Jarvis's accent colour on the dashboard and the notch. Colour: ice, violet, mint, lime, rose, gold, blue, purple, green, red, pink, yellow, orange, white, or a hex like #ff8800.",
               {"type": "object", "properties": {"colour": {"type": "string"}}, "required": ["colour"]}, "System", 1, _set_colour,
               summary=lambda i: f"Changed colour to {i.get('colour', '')}"))
+
+
+async def week_recap() -> str:
+    from jarvis import habits
+    return habits.week_recap()
+
+
+register(Tool("week_recap", "Tell him what Jarvis did for him in the last seven days (counts of the things he used most).",
+              {"type": "object", "properties": {}}, "System", 0, week_recap,
+              summary=lambda i: "Looking at this week"))
