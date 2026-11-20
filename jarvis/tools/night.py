@@ -87,3 +87,19 @@ async def snooze(minutes: float = 10) -> str:
 register(Tool("snooze_reminder", "Snooze the reminder Jarvis just spoke: it comes back after some minutes (default 10).",
               {"type": "object", "properties": {"minutes": {"type": "number"}}}, "Tasks", 1, snooze,
               summary=lambda i: f"Snoozing {i.get('minutes', 10)} minutes"))
+
+
+async def pomodoro(work: float = 25, rest: float = 5) -> str:
+    """Work for a while with news held, then a short break; both ends are spoken."""
+    from jarvis import autopilot
+    from jarvis.tools import agent
+    w, r = max(1.0, min(float(work), 120.0)), max(1.0, min(float(rest), 60.0))
+    autopilot.focus(w)
+    await agent.set_timer(w, f"{w:g} minutes done. Take a {r:g} minute break.")
+    await agent.set_timer(w + r, "Break is over. Ready for the next round?")
+    return f"Pomodoro started: {w:g} minutes of focus, then a {r:g} minute break."
+
+
+register(Tool("start_pomodoro", "Start a study round: focus mode for the work minutes (default 25), a spoken call when it ends, then a short break (default 5) and a call when it is over.",
+              {"type": "object", "properties": {"work": {"type": "number"}, "rest": {"type": "number"}}}, "System", 1, pomodoro,
+              summary=lambda i: f"Pomodoro {i.get('work', 25)} minutes"))

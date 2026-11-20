@@ -22,3 +22,22 @@ def test_lists_tomorrow_only(tmp_path, monkeypatch):
     out = night.build(now)
     assert "Call home" in out and "Next week" not in out
     assert "Lab report" in out and "1 overdue task " in out and "Done" not in out
+
+
+def test_pomodoro_sets_focus_and_two_timers(monkeypatch):
+    import asyncio
+    from jarvis import autopilot
+    from jarvis.tools import agent
+    calls = []
+
+    async def fake_timer(minutes, message=""):
+        calls.append((minutes, message))
+        return "ok"
+    monkeypatch.setattr(agent, "set_timer", fake_timer)
+    try:
+        out = asyncio.run(night.pomodoro(25, 5))
+        assert autopilot.focusing() and "25 minutes of focus" in out
+        assert calls[0][0] == 25 and "break" in calls[0][1]
+        assert calls[1][0] == 30 and "Break is over" in calls[1][1]
+    finally:
+        autopilot.focus(0)
