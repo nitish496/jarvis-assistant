@@ -127,7 +127,7 @@ class GeminiBrain(Brain):
             self._said += " "
         return parts, finish
 
-    HEDGE_AFTER = 5.0            # seconds: if the main model has not started answering by then, ask the other too
+    HEDGE_AFTER = 2.0            # seconds: if the main model has not started answering by then, ask the other too (was 5: the slow turns were exactly that wait)
 
     async def _hedged(self):
         """Open a stream on the main model; if it is slow, ask the backup too and take whichever starts first.
