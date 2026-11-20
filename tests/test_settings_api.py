@@ -1,0 +1,73 @@
+"""Settings endpoints: keys masked, writes refused from another site, order and voice saved."""
+import asyncio
+import os
+import socket
+import unittest
+
+import aiohttp
+
+from jarvis import config, keystore, server, settings, voices
+from jarvis.core import hub
+
+
+def free_port() -> int:
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import tempfile, pathlib
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self._env, self._sf = keystore.ENV, config.SETTINGS_FILE
+        keystore.ENV = self.tmp / ".env"
+        config.SETTINGS_FILE = self.tmp / "s.json"
+        self.port = free_port(); self._port = config.PORT; config.PORT = self.port
+        hub.bind_loop(asyncio.get_running_loop()); hub.stop_event = asyncio.Event(); hub._listeners.clear()
+        self.runner = await server.start_server()
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.http = aiohttp.ClientSession()
+
+    async def asyncTearDown(self):
+        await self.http.close(); await self.runner.cleanup()
+        keystore.ENV, config.SETTINGS_FILE, config.PORT = self._env, self._sf, self._port
+        for k in ("NVIDIA_API_KEY", "JARVIS_CHAIN"):
+            os.environ.pop(k, None)
+
+    async def test_key_saved_and_masked(self):
+        r = await self.http.post(self.base + "/api/settings", json={"what": "key", "provider": "nvidia", "value": "nvapi-secret7777"})
+        j = await r.json()
+        self.assertTrue(j["ok"])
+        row = next(p for p in j["providers"] if p["id"] == "nvidia")
+        self.assertEqual(row["hint"], "…7777")
+        self.assertNotIn("secret", str(j))
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertNotIn("secret", str(g))
+
+    async def test_other_site_refused(self):
+        r = await self.http.post(self.base + "/api/settings", json={"what": "key", "provider": "nvidia", "value": "x"},
+                                 headers={"Origin": "https://evil.example"})
+        self.assertEqual(r.status, 403)
+        self.assertFalse((self.tmp / ".env").exists())
+
+    async def test_bad_request(self):
+        r = await self.http.post(self.base + "/api/settings", json={"what": "key", "provider": "nope", "value": "x"})
+        self.assertEqual(r.status, 400)
+
+    async def test_voice_pick_and_listing(self):
+        r = await self.http.post(self.base + "/api/voice", json={"name": "kore"})
+        self.assertEqual((await r.json())["voice"], "Kore")
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertEqual([v["name"] for v in g["voices"] if v["current"]], ["Kore"])
+        bad = await self.http.post(self.base + "/api/voice", json={"name": "zzz"})
+        self.assertEqual(bad.status, 400)
+        evil = await self.http.post(self.base + "/api/voice", json={"name": "Puck"}, headers={"Origin": "https://evil.example"})
+        self.assertEqual(evil.status, 403)
+
+    async def test_order_saved(self):
+        os.environ["NVIDIA_API_KEY"] = "x"
+        r = await self.http.post(self.base + "/api/settings", json={"what": "order", "order": ["nvidia", "groq"]})
+        self.assertEqual((await r.json())["order"][0], "nvidia")
+
+
+if __name__ == "__main__":
+    unittest.main()

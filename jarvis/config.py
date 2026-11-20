@@ -57,6 +57,8 @@ OPENAI_PROVIDERS = {
                  os.getenv("JARVIS_CEREBRAS_MODEL", "gpt-oss-120b"), ("gpt-oss-120b", "qwen", "llama")),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY",
                    os.getenv("JARVIS_OPENROUTER_MODEL", "openai/gpt-oss-120b"), ("gpt-oss-120b", "llama-3.3-70b")),
+    "nvidia": ("https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY",
+               os.getenv("JARVIS_NVIDIA_MODEL", "meta/llama-3.3-70b-instruct"), ("llama-3.3-70b", "llama")),
 }
 
 
@@ -84,7 +86,7 @@ def cloud_chain() -> list[str]:
     JARVIS_CHAIN=groq,gemini sets the order by hand; otherwise: Groq (fastest), the main provider,
     then the rest - each only if its key is present."""
     names = [n.strip() for n in os.getenv("JARVIS_CHAIN", "").lower().split(",") if n.strip()] or \
-        ["groq", PROVIDER, "gemini", "claude", "cerebras", "openrouter"]
+        ["groq", PROVIDER, "gemini", "claude", "cerebras", "nvidia", "openrouter"]
     out = [n for n in dict.fromkeys(names) if has_key(n)]
     return out or [PROVIDER]
 

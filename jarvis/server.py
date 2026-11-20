@@ -286,7 +286,7 @@ def _make_app() -> web.Application:
             "tools": len(__import__("jarvis.tools.registry", fromlist=["REGISTRY"]).REGISTRY),
             "always_ask": sorted(__import__("jarvis.tools.registry", fromlist=["ALWAYS_ASK"]).ALWAYS_ASK),
             "shortcuts": {"Space": "talk without the wake word", "Esc": "stand down (stop)",
-                          "D": "this panel", "F": "feedback", "M": "mic on or off"},
+                          "D": "this panel", "S": "settings", "F": "feedback", "M": "mic on or off"},
         })
 
     async def voices_list(request: web.Request) -> web.Response:
@@ -295,6 +295,9 @@ def _make_app() -> web.Application:
 
     async def voice_pick(request: web.Request) -> web.Response:
         from jarvis import voices
+        o = request.headers.get("Origin")
+        if o is not None and o.split("://", 1)[-1] != request.host:
+            return web.json_response({"ok": False, "error": "not from here"}, status=403)
         try:
             body = await request.json()
         except Exception:
@@ -304,6 +307,36 @@ def _make_app() -> web.Application:
             return web.json_response({"ok": False, "error": "no such voice"}, status=400)
         return web.json_response({"ok": True, "voice": v})
 
+    def _local_only(request: web.Request) -> bool:
+        """Settings change keys, so a page on another site must not be able to call them."""
+        o = request.headers.get("Origin")
+        return o is None or o.split("://", 1)[-1] == request.host
+
+    async def settings_get(request: web.Request) -> web.Response:
+        from jarvis import keystore, voices
+        return web.json_response({**keystore.status(), "voices": voices.listing()})
+
+    async def settings_post(request: web.Request) -> web.Response:
+        from jarvis import keystore
+        if not _local_only(request):
+            return web.json_response({"ok": False, "error": "not from here"}, status=403)
+        try:
+            b = await request.json()
+        except Exception:
+            b = {}
+        what = b.get("what")
+        if what == "key" and keystore.set_key(str(b.get("provider", "")), str(b.get("value", ""))):
+            pass
+        elif what == "order":
+            keystore.set_chain([str(x) for x in (b.get("order") or [])])
+        elif what == "ollama":
+            keystore.set_ollama(str(b.get("url", "")))
+        else:
+            return web.json_response({"ok": False, "error": "bad request"}, status=400)
+        return web.json_response({"ok": True, **keystore.status()})
+
+    app.router.add_get("/api/settings", settings_get)
+    app.router.add_post("/api/settings", settings_post)
     app.router.add_get("/api/voices", voices_list)
     app.router.add_post("/api/voice", voice_pick)
     app.router.add_get("/api/diagnostics", diagnostics)

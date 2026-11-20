@@ -212,3 +212,16 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 .diag dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 8px; }
 .diag dt { color: var(--dim); } .diag dd { margin: 0; color: var(--ink); text-align: right; }
 .diag h3 { font-size: 10px; letter-spacing: .14em; color: var(--dim); margin: 10px 0 4px; font-weight: 600; }
+
+/* settings panel (S) */
+.set { width: 380px; }
+.set .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.set .chip-v { border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 4px 9px; font: inherit; cursor: pointer; }
+.set .chip-v[aria-pressed="true"] { border-color: var(--acc); color: var(--acc); }
+.set .keyrow { display: grid; grid-template-columns: 84px 1fr auto; gap: 6px; align-items: center; margin-bottom: 5px; }
+.set .keyrow:has(#set-ollama) { grid-template-columns: 1fr auto; }
+.set .keyrow label { color: var(--dim); }
+.set input { background: rgba(0,0,0,.3); border: 1px solid var(--line); color: var(--ink); padding: 4px 6px; font: inherit; min-width: 0; }
+.set .order { margin: 0; padding: 0; list-style: none; }
+.set .order li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px; align-items: center; padding: 2px 0; }
+.set .order li.off { opacity: .45; }

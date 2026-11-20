@@ -269,6 +269,7 @@
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("text").focus(); }
     else if (e.code === "Space" && !typing() && !e.repeat) { e.preventDefault(); ptt(true); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "d") { e.preventDefault(); toggleDiag(); }
+    else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); toggleSettings(); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "m") { e.preventDefault(); $("listen").click(); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("feedback").click(); }
   });
@@ -313,4 +314,63 @@
   }
   $("diag-x").onclick = () => { $("diag").hidden = true; };
   setInterval(() => { if (!$("diag").hidden) refresh(); }, 3000);
+})();
+
+// ---------------------------------------------------------------- settings panel (S)
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let st = null;
+  const say = (t) => { $("set-msg").textContent = t; };
+  async function post(url, body) {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json(); if (!j.ok) throw new Error(j.error || "failed"); return j;
+    } catch (e) { say("Could not save: " + e.message); return null; }
+  }
+  function draw() {
+    if (!st) return;
+    $("set-voices").innerHTML = (st.voices || []).map((v) =>
+      `<button type="button" class="chip-v" data-v="${esc(v.name)}" aria-pressed="${v.current}" title="${esc(v.feel)}">${esc(v.name)}</button>`).join("");
+    $("set-voices").querySelectorAll("button").forEach((b) => b.onclick = async () => {
+      const j = await post("/api/voice", { name: b.dataset.v });
+      if (j) { say("Voice: " + j.voice); st.voices.forEach((v) => { v.current = v.name === j.voice; }); draw(); }
+    });
+    $("set-keys").innerHTML = (st.providers || []).map((p) =>
+      `<div class="keyrow"><label for="k-${p.id}">${esc(p.label)}</label>` +
+      `<input id="k-${p.id}" type="password" autocomplete="off" spellcheck="false" placeholder="${p.set ? "saved " + esc(p.hint) : "paste key"}">` +
+      `<button type="button" class="btn" data-p="${p.id}">SAVE</button></div>`).join("");
+    $("set-keys").querySelectorAll("button").forEach((b) => b.onclick = async () => {
+      const inp = $("k-" + b.dataset.p); const j = await post("/api/settings", { what: "key", provider: b.dataset.p, value: inp.value });
+      if (j) { inp.value = ""; st = { ...st, ...j }; say("Saved."); draw(); }
+    });
+    const has = Object.fromEntries((st.providers || []).map((p) => [p.id, p.set]));
+    const order = (st.order || []).concat((st.providers || []).map((p) => p.id).filter((id) => !(st.order || []).includes(id)));
+    $("set-order").innerHTML = order.map((id, i) => {
+      const p = (st.providers || []).find((x) => x.id === id);
+      return `<li class="${has[id] ? "" : "off"}"><span>${i + 1}. ${esc(p ? p.label : id)}${has[id] ? "" : " (no key)"}</span>` +
+        `<button type="button" class="btn" data-up="${i}" aria-label="Move up">↑</button>` +
+        `<button type="button" class="btn" data-dn="${i}" aria-label="Move down">↓</button></li>`;
+    }).join("");
+    const move = async (i, d) => {
+      const o = order.slice(); const j = i + d; if (j < 0 || j >= o.length) return;
+      [o[i], o[j]] = [o[j], o[i]];
+      const r = await post("/api/settings", { what: "order", order: o });
+      if (r) { st = { ...st, ...r }; say("Order saved."); draw(); }
+    };
+    $("set-order").querySelectorAll("[data-up]").forEach((b) => b.onclick = () => move(+b.dataset.up, -1));
+    $("set-order").querySelectorAll("[data-dn]").forEach((b) => b.onclick = () => move(+b.dataset.dn, 1));
+    $("set-ollama").value = (st.ollama && st.ollama.url) || "";
+  }
+  $("set-ollama-save").onclick = async () => {
+    const j = await post("/api/settings", { what: "ollama", url: $("set-ollama").value });
+    if (j) { st = { ...st, ...j }; say("Address saved."); draw(); }
+  };
+  window.toggleSettings = async () => {
+    const box = $("set"); box.hidden = !box.hidden;
+    if (box.hidden) return;
+    try { st = await (await fetch("/api/settings", { cache: "no-store" })).json(); say(""); draw(); }
+    catch (e) { say("Server not reachable."); }
+  };
+  $("set-x").onclick = () => { $("set").hidden = true; };
 })();

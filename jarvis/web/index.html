@@ -92,8 +92,6 @@
   </aside>
 
 </div>
-<script src="core.js"></script>
-<script src="app.js"></script>
 <div class="diag" id="diag" hidden role="dialog" aria-label="Diagnostics">
   <div class="diag-h"><b>DIAGNOSTICS</b><button class="btn" id="diag-x" aria-label="Close">×</button></div>
   <dl id="diag-rows"></dl>
@@ -102,5 +100,19 @@
   <h3>ALWAYS ASKS FIRST</h3>
   <p class="note" id="diag-ask"></p>
 </div>
+<div class="diag set" id="set" hidden role="dialog" aria-label="Settings">
+  <div class="diag-h"><b>SETTINGS</b><button class="btn" id="set-x" aria-label="Close">×</button></div>
+  <h3>VOICE</h3>
+  <div id="set-voices" class="chips"></div>
+  <h3>KEYS (stored on this Mac only)</h3>
+  <div id="set-keys"></div>
+  <h3>WHICH SERVER ANSWERS FIRST</h3>
+  <ol id="set-order" class="order"></ol>
+  <h3>LOCAL MODEL (OLLAMA) ADDRESS</h3>
+  <div class="keyrow"><input id="set-ollama" type="text" spellcheck="false" aria-label="Ollama address"><button class="btn" id="set-ollama-save">SAVE</button></div>
+  <p class="note" id="set-msg"></p>
+</div>
+<script src="core.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
