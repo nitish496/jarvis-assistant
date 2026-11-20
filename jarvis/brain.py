@@ -335,12 +335,8 @@ _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?
 
 
 def _norm(text: str) -> str:
-    import unicodedata
-    # keep letters, digits, spaces, apostrophes and the combining marks that Telugu, Hindi and other scripts
-    # need inside a word (a plain \w drops them and cuts the word to pieces)
-    t = "".join(c if (c.isalnum() or c == "'" or c.isspace() or unicodedata.category(c)[0] == "M") else " "
-                for c in text.lower())
-    return re.sub(r"\s+", " ", t).strip()
+    from jarvis import textnorm
+    return textnorm.clean(text, "'")
 
 
 class Brain:

@@ -35,7 +35,8 @@ _focus = ""               # what he is talking about right now (set by the brain
 # ---------------------------------------------------------------- storage
 
 def _tokens(text: str) -> set[str]:
-    return {w for w in _WORD.findall(text.lower()) if w not in _STOP and len(w) > 1}
+    from jarvis import textnorm
+    return {w for w in textnorm.words(text) if w not in _STOP and len(w) > 1}
 
 
 def _similar(a: str, b: str) -> float:

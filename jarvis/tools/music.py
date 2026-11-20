@@ -182,9 +182,8 @@ register(Tool("set_volume", "Set the Mac output volume to level 0-100, or change
 
 # ---------------------------------------------------------------- fast path
 def _norm(text: str) -> str:
-    t = text.lower().strip()
-    t = re.sub(r"[^\w\s'%-]", " ", t)
-    return re.sub(r"\s+", " ", t).strip()
+    from jarvis import textnorm
+    return textnorm.clean(text, "'%-")
 
 
 _PAUSE = {"pause", "pause music", "pause the music", "pause it", "pause the song", "pause playback"}
