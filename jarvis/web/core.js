@@ -174,5 +174,20 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
       setPaused(p) { paused = !!p; if (!paused && !running) { running = true; requestAnimationFrame(frame); } },
       setState(s) { if (s !== st) waves.push({ t: performance.now(), k: .9 }); st = s; if (s !== "speaking" && s !== "listening") target = 0; },
       push(v) { target = Math.max(0, Math.min(1, v)); lastLevel = performance.now(); },
+      setAccent(rgb) {                                          // the user's colour: idle, speaking, listening and thinking follow it
+        const lift = (k) => rgb.map((x) => Math.round(x + (255 - x) * k));
+        P.idle.c = rgb; P.speaking.c = rgb; P.listening.c = lift(.25); P.thinking.c = lift(.6);
+      },
     };
+};
+// the accent colour for the page and every core on it (#rrggbb)
+window.JarvisAccent = {
+  apply(hex, cores) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return;
+    const n = parseInt(m[1], 16), rgb = [n >> 16, (n >> 8) & 255, n & 255];
+    const hot = rgb.map((x) => Math.round(x + (255 - x) * .85)).join(",");
+    const r = document.documentElement.style;
+    r.setProperty("--acc", hex); r.setProperty("--acc-hot", `rgb(${hot})`); r.setProperty("--line", `rgba(${rgb.join(",")}, .2)`);
+    (cores || []).forEach((c) => c.setAccent && c.setAccent(rgb));
+  },
 };

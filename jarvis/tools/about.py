@@ -49,3 +49,16 @@ async def _set_voice(name: str = "", **_) -> str:
 register(Tool("set_voice", "Change Jarvis's speaking voice. Names: Charon, Puck, Kore, Fenrir, Aoede (Gemini, online), or Local (steady, offline). With no name, say which voice is in use.",
               {"type": "object", "properties": {"name": {"type": "string"}}}, "System", 2, _set_voice,
               summary=lambda i: f"Switched voice to {i.get('name', '')}".strip()))
+
+
+async def _set_colour(colour: str = "", **_) -> str:
+    from jarvis import theme
+    got = theme.set_accent(colour)
+    if got is None:
+        return "I do not know that colour. Try ice, violet, mint, lime, rose or gold, or a hex like #ff8800."
+    return f"Done, sir. Jarvis is {colour.strip().lower()} now."
+
+
+register(Tool("set_colour", "Change Jarvis's accent colour on the dashboard and the notch. Colour: ice, violet, mint, lime, rose, gold, blue, purple, green, red, pink, yellow, orange, white, or a hex like #ff8800.",
+              {"type": "object", "properties": {"colour": {"type": "string"}}, "required": ["colour"]}, "System", 1, _set_colour,
+              summary=lambda i: f"Changed colour to {i.get('colour', '')}"))

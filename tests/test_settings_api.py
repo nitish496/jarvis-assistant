@@ -89,6 +89,15 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
             imaplib.IMAP4_SSL = old
             os.environ.pop("JARVIS_MAIL_PW_A_GMAIL_COM", None)
 
+    async def test_accent_api(self):
+        r = await self.http.post(self.base + "/api/settings", json={"what": "accent", "value": "#ff8800"})
+        self.assertEqual(r.status, 200)
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertEqual(g["accent"], "#ff8800")
+        self.assertIn("Violet", g["presets"])
+        bad = await self.http.post(self.base + "/api/settings", json={"what": "accent", "value": "url(x)"})
+        self.assertEqual(bad.status, 400)
+
     async def test_order_saved(self):
         os.environ["NVIDIA_API_KEY"] = "x"
         r = await self.http.post(self.base + "/api/settings", json={"what": "order", "order": ["nvidia", "groq"]})

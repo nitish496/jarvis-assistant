@@ -205,7 +205,8 @@ def _make_app() -> web.Application:
         ws = web.WebSocketResponse(heartbeat=20)
         await ws.prepare(request)
         loop = asyncio.get_running_loop()
-        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(),
+        from jarvis import theme
+        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "accent": theme.current(),
                 "stats": st.last_stats or await loop.run_in_executor(None, _get_stats)}
         await _send(ws, snap)
         st.clients.add(ws)
@@ -315,7 +316,9 @@ def _make_app() -> web.Application:
     async def settings_get(request: web.Request) -> web.Response:
         from jarvis import keystore, voices
         from jarvis import emailaccounts
-        return web.json_response({**keystore.status(), "voices": voices.listing(), "mail": emailaccounts.listing()})
+        from jarvis import theme
+        return web.json_response({**keystore.status(), "voices": voices.listing(), "mail": emailaccounts.listing(),
+                                  "accent": theme.current(), "presets": theme.PRESETS})
 
     async def settings_post(request: web.Request) -> web.Response:
         from jarvis import keystore
@@ -332,6 +335,10 @@ def _make_app() -> web.Application:
             keystore.set_chain([str(x) for x in (b.get("order") or [])])
         elif what == "ollama":
             keystore.set_ollama(str(b.get("url", "")))
+        elif what == "accent":
+            from jarvis import theme
+            if theme.set_accent(str(b.get("value", ""))) is None:
+                return web.json_response({"ok": False, "error": "not a colour"}, status=400)
         else:
             return web.json_response({"ok": False, "error": "bad request"}, status=400)
         return web.json_response({"ok": True, **keystore.status()})

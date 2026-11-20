@@ -26,6 +26,7 @@
   function handle(ev) {
     switch (ev.type) {
       case "snapshot":
+        if (ev.accent) window.JarvisAccent.apply(ev.accent, cores);
         $("log").innerHTML = ""; live = null; asks.clear();
         (ev.transcript || []).slice(-30).forEach((t) => add(t.role, t.text, true));
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Say "Jarvis", or type here.</p>';
@@ -34,6 +35,7 @@
         micAsleep = !!ev.mic_sleeping; setMicOff(!!ev.listening_paused);
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
+      case "accent": window.JarvisAccent.apply(ev.hex, cores); break;
       case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; setState(shown); break;
       case "transcript":
         add(ev.role, ev.text, ev.final !== false);

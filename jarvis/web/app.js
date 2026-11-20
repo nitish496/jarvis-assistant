@@ -36,6 +36,7 @@
   function handle(ev) {
     switch (ev.type) {
       case "snapshot":
+        if (ev.accent) window.JarvisAccent.apply(ev.accent, [core]);
         $("feed").innerHTML = ""; $("log").innerHTML = ""; asks.clear(); liveMsg = null;
         (ev.activity || []).forEach(addActivity);
         (ev.transcript || []).forEach((t) => addMessage(t.role, t.text, t.source, true));
@@ -46,6 +47,7 @@
         setState(ev.state || "idle", ev.detail || "");
         break;
       case "state": setState(ev.state, ev.detail || ""); break;
+      case "accent": window.JarvisAccent.apply(ev.hex, [core]); break;
       case "activity": addActivity(ev); break;
       case "transcript": addMessage(ev.role, ev.text, ev.source, ev.final !== false); break;
       case "permission":
@@ -330,6 +332,12 @@
   }
   function draw() {
     if (!st) return;
+    $("set-accent").innerHTML = Object.entries(st.presets || {}).map(([n, h]) =>
+      `<button type="button" class="sw-c" data-c="${h}" style="background:${h}" aria-label="${esc(n)}" aria-pressed="${(st.accent || "").toLowerCase() === h}" title="${esc(n)}"></button>`).join("") +
+      `<input type="color" id="set-accent-any" value="${esc(st.accent || "#57cfff")}" aria-label="Any colour">`;
+    const setAcc = async (h) => { const j = await post("/api/settings", { what: "accent", value: h }); if (j) { st.accent = h; draw(); } };
+    $("set-accent").querySelectorAll("[data-c]").forEach((b) => b.onclick = () => setAcc(b.dataset.c));
+    $("set-accent-any").onchange = (e) => setAcc(e.target.value);
     $("set-voices").innerHTML = (st.voices || []).map((v) =>
       `<button type="button" class="chip-v" data-v="${esc(v.name)}" aria-pressed="${v.current}" title="${esc(v.feel)}">${esc(v.name)}</button>`).join("");
     $("set-voices").querySelectorAll("button").forEach((b) => b.onclick = async () => {

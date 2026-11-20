@@ -227,3 +227,6 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 .set .order li.off { opacity: .45; }
 .set .keyrow.mailadd { grid-template-columns: 1fr 1fr auto; }
 .set .mailrow { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 2px 0; }
+.set .sw-c { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.set .sw-c[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 8px currentColor; }
+.set input[type="color"] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
