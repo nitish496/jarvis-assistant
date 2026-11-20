@@ -22,3 +22,14 @@ async def _about(**_) -> str:
 register(Tool("what_can_you_do", "Say briefly what Jarvis can do right now on this Mac: which areas are on, and how many reminders wait.",
               {"type": "object", "properties": {}}, "System", 1, _about,
               summary=lambda i: "Checked what I can do"))
+
+
+async def _forget_approvals(**_) -> str:
+    from jarvis import approvals
+    approvals.forget()
+    return "Done, sir. I will ask before anything risky again."
+
+
+register(Tool("forget_approvals", "Forget every 'always yes' approval, so Jarvis asks again for risky actions.",
+              {"type": "object", "properties": {}}, "System", 1, _forget_approvals,
+              summary=lambda i: "Cleared my remembered approvals"))

@@ -30,3 +30,12 @@ def test_what_can_you_do_lists_on_and_off(tmp_path, monkeypatch):
     monkeypatch.setattr(about.hub, "capabilities", {g: g != "Mail" for g in about.GROUPS})
     text = asyncio.run(about._about())
     assert "Switched off: Mail." in text and "reminder" in text
+
+
+def test_forget_approvals_resets(tmp_path, monkeypatch):
+    monkeypatch.setattr(approvals, "FILE", tmp_path / "a.json")
+    for _ in range(5):
+        approvals.record("tidy_files", True)
+    assert approvals.can_skip("tidy_files")
+    assert "Done" in asyncio.run(about._forget_approvals())
+    assert not approvals.can_skip("tidy_files")

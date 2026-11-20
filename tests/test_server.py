@@ -147,8 +147,10 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         await ws.close()
 
     async def test_stats_pushed(self):
-        ws, _ = await self.connect()
-        m = await self.recv_until(ws, lambda m: m["type"] == "stats", timeout=5)
+        ws, snap = await self.connect()
+        # New clients get the stats inside their first snapshot; later pushes arrive every few seconds.
+        self.assertIn("cpu_percent", snap["stats"])
+        m = await self.recv_until(ws, lambda m: m["type"] == "stats", timeout=12)
         self.assertIn("cpu_percent", m)
         await ws.close()
 
