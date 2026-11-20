@@ -122,6 +122,15 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
         bad = await self.http.post(self.base + "/api/settings", json={"what": "quiet", "value": "late"})
         self.assertEqual(bad.status, 400)
 
+    async def test_conversation_switch(self):
+        from jarvis.voice import controller
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertTrue(g["conversation"] and controller.conversation_on())
+        await self.http.post(self.base + "/api/settings", json={"what": "conversation", "value": False})
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertFalse(g["conversation"])
+        self.assertFalse(controller.conversation_on())
+
     async def test_order_saved(self):
         os.environ["NVIDIA_API_KEY"] = "x"
         r = await self.http.post(self.base + "/api/settings", json={"what": "order", "order": ["nvidia", "groq"]})

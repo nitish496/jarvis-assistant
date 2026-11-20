@@ -334,6 +334,8 @@
   }
   function draw() {
     if (!st) return;
+    $("set-convo").checked = st.conversation !== false;
+    $("set-convo").onchange = async (e) => { const j = await post("/api/settings", { what: "conversation", value: e.target.checked }); if (j) say(e.target.checked ? "I will keep listening after I answer." : "I will wait for my name each time."); };
     $("set-quiet").value = st.quiet || "23-7";
     $("set-quiet").onchange = async (e) => { const j = await post("/api/settings", { what: "quiet", value: e.target.value }); if (j) say(e.target.value === "off" ? "I may speak at any hour." : "I will stay quiet then."); };
     $("set-cloud").checked = !!st.cloud_ears;

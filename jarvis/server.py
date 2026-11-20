@@ -324,7 +324,8 @@ def _make_app() -> web.Application:
         return web.json_response({**keystore.status(), "voices": voices.listing(), "mail": emailaccounts.listing(),
                                   "accent": theme.current(), "presets": theme.PRESETS,
                                   "cloud_ears": settings.get("cloud_ears", "on") != "off",
-                                  "quiet": settings.get("quiet", "") or "23-7"})
+                                  "quiet": settings.get("quiet", "") or "23-7",
+                                  "conversation": settings.get("conversation", "on") != "off"})
 
     async def settings_post(request: web.Request) -> web.Response:
         from jarvis import keystore, settings
@@ -343,6 +344,8 @@ def _make_app() -> web.Application:
             keystore.set_ollama(str(b.get("url", "")))
         elif what == "cloud_ears":
             settings.put("cloud_ears", "on" if b.get("value") else "off")
+        elif what == "conversation":
+            settings.put("conversation", "on" if b.get("value") else "off")
         elif what == "quiet":
             v = str(b.get("value", "")).strip().lower()
             if v != "off" and not __import__("re").fullmatch(r"\d{1,2}-\d{1,2}", v):
