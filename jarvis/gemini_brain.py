@@ -135,16 +135,17 @@ class GeminiBrain(Brain):
         super().__init__(*a, **k)
         self._injected = self._client is not None          # a client handed in (tests): never build a second one
 
-    def _other_client(self):
-        """A client on the next Gemini key, to ask the same model again; None with one key or an injected client."""
+    def _other_client(self, offset: int = 1):
+        """A client on another Gemini key (`offset` keys along), to ask the same model again; None when there is no
+        such other key or a client was handed in."""
         if self._injected:
             return None
         keys = config.keys("gemini")
-        if len(keys) < 2:
+        if len(keys) <= offset:
             return None
         from google import genai
         from google.genai import types
-        n = (getattr(self, "_key_n", 0) + 1) % len(keys)
+        n = (getattr(self, "_key_n", 0) + offset) % len(keys)
         return genai.Client(api_key=keys[n], http_options=types.HttpOptions(timeout=12000))
 
     async def _hedged(self):
@@ -155,7 +156,7 @@ class GeminiBrain(Brain):
         backups = [m for m in config.GEMINI_BACKUPS if m != config.GEMINI_MODEL]
         if getattr(self, "smart", False):
             return None
-        other = self._other_client()
+        other, third = self._other_client(1), self._other_client(2)
         if not backups and other is None:
             return None
 
@@ -170,6 +171,8 @@ class GeminiBrain(Brain):
             stages.append((f"Main model is slow, asking it again on another key", lambda: open_one(config.GEMINI_MODEL, other)))
         if backups:
             stages.append((f"Still slow, asking {backups[0]} too", lambda: open_one(backups[0])))
+        if third is not None:
+            stages.append(("Still nothing, one more try on a third key", lambda: open_one(config.GEMINI_MODEL, third)))
         tasks = [asyncio.ensure_future(open_one(config.GEMINI_MODEL))]
         try:
             while True:

@@ -80,7 +80,7 @@ def _brain(monkeypatch, a, b=None):
     br.HEDGE_AFTER = 0.1
     if b is not None:
         br._injected = False
-        br._other_client = lambda: b
+        br._other_client = lambda offset=1: b if offset == 1 else None
     return br
 
 
@@ -121,3 +121,15 @@ def test_everything_failing_returns_none_for_the_ordinary_path(monkeypatch):
 
 def test_default_hedge_time_is_short():
     assert GeminiBrain.HEDGE_AFTER <= 2.0
+
+
+def test_third_key_is_the_last_racer(monkeypatch):
+    a = KeyClient({"main": 3.0, "backup": 3.0})
+    b = KeyClient({"main": 3.0, "backup": 3.0})
+    c = KeyClient({"main": 0.05, "backup": 3.0})
+    br = _brain(monkeypatch, a, b)
+    br._other_client = lambda offset=1: {1: b, 2: c}.get(offset)
+    t = time.time()
+    it, first = asyncio.run(br._hedged())
+    assert first == "main" and 0.25 < time.time() - t < 1.5          # started after the second wait, answered at once
+    assert c.aio.models.calls == ["main"] and a.aio.models.calls == ["main", "backup"]   # order: other key, backup, third key
