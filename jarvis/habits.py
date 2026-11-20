@@ -25,6 +25,11 @@ FEATURES = [
     ("news", "what's the news today"),
     ("set_voice", "use the Charon voice"),
     ("set_colour", "make the glow green"),
+    ("plan_my_day", "plan my day"),
+    ("start_pomodoro", "start a pomodoro"),
+    ("good_night", "good night"),
+    ("add_repeating_reminder", "remind me every day at 7:30 to take vitamins"),
+    ("study_plan", "make a study plan for physics, exam on the 20th"),
 ]
 
 
