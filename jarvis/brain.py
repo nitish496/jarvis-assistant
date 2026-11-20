@@ -291,6 +291,13 @@ def briefing_rows(data: str) -> list[dict]:
             chats.append(f"{m.group(1)} on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
         elif find(app).startswith("No unread"):
             chats.append(f"none on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
+    try:                                                   # the oldest idea waiting: what to make today
+        from jarvis.tools import ideas as _ideas
+        idea = _ideas.card_line()
+        if idea:
+            rows.append({"label": "MAKE NEXT", "value": idea})
+    except Exception as e:  # noqa: BLE001
+        print(f"[brief] idea line skipped: {e!r}")
     try:                                                   # Mondays: what Jarvis did last week
         from jarvis import habits as _hw
         mon = _hw.monday_recap()

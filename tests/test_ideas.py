@@ -45,3 +45,14 @@ def test_offline_brain_is_offered_the_idea_tools():
     all_tools = [{"name": t.name, "description": t.description} for t in registry.REGISTRY.values()]
     assert "save_idea" in [t["name"] for t in pick_tools("save this idea for a video", all_tools)]
     assert "pick_idea" in [t["name"] for t in pick_tools("what should i make next, pick an idea", all_tools)]
+
+
+def test_card_line_and_morning_rows():
+    assert ideas.card_line() is None
+    run(ideas.save_idea("The bridge that sang"))
+    assert ideas.card_line() == "The bridge that sang"
+    run(ideas.save_idea("Poison king"))
+    assert ideas.card_line() == "The bridge that sang (+1 more)"
+    from jarvis import brain
+    rows = brain.briefing_rows("## Open tasks\n(not available)\n")
+    assert {"label": "MAKE NEXT", "value": "The bridge that sang (+1 more)"} in rows

@@ -53,6 +53,15 @@ def mark_used(query: str) -> dict | None:
     return None
 
 
+def card_line() -> str | None:
+    """One line for the morning card: the oldest idea waiting and how many follow it. None when the box is empty."""
+    w = waiting()
+    if not w:
+        return None
+    more = f" (+{len(w) - 1} more)" if len(w) > 1 else ""
+    return f"{w[0]['text'][:60]}{more}"
+
+
 async def save_idea(text: str) -> str:
     if not str(text).strip():
         raise ToolError("Tell me the idea.")
