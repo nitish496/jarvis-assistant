@@ -82,3 +82,36 @@ def test_battery_charging_and_no_battery():
 def test_battery_in_other_sentences_goes_to_the_model():
     assert fastinfo.answer("my battery died yesterday", NOW, bat=(50, False)) is None
     assert fastinfo.answer("tell me about battery technology", NOW, bat=(50, False)) is None
+
+
+@pytest.mark.parametrize("text,tool", [
+    ("plan my day", "plan_my_day"), ("What should I do today?", "plan_my_day"),
+    ("what's coming up this week", "whats_coming"), ("what is on my plate", "whats_coming"),
+    ("list my ideas", "list_ideas"), ("what should I make next?", "pick_idea"),
+    ("what did you do for me this week", "week_recap"), ("ఈ వారం ఏమి ఉన్నాయి", "whats_coming"),
+])
+def test_own_tool_requests_are_recognised(text, tool):
+    assert fastinfo.tool_for(text) == tool
+
+
+@pytest.mark.parametrize("text", ["plan my day around the exam on friday", "what is coming up in the news",
+                                  "list my ideas for a horror video and rank them", "what did you do"])
+def test_longer_requests_still_go_to_the_model(text):
+    assert fastinfo.tool_for(text) is None
+
+
+def test_brain_speaks_the_tool_result_without_the_model(monkeypatch):
+    from jarvis.brain import Brain
+    from jarvis.tools import registry
+    said = []
+    b = Brain(client=object(), speak=lambda t: said.append(t))
+
+    async def fake(name, args):
+        return True, "Today's focus: 1. Lab report."
+    monkeypatch.setattr(registry, "execute", fake)
+
+    async def boom(*a, **k):
+        raise AssertionError("the model must not be called")
+    b._chat = boom
+    asyncio.run(b.handle("plan my day", "voice"))
+    assert said == ["Today's focus: 1. Lab report."]

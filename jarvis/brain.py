@@ -498,6 +498,13 @@ class Brain:
             hub.activity(quick.rstrip(".。"), "info")
             await self._reply_short(quick)
             return True
+        own = fastinfo.tool_for(text)                     # his own lists and plans: the tool's words are the answer
+        if own is not None:
+            ok, out = await registry.execute(own, {})
+            if ok and out:
+                hub.activity(f"{own.replace('_', ' ').capitalize()}", "info")
+                await self._reply_short(out)
+                return True
         if _MORNING.match(text.strip()) and not self.quiet:
             await self._morning()
             return True

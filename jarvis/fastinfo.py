@@ -97,3 +97,31 @@ def answer(text: str, now: dt.datetime | None = None, bat=None) -> str | None:
     else:
         out = f"आज {_HI_DAYS[now.weekday()]}, {now.day} {_HI_MONTHS[now.month - 1]} है"
     return out + (" सर।" if sir else "।")
+
+
+# Plain requests that one of Jarvis's own read-only tools answers in full. The tool's text is spoken as it is: no model call.
+TOOL_PHRASES = {
+    "plan_my_day": {"plan my day", "plan the day", "plan my day please", "what should i do today", "what do i do today",
+                    "what is my plan for today", "whats my plan for today", "my plan for today",
+                    "ఈ రోజు ప్లాన్ చెప్పు", "నా రోజు ప్లాన్ చెయ్యి", "ఈ రోజు ఏం చేయాలి"},
+    "whats_coming": {"what is coming up", "whats coming up", "what is coming up this week", "whats coming up this week",
+                     "what do i have this week", "what do i have coming up", "what is coming up soon", "whats on this week",
+                     "what is on this week", "what is on my plate", "whats on my plate",
+                     "రేపు ఏమి ఉన్నాయి", "ఈ వారం ఏమి ఉన్నాయి", "ఈ వారం ఏం ఉన్నాయి"},
+    "list_ideas": {"list my ideas", "list ideas", "show my ideas", "what are my ideas", "read my ideas", "my ideas",
+                   "నా ఐడియాలు చెప్పు", "నా ఐడియాస్ చెప్పు"},
+    "pick_idea": {"what should i make next", "what should i make", "which idea next", "pick an idea", "pick idea",
+                  "what should i work on next", "next idea", "which video next", "what video should i make next",
+                  "తర్వాత ఏ వీడియో చేయాలి", "ఏ ఐడియా చేయాలి"},
+    "week_recap": {"what did you do this week", "what did you do for me this week", "weekly recap", "week recap",
+                   "recap of the week", "recap my week", "what have you done this week", "what did you do for me"},
+}
+
+
+def tool_for(text: str) -> str | None:
+    """The name of the tool that answers this plain request by itself, or None."""
+    t = textnorm.clean(text, "'").replace("'", "")
+    for tool, phrases in TOOL_PHRASES.items():
+        if t in {textnorm.clean(p, "'").replace("'", "") for p in phrases}:
+            return tool
+    return None
