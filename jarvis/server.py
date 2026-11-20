@@ -293,7 +293,7 @@ def _make_app() -> web.Application:
             "tools": len(__import__("jarvis.tools.registry", fromlist=["REGISTRY"]).REGISTRY),
             "always_ask": sorted(__import__("jarvis.tools.registry", fromlist=["ALWAYS_ASK"]).ALWAYS_ASK),
             "shortcuts": {"Space": "talk without the wake word", "Esc": "stand down (stop)",
-                          "D": "this panel", "S": "settings", "F": "feedback", "M": "mic on or off"},
+                          "D": "this panel", "S": "settings", "H": "what to say", "F": "feedback", "M": "mic on or off"},
         })
 
     async def voices_list(request: web.Request) -> web.Response:

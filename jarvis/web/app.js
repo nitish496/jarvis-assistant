@@ -272,6 +272,7 @@
     else if (e.code === "Space" && !typing() && !e.repeat) { e.preventDefault(); ptt(true); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "d") { e.preventDefault(); toggleDiag(); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); toggleSettings(); }
+    else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "h") { e.preventDefault(); $("help").hidden = !$("help").hidden; }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "m") { e.preventDefault(); $("listen").click(); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("feedback").click(); }
   });
@@ -402,4 +403,6 @@
     catch (e) { say("Server not reachable."); }
   };
   $("set-x").onclick = () => { $("set").hidden = true; };
+  $("help-x").onclick = () => { $("help").hidden = true; };
+  $("help-btn").onclick = () => { $("help").hidden = !$("help").hidden; };
 })();

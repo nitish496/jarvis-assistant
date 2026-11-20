@@ -18,6 +18,7 @@
       <button class="btn" id="ears" title="Which languages the microphone understands: English and Telugu, or every language">EARS: EN+TE</button>
       <button class="btn" id="ptt" title="Hold to talk (or hold Space)">HOLD TO TALK</button>
       <button class="btn" id="listen" aria-pressed="true" title="Pause or resume the microphone">MIC ON</button>
+      <button class="btn" id="help-btn" title="What to say: everything new, with the exact words (H)">HELP</button>
       <button class="btn" id="feedback" title="Tell me what to fix or what is missing">FEEDBACK</button>
       <button class="btn stop" id="stop" title="Stop everything (Esc)">STOP ALL</button>
     </div>
@@ -99,6 +100,45 @@
   <dl id="diag-keys"></dl>
   <h3>ALWAYS ASKS FIRST</h3>
   <p class="note" id="diag-ask"></p>
+</div>
+<div class="diag help" id="help" hidden role="dialog" aria-label="What to say">
+  <div class="diag-h"><b>TRY SAYING</b><button class="btn" id="help-x" aria-label="Close">×</button></div>
+  <p class="dim">Say "Jarvis, ..." or type it. These answer at once, no waiting:</p>
+  <ul>
+    <li>"what time is it" · "what's the date" · "how much battery do I have"</li>
+    <li>"plan my day" · "what is coming up this week" · "what did you do for me this week"</li>
+    <li>Telugu: "ఇప్పుడు టైమ్ ఎంత" · "బ్యాటరీ ఎంత ఉంది" &nbsp; Hindi: "अभी कितने बजे हैं"</li>
+  </ul>
+  <h3>FOCUS AND TIME</h3>
+  <ul>
+    <li>"focus for two hours" · "turn off focus" · "start a pomodoro"</li>
+    <li>"snooze that for 20 minutes" · "cancel the reminder about mail"</li>
+    <li>"remind me every day at 7:30 to take vitamins"</li>
+    <li>"good night" lists what waits tomorrow</li>
+  </ul>
+  <h3>STUDY</h3>
+  <ul>
+    <li>"my physics exam is on the 20th": reminders a week, 3 days, the evening and the morning of</li>
+    <li>"make a study plan for physics, exam on the 20th, topics optics and waves"</li>
+  </ul>
+  <h3>FOR YOUR VIDEOS</h3>
+  <ul>
+    <li>"save idea: the bridge that sang" · "list my ideas" · "what should I make next" · "idea done: bridge"</li>
+    <li>Copy a script, then "how long is this script"</li>
+    <li>"upload checklist for the bridge video"</li>
+  </ul>
+  <h3>LOOK AND VOICE</h3>
+  <ul>
+    <li>"use the Charon voice" · "make the glow green"</li>
+    <li>Press S: quiet hours, conversation mode, Telugu listening, keys, voice, colour</li>
+  </ul>
+  <h3>HAPPENS BY ITSELF</h3>
+  <ul>
+    <li>Urgent mail: a reminder 3 hours later, said aloud. Mail news waits during quiet hours.</li>
+    <li>Battery warning at 20 and 10 percent. At 22:30, one line if something waits tomorrow.</li>
+    <li>Morning card: MAKE NEXT, TIP, STREAK, and LAST WEEK on Mondays</li>
+    <li>Notch (top centre): next reminder, FOCUS, NO NET · LOCAL, and the voice bars</li>
+  </ul>
 </div>
 <div class="diag set" id="set" hidden role="dialog" aria-label="Settings">
   <div class="diag-h"><b>SETTINGS</b><button class="btn" id="set-x" aria-label="Close">×</button></div>
