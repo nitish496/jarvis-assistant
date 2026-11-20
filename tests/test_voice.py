@@ -741,3 +741,16 @@ def test_mic_is_not_closed_while_push_to_talk_is_held(rig, wake, stt, monkeypatc
     monkeypatch.setattr(vc._stop, "wait", lambda t: next(waits))
     vc._sleep_watch()
     assert vc.mic.running is True and vc.mic_sleeping is False
+
+
+@pytest.mark.slow
+def test_multi_mode_uses_the_same_smart_path_as_english(stt):
+    """'multi' once ran the big model with the language open: slower English and Telugu in Latin letters."""
+    a = np.concatenate([silence(0.3), clip("rishi", "time")])[:48000]
+    old = stt.mode
+    try:
+        stt.mode = "multi"
+        text = stt.transcribe(a)
+        assert "time" in text.lower() and stt.last_lang == "en"
+    finally:
+        stt.mode = old

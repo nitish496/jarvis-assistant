@@ -188,13 +188,11 @@ class STT:
     def transcribe(self, audio_i16: np.ndarray) -> str:
         a = audio_i16.astype(np.float32) / 32768.0
         with self._lock:
-            multi = self.mode == "multi"
+            # "multi" used to hand the clip to the big model with the language left open. Measured: English took
+            # twice as long (0.63 s against 0.33 s) and Telugu came back in Latin letters ("E, Rooju, Vata
+            # Varanam"). The path below does everything it did, so both modes now use it.
             if self._big is None:
                 self._big = multi_ready()
-            if multi:                                   # every language: let Whisper choose
-                text, self.last_lp = self._run(a, config.WHISPER_MULTI, None, PROMPT)
-                self.last_lang = "auto"
-                return fix_words(clean(text))
             if not self._big:                           # only the small English model is here
                 text, self.last_lp = self._run(a, self.model, "en", PROMPT)
                 self.last_lang = "en"

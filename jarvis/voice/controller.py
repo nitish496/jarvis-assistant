@@ -637,7 +637,7 @@ class VoiceController:
                 return
         # Speed: a clear command the quick model already heard is used straight away; only unclear speech
         # goes to the large model (which takes several times longer).
-        if quick and not u.busy and self.stt.fast_lp >= self.stt.FAST_SURE and not self.stt.mode == "multi":
+        if quick and not u.busy and self.stt.fast_lp >= self.stt.FAST_SURE:
             text = quick
             self.stt.last_lp, self.stt.last_lang = self.stt.fast_lp, "en-fast"
         else:
