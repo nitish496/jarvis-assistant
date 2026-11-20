@@ -314,7 +314,8 @@ def _make_app() -> web.Application:
 
     async def settings_get(request: web.Request) -> web.Response:
         from jarvis import keystore, voices
-        return web.json_response({**keystore.status(), "voices": voices.listing()})
+        from jarvis import emailaccounts
+        return web.json_response({**keystore.status(), "voices": voices.listing(), "mail": emailaccounts.listing()})
 
     async def settings_post(request: web.Request) -> web.Response:
         from jarvis import keystore
@@ -335,6 +336,25 @@ def _make_app() -> web.Application:
             return web.json_response({"ok": False, "error": "bad request"}, status=400)
         return web.json_response({"ok": True, **keystore.status()})
 
+    async def mail_account(request: web.Request) -> web.Response:
+        """Add or remove an email account (app password). Adding tests the login first."""
+        from jarvis import emailaccounts
+        if not _local_only(request):
+            return web.json_response({"ok": False, "error": "not from here"}, status=403)
+        try:
+            b = await request.json()
+        except Exception:
+            b = {}
+        if b.get("remove"):
+            emailaccounts.remove(str(b.get("email", "")))
+            return web.json_response({"ok": True, "mail": emailaccounts.listing()})
+        why = await asyncio.get_running_loop().run_in_executor(
+            None, emailaccounts.add, str(b.get("email", "")), str(b.get("password", "")), str(b.get("host", "")))
+        if why:
+            return web.json_response({"ok": False, "error": why}, status=400)
+        return web.json_response({"ok": True, "mail": emailaccounts.listing()})
+
+    app.router.add_post("/api/mail-account", mail_account)
     app.router.add_get("/api/settings", settings_get)
     app.router.add_post("/api/settings", settings_post)
     app.router.add_get("/api/voices", voices_list)

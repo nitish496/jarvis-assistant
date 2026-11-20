@@ -225,3 +225,5 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 .set .order { margin: 0; padding: 0; list-style: none; }
 .set .order li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px; align-items: center; padding: 2px 0; }
 .set .order li.off { opacity: .45; }
+.set .keyrow.mailadd { grid-template-columns: 1fr 1fr auto; }
+.set .mailrow { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 2px 0; }

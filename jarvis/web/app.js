@@ -344,6 +344,13 @@
       const inp = $("k-" + b.dataset.p); const j = await post("/api/settings", { what: "key", provider: b.dataset.p, value: inp.value });
       if (j) { inp.value = ""; st = { ...st, ...j }; say("Saved."); draw(); }
     });
+    $("set-mail").innerHTML = (st.mail || []).map((a) =>
+      `<div class="mailrow"><span>${esc(a.email)}${a.has_password ? "" : " (no password)"}</span><button type="button" class="btn" data-rm="${esc(a.email)}">REMOVE</button></div>`).join("") ||
+      '<p class="note">No extra accounts yet.</p>';
+    $("set-mail").querySelectorAll("[data-rm]").forEach((b) => b.onclick = async () => {
+      const j = await post("/api/mail-account", { remove: true, email: b.dataset.rm });
+      if (j) { st.mail = j.mail; say("Removed."); draw(); }
+    });
     const has = Object.fromEntries((st.providers || []).map((p) => [p.id, p.set]));
     const order = (st.order || []).concat((st.providers || []).map((p) => p.id).filter((id) => !(st.order || []).includes(id)));
     $("set-order").innerHTML = order.map((id, i) => {
@@ -362,6 +369,11 @@
     $("set-order").querySelectorAll("[data-dn]").forEach((b) => b.onclick = () => move(+b.dataset.dn, 1));
     $("set-ollama").value = (st.ollama && st.ollama.url) || "";
   }
+  $("mail-add").onclick = async () => {
+    say("Checking the login...");
+    const j = await post("/api/mail-account", { email: $("mail-addr").value, password: $("mail-pw").value });
+    if (j) { st.mail = j.mail; $("mail-pw").value = ""; $("mail-addr").value = ""; say("Account added."); draw(); }
+  };
   $("set-ollama-save").onclick = async () => {
     const j = await post("/api/settings", { what: "ollama", url: $("set-ollama").value });
     if (j) { st = { ...st, ...j }; say("Address saved."); draw(); }

@@ -63,6 +63,32 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
         evil = await self.http.post(self.base + "/api/voice", json={"name": "Puck"}, headers={"Origin": "https://evil.example"})
         self.assertEqual(evil.status, 403)
 
+    async def test_mail_account_api(self):
+        import imaplib
+        from jarvis import emailaccounts
+        class Fake:
+            def __init__(self, *a, **k): pass
+            def login(self, u, p):
+                if p != "okpassword": raise imaplib.IMAP4.error("no")
+            def logout(self): pass
+        old = imaplib.IMAP4_SSL; imaplib.IMAP4_SSL = Fake
+        try:
+            bad = await self.http.post(self.base + "/api/mail-account", json={"email": "a@gmail.com", "password": "nope"})
+            self.assertEqual(bad.status, 400)
+            evil = await self.http.post(self.base + "/api/mail-account", json={"email": "a@gmail.com", "password": "okpassword"},
+                                        headers={"Origin": "https://evil.example"})
+            self.assertEqual(evil.status, 403)
+            ok = await (await self.http.post(self.base + "/api/mail-account", json={"email": "a@gmail.com", "password": "okpassword"})).json()
+            self.assertEqual(ok["mail"][0]["email"], "a@gmail.com")
+            self.assertNotIn("okpassword", str(ok))
+            g = await (await self.http.get(self.base + "/api/settings")).json()
+            self.assertEqual(len(g["mail"]), 1)
+            gone = await (await self.http.post(self.base + "/api/mail-account", json={"remove": True, "email": "a@gmail.com"})).json()
+            self.assertEqual(gone["mail"], [])
+        finally:
+            imaplib.IMAP4_SSL = old
+            os.environ.pop("JARVIS_MAIL_PW_A_GMAIL_COM", None)
+
     async def test_order_saved(self):
         os.environ["NVIDIA_API_KEY"] = "x"
         r = await self.http.post(self.base + "/api/settings", json={"what": "order", "order": ["nvidia", "groq"]})

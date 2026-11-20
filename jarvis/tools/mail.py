@@ -372,6 +372,11 @@ async def unread_rows(quiet: bool = False) -> list[dict]:
         rows += await uni_rows()
     except ToolError as e:
         errors.append(e)
+    try:
+        from jarvis import emailaccounts
+        rows += await emailaccounts.rows()          # extra accounts read with an app password
+    except Exception:
+        pass
     if not rows and errors:
         raise errors[0]
     return rows
