@@ -31,3 +31,24 @@ def test_same_tip_not_repeated_within_gap(tmp_path, monkeypatch):
     habits.mark_shown("add_reminder", now)
     second = habits.pick(names, now + 60)
     assert first and second and second[0] != first[0]
+
+
+def test_streak_counts_consecutive_days(tmp_path, monkeypatch):
+    import time
+    now = time.time()
+    rows = [{"ts": now - i * 86400, "tool": "x", "outcome": "ok"} for i in (0, 1, 2)]
+    rows.append({"ts": now - 5 * 86400, "tool": "x", "outcome": "ok"})
+    _log(tmp_path, monkeypatch, rows)
+    assert habits.streak(now) == 3 and "3 days" in habits.streak_line(now)
+
+
+def test_no_streak_line_under_three_days(tmp_path, monkeypatch):
+    import time
+    now = time.time()
+    _log(tmp_path, monkeypatch, [{"ts": now, "tool": "x", "outcome": "ok"}])
+    assert habits.streak(now) == 1 and habits.streak_line(now) is None
+
+
+def test_new_feature_tips_exist():
+    names = {t for t, _ in habits.FEATURES}
+    assert {"set_voice", "set_colour"} <= names

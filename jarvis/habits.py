@@ -23,6 +23,8 @@ FEATURES = [
     ("save_recipe", "learn this routine as morning mode"),
     ("phone_notify", "ping my phone when the build is done"),
     ("news", "what's the news today"),
+    ("set_voice", "use the Charon voice"),
+    ("set_colour", "make the glow green"),
 ]
 
 
@@ -74,3 +76,35 @@ def mark_shown(tool: str, now: float | None = None) -> None:
         STATE.write_text(json.dumps(st), encoding="utf-8")
     except OSError:
         pass
+
+
+def streak(now: float | None = None) -> int:
+    """Days in a row (ending today or yesterday) with at least one successful action. 0 if none."""
+    from datetime import datetime, timedelta
+    now = now or time.time()
+    days = set()
+    try:
+        with open(config.ACTION_LOG, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("outcome") == "ok" and e.get("ts"):
+                    days.add(datetime.fromtimestamp(float(e["ts"])).date())
+    except OSError:
+        return 0
+    d = datetime.fromtimestamp(now).date()
+    if d not in days:
+        d -= timedelta(days=1)
+    n = 0
+    while d in days:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+def streak_line(now: float | None = None) -> str | None:
+    """A short line once the streak reaches 3 days; None otherwise."""
+    n = streak(now)
+    return f"{n} days in a row working together." if n >= 3 else None

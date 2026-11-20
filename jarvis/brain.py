@@ -287,6 +287,13 @@ def briefing_rows(data: str) -> list[dict]:
             chats.append(f"{m.group(1)} on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
         elif find(app).startswith("No unread"):
             chats.append(f"none on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
+    try:                                                   # a streak of 3+ days, shown plainly
+        from jarvis import habits as _h
+        line = _h.streak_line()
+        if line:
+            rows.append({"label": "STREAK", "value": line})
+    except Exception as e:  # noqa: BLE001
+        print(f"[brief] streak skipped: {e!r}")
     try:                                                   # one habit tip a fortnight, never the same one twice
         from jarvis import habits
         from jarvis.tools import registry
