@@ -17,7 +17,8 @@ WAKE_FORMS = ("jarvis",
               "జార్విస్", "జార్విస", "జార్వీస్", "జర్విస్", "చార్విస్", "చెర్విస్", "జార్విస్\u200c", "జార్విస్‌", "जार्विस", "जारविस", "जार्विज़", "ஜார்விஸ்", "ಜಾರ್ವಿಸ್", "ജാർവിസ്",
               "জার্ভিস", "જાર્વિસ", "ਜਾਰਵਿਸ", "جارفيس", "جاروس", "جارویس", "джарвис", "ジャービス", "자비스",
               "贾维斯", "賈維斯", "τζάρβις", "ג'רוויס", "จาร์วิส", "yarvis", "jarvís", "žarvis", "dżarwis")
-LEAD_IN = ("hey", "ok", "okay", "hi", "hello", "yo")
+LEAD_IN = ("hey", "ok", "okay", "hi", "hello", "yo",
+           "హే", "హేయ్", "ఓయ్", "ఏయ్", "హలో", "హాయ్", "ఓకే", "हे", "हेय", "ओके", "हेलो", "हैलो", "अरे", "ओए")
 # Mis-hearings MEASURED from Whisper base.en on the Indian-English `say` voice (Rishi), even with the
 # "Jarvis" initial prompt: "Jaramvis", "JARAMVIS", "Jara Mvis", "Jarim Vase", "Jara movies", "Hijaravas".
 # Matched on the first word or the first two words joined. Nothing else is accepted.
