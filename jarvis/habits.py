@@ -1,0 +1,76 @@
+"""Habit hooks: once in a while, Jarvis offers one feature you haven't used lately.
+
+Used = a successful tool run in the action log. The offer shows as one short line on the
+morning card, and never the same feature twice within two weeks."""
+from __future__ import annotations
+
+import json
+import time
+
+from jarvis import config
+
+WEEK = 7 * 86400
+TIP_GAP = 14 * 86400
+STATE = config.DATA_DIR / "habits.json"
+
+# (tool name, one example to say)
+FEATURES = [
+    ("add_reminder", "remind me at six to call home"),
+    ("check_mail", "check my mail"),
+    ("set_away", "go away mode for an hour"),
+    ("add_exam", "my physics exam is on the twelfth"),
+    ("recall", "what did I say about my project"),
+    ("save_recipe", "learn this routine as morning mode"),
+    ("phone_notify", "ping my phone when the build is done"),
+    ("news", "what's the news today"),
+]
+
+
+def last_used(now: float | None = None) -> dict[str, float]:
+    """Latest successful run per tool, from the action log."""
+    seen: dict[str, float] = {}
+    try:
+        with open(config.ACTION_LOG, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("outcome") == "ok":
+                    seen[e["tool"]] = max(seen.get(e["tool"], 0.0), float(e.get("ts", 0)))
+    except OSError:
+        pass
+    return seen
+
+
+def _state() -> dict:
+    try:
+        return json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def pick(registry_names: set[str], now: float | None = None) -> tuple[str, str] | None:
+    """(tool, tip line) for today's card, or None. Only features that exist and are unused for a week."""
+    now = now or time.time()
+    used = last_used(now)
+    shown = _state().get("shown", {})
+    for tool, example in FEATURES:
+        if tool not in registry_names:
+            continue
+        if now - used.get(tool, 0.0) < WEEK:
+            continue
+        if now - shown.get(tool, 0.0) < TIP_GAP:
+            continue
+        return tool, f'Try: say "{example}".'
+    return None
+
+
+def mark_shown(tool: str, now: float | None = None) -> None:
+    now = now or time.time()
+    st = _state()
+    st.setdefault("shown", {})[tool] = now
+    try:
+        STATE.write_text(json.dumps(st), encoding="utf-8")
+    except OSError:
+        pass

@@ -83,3 +83,12 @@ async def run(hub=None) -> None:
         except Exception as e:  # noqa: BLE001
             print(f"[reminders] {e!r}")
         await asyncio.sleep(EVERY)
+
+
+def next_pending() -> dict | None:
+    """The next reminder still waiting, for the notch's glance line: {"title", "minutes"} or None."""
+    left = [x for x in _load() if not x.get("done")]
+    if not left:
+        return None
+    x = min(left, key=lambda x: x.get("at", 0))
+    return {"title": x["title"], "minutes": max(0, round((x.get("at", 0) - time.time()) / 60))}

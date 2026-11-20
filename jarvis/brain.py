@@ -287,6 +287,15 @@ def briefing_rows(data: str) -> list[dict]:
             chats.append(f"{m.group(1)} on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
         elif find(app).startswith("No unread"):
             chats.append(f"none on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
+    try:                                                   # one habit tip a fortnight, never the same one twice
+        from jarvis import habits
+        from jarvis.tools import registry
+        tip = habits.pick(set(registry.REGISTRY))
+        if tip:
+            habits.mark_shown(tip[0])
+            rows.append({"label": "TIP", "value": tip[1]})
+    except Exception as e:  # noqa: BLE001
+        print(f"[brief] habit tip skipped: {e!r}")
     if chats:
         rows.append({"label": "CHATS", "value": " · ".join(chats)})
     cal = find("calendar")

@@ -165,7 +165,12 @@ def _make_app() -> web.Application:
             if st.clients:
                 stats = await asyncio.get_running_loop().run_in_executor(None, _get_stats)
                 st.last_stats = stats
-                broadcast({"type": "stats", **stats})
+                try:
+                    from . import reminders
+                    nxt = reminders.next_pending()
+                except Exception:
+                    nxt = None
+                broadcast({"type": "stats", **stats, "next_reminder": nxt})
             await asyncio.sleep(STATS_INTERVAL)
 
     async def on_startup(app: web.Application) -> None:

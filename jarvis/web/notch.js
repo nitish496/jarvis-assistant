@@ -34,6 +34,7 @@
         micAsleep = !!ev.mic_sleeping; setMicOff(!!ev.listening_paused);
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
+      case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; setState(shown); break;
       case "transcript":
         add(ev.role, ev.text, ev.final !== false);
         break;
@@ -64,13 +65,24 @@
   }
 
   // ---------------------------------------------------------------- state, chat, questions
-  let shown = "idle", micAsleep = false, micOff = false;
+  let shown = "idle", micAsleep = false, micOff = false, nextRem = null;
+  // Glance line: the next reminder's countdown shows under the core while idle, so it's seen without opening anything.
+  function idleWord() {
+    if (micOff) return "MIC OFF";
+    if (micAsleep) return "MIC ASLEEP";
+    if (nextRem) {
+      const m = nextRem.minutes;
+      const t = m >= 60 ? `IN ${Math.round(m / 60)}H` : `IN ${m}M`;
+      return `${t} · ${String(nextRem.title).slice(0, 10).toUpperCase()}`;
+    }
+    return "JARVIS";
+  }
   function setState(s) {
     if (s === "speaking" && shown !== "speaking") native({ speaking: true });       // show while Jarvis talks
     else if (s !== "speaking" && shown === "speaking") native({ speaking: false }); // then hide again
     shown = s;
     document.body.dataset.state = s;
-    if (!document.body.classList.contains("offline")) $("word").textContent = (micOff && s === "idle") ? "MIC OFF" : (micAsleep && s === "idle") ? "MIC ASLEEP" : (WORD[s] || s.toUpperCase());
+    if (!document.body.classList.contains("offline")) $("word").textContent = s === "idle" ? idleWord() : (WORD[s] || s.toUpperCase());
     cores.forEach((c) => c.setState(s));
   }
   function add(role, text, final) {
