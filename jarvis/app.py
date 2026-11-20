@@ -224,6 +224,9 @@ class JarvisApp:
             from jarvis.ollama_brain import ollama_ready
             self._net = asyncio.create_task(netwatch.run(
                 hub, self.brain.switch, ollama_ready, lambda t: self.voice.speaker.speak(t) if self.voice else None))
+        from jarvis import batterywatch
+        self._battery = asyncio.create_task(batterywatch.run(
+            hub, lambda t: self.voice.speaker.speak(t) if self.voice else None))
         await self._stop_async.wait()
         await self._shutdown()
 
