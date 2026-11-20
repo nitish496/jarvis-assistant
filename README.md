@@ -103,6 +103,11 @@ ask for each permission again after a rebuild.
 
 Jarvis keeps what it learns about you as structured notes (`memory.json`, version 2): each note has a kind (identity, preference, person, place, routine, project, other), when it was learned and last used. Only the notes that matter for what you just said come into each request, so it stays small as memory grows. Saying the same thing twice updates one note; a new "lives in ..." replaces the old one and keeps the old text as history. Notes nobody has needed for a year are let go; pinned notes stay ("pin that ..."). The old file is converted on first use, with a backup at `memory.json.v1.bak`.
 
+### Settings (S), languages, offline
+- **Settings (S):** accent colour, voice (Charon, Puck, Kore, Fenrir, Aoede, or Local), API keys (Gemini, OpenRouter, NVIDIA NIM, Groq, Cerebras, Claude), which server answers first, the Ollama address, and email accounts read with an app password (read only). Keys are saved in `.env` (mode 600) and only the last four characters are ever shown. Say "change your voice to Puck" or "make yourself violet" too.
+- **Languages:** Whisper hears 99 languages; French, Spanish, Japanese and the like are read locally once detected. Telugu and other non-Latin speech is sent to Gemini as audio (not kept). Switch that off in Settings and nothing leaves the Mac.
+- **Offline:** if the internet drops, Jarvis moves to the local model by himself, says so, and the notch shows NO NET. He returns to the cloud model when it is back (needs Ollama with a model).
+
 ### Safety and the diagnostics panel (from the JARVIS repo, made ours)
 
 - **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused.
