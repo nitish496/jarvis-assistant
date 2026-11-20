@@ -76,7 +76,7 @@
     if (!netOn) return "NO NET · LOCAL";                   // internet gone: Jarvis is thinking on this Mac
     if (nextRem) {
       const m = nextRem.minutes;
-      const t = m >= 60 ? `IN ${Math.round(m / 60)}H` : `IN ${m}M`;
+      const t = m >= 2880 ? `IN ${Math.round(m / 1440)}D` : m >= 60 ? `IN ${Math.round(m / 60)}H` : `IN ${m}M`;   // minutes, hours, then days (an exam in 3 days reads "IN 3D")
       return `${t} · ${String(nextRem.title).slice(0, 10).toUpperCase()}`;
     }
     if (mailNeed > 0) return `${mailNeed} MAIL`;          // mail that needs him, when no reminder is due
