@@ -141,6 +141,14 @@ Every page Jarvis opens (search results, sites it types into, links you ask for)
 - **Replying**: "reply to Ravi on WhatsApp: I'll be there" or "reply to maya on Instagram ...". Every send asks first.
 - **Away mode** ("Jarvis, I'm going out" / "I'm back"): while away, each new WhatsApp, Instagram and important mail message gets a reply drafted in your voice by the local model on this Mac, and **held**. Nothing is sent on its own. When you are back, Jarvis reads out what came in and the reply it would send; say "send the first one", "send two but say ...", or "drop three". Drafts never agree or refuse money, plans or favours for you; they say you will get back to them. Group chats are reported, not answered.
 
+## Habits and daily rhythm
+
+- **Morning card**: tasks, mail, chats, a streak line after 3 days in a row, and one new-feature tip a fortnight.
+- **Good night**: say "good night" and Jarvis lists tomorrow's reminders, tasks due and overdue tasks.
+- **Week recap**: ask "what did you do for me this week" for counts from the action log.
+- **Exams**: reminders a week before, three days before (offers a study summary), the evening before, and the morning of.
+- **Quiet hours**: spoken mail news waits between 23:00 and 07:00 and is said in the morning.
+
 ## How the two original problems are fixed
 1. **Jarvis answering the song lyrics.** Speech is turned into text on this Mac, and Jarvis acts only when
    that text starts with "Jarvis" (or Option+Space is held). Lyrics, videos and people nearby are dropped.
