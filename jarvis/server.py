@@ -289,6 +289,23 @@ def _make_app() -> web.Application:
                           "D": "this panel", "F": "feedback", "M": "mic on or off"},
         })
 
+    async def voices_list(request: web.Request) -> web.Response:
+        from jarvis import voices
+        return web.json_response({"voices": voices.listing()})
+
+    async def voice_pick(request: web.Request) -> web.Response:
+        from jarvis import voices
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        v = voices.pick(str(body.get("name", "")))
+        if v is None:
+            return web.json_response({"ok": False, "error": "no such voice"}, status=400)
+        return web.json_response({"ok": True, "voice": v})
+
+    app.router.add_get("/api/voices", voices_list)
+    app.router.add_post("/api/voice", voice_pick)
     app.router.add_get("/api/diagnostics", diagnostics)
     app.router.add_post("/api/feedback", feedback)
     app.router.add_post("/api/upload", upload)

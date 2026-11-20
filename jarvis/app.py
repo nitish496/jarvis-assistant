@@ -99,7 +99,9 @@ class JarvisApp:
                 self.voice.start()
                 self.started["voice"] = True
                 if self.brain is not None:
-                    self.brain.speak = self.voice.speaker.speak
+                    self.brain.speak = lambda t: self.voice.speaker.speak(t)   # looked up each time, so a new voice takes over
+                from jarvis import voices
+                voices.on_change = self._swap_voice
                 log.info("voice: started")
             except Exception as e:
                 self.started["voice"] = False
@@ -166,6 +168,22 @@ class JarvisApp:
                 self.voice.speaker.speak(text)
             except Exception as e:
                 log.error("could not speak brief: %r", e)
+
+    def _swap_voice(self) -> None:
+        """A new voice was picked: replace the speaker now, no restart."""
+        if self.voice is None:
+            return
+        try:
+            from jarvis.voice.controller import make_speaker
+            old = self.voice.speaker
+            new = make_speaker(hub)
+            self.voice.speaker = new
+            try:
+                old.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception as e:  # noqa: BLE001
+            log.error("could not switch voice: %r", e)
 
     async def run(self) -> None:
         from jarvis.core import hub

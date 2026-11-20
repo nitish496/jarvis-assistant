@@ -33,3 +33,19 @@ async def _forget_approvals(**_) -> str:
 register(Tool("forget_approvals", "Forget every 'always yes' approval, so Jarvis asks again for risky actions.",
               {"type": "object", "properties": {}}, "System", 1, _forget_approvals,
               summary=lambda i: "Cleared my remembered approvals"))
+
+
+async def _set_voice(name: str = "", **_) -> str:
+    from jarvis import voices
+    if not name.strip():
+        cur = voices.current()
+        return f"I am using {cur}. Others: " + ", ".join(f"{v['name']} ({v['feel']})" for v in voices.listing() if not v["current"]) + "."
+    v = voices.pick(name)
+    if v is None:
+        return "I do not have that voice. Try Charon, Puck, Kore, Fenrir, Aoede or Local."
+    return f"Switched to {v}, sir."
+
+
+register(Tool("set_voice", "Change Jarvis's speaking voice. Names: Charon, Puck, Kore, Fenrir, Aoede (Gemini, online), or Local (steady, offline). With no name, say which voice is in use.",
+              {"type": "object", "properties": {"name": {"type": "string"}}}, "System", 2, _set_voice,
+              summary=lambda i: f"Switched voice to {i.get('name', '')}".strip()))

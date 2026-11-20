@@ -18,7 +18,7 @@ import subprocess
 import threading
 import time
 
-from .. import config
+from .. import config, voices
 from .tts import Speaker
 
 RATE = 24000                        # the live model sends 24 kHz mono 16-bit audio
@@ -62,7 +62,7 @@ def live_config():
         response_modalities=["AUDIO"], temperature=TEMPERATURE, seed=SEED,
         system_instruction=types.Content(parts=[types.Part(text=READER)]),
         speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
-            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=config.CHARON_VOICE))))
+            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voices.gemini_voice()))))
 
 
 async def render(text: str, model: str | None = None) -> bytes:
