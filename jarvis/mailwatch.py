@@ -66,6 +66,11 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
         return []
     new.sort(key=lambda r: -r["score"])
     line = line_for(new)
+    try:
+        from . import autopilot
+        line += autopilot.line_for(autopilot.follow_up(new))      # decided on his own: a reminder to deal with it
+    except Exception:
+        pass
     hub.activity(f"Mail needs attention: {new[0]['sender']} - {new[0]['subject'][:70]}", "ask")
     hub.say("jarvis", line)
     hub.emit("announce", text=line)
