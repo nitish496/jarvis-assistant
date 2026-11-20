@@ -43,3 +43,12 @@ def test_notch_shows_focus_word_and_server_sends_it():
     js = (root / "web" / "notch.js").read_text(encoding="utf-8")
     assert "focusOn = !!ev.focus" in js and 'return "FOCUS"' in js
     assert '"focus":' in (root / "server.py").read_text(encoding="utf-8")
+
+
+def test_notch_has_an_equalizer_strip_fed_by_level_events():
+    from pathlib import Path
+    web = Path(__file__).parent.parent / "jarvis" / "web"
+    html = (web / "notch.html").read_text(encoding="utf-8")
+    js = (web / "notch.js").read_text(encoding="utf-8")
+    assert 'id="eq"' in html
+    assert "eqPush(ev.v)" in js and "window.notchLevel" in js and "eqRun(open)" in js

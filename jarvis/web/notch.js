@@ -12,6 +12,30 @@
   big.setPaused(true);                                     // closed notch: draw nothing (CPU), until it opens
   const cores = [big];
 
+  // ---------------------------------------------------------------- equalizer: the loudness of the voice, as small bars
+  const eq = $("eq"), eqx = eq.getContext("2d"), BARS = 18, levels = new Array(BARS).fill(0);
+  let eqTimer = null;
+  function drawEq() {
+    const w = eq.width, h = eq.height, gap = 3, bw = (w - gap * (BARS - 1)) / BARS;
+    eqx.clearRect(0, 0, w, h);
+    eqx.fillStyle = getComputedStyle(document.body).getPropertyValue("--acc").trim() || "#57cfff";
+    levels.forEach((v, i) => {
+      const bh = Math.max(2, Math.min(1, v) * h);                 // never less than a 2 px dot, so the strip is always there
+      eqx.globalAlpha = v > 0.02 ? 0.95 : 0.35;
+      eqx.fillRect(i * (bw + gap), (h - bh) / 2, bw, bh);
+    });
+    eqx.globalAlpha = 1;
+  }
+  function eqPush(v) {                                            // a new loudness reading (0 to 1) enters on the right
+    levels.push(Math.max(0, Math.min(1, Number(v) || 0))); levels.shift(); drawEq();
+  }
+  function eqRun(on) {                                            // while open: bars settle back down when no readings arrive
+    if (on && !eqTimer) eqTimer = setInterval(() => { for (let i = 0; i < BARS; i++) levels[i] *= 0.86; drawEq(); }, 70);
+    if (!on && eqTimer) { clearInterval(eqTimer); eqTimer = null; levels.fill(0); drawEq(); }
+  }
+  window.notchLevel = (v) => { if (open) eqPush(v); };            // the native shell can feed the strip too
+  drawEq();
+
   // ---------------------------------------------------------------- link
   const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
   function connect() {
@@ -44,11 +68,11 @@
       case "permission":
         if (ev.status === "pending") asks.set(ev.id, ev); else asks.delete(ev.id);
         showAsk(); break;
-      case "level": if (open) cores.forEach((c) => c.push(ev.v || 0, ev.source)); break;
+      case "level": if (open) { cores.forEach((c) => c.push(ev.v || 0, ev.source)); eqPush(ev.v); } break;
       case "stats": setBattery({ ...ev, __server: true }); break;
       case "listening": setMicOff(!!ev.paused); break;
       case "mic_sleep": micAsleep = !!ev.sleeping; setState(shown); break;
-      case "stop": cores.forEach((c) => c.push(0, "voice")); break;
+      case "stop": cores.forEach((c) => c.push(0, "voice")); levels.fill(0); drawEq(); break;
     }
   }
 
@@ -203,7 +227,7 @@
   // the shell calls this when it opens or closes the panel
   window.notchOpen = (on) => {
     open = !!on; document.body.classList.toggle("open", open);
-    big.setPaused(!open);
+    big.setPaused(!open); eqRun(open);
     if (open) { setTimeout(() => { $("log").scrollTop = $("log").scrollHeight; }, 30); }
   };
   window.notchFocus = () => $("text").focus();

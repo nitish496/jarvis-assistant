@@ -57,7 +57,8 @@
 
   /* left: the core, with the state under it; small icons appear on hover */
   .side { width: 104px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
-  #big { width: 104px; height: 72px; margin-top: 18px; }
+  #big { width: 104px; height: 60px; margin-top: 14px; }
+  #eq { width: 96px; height: 14px; margin-top: 2px; opacity: .9; }
   .word { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
   body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
   body.offline .word { color: #ff5b5b; }
@@ -92,6 +93,7 @@
     <div class="side">
       <div class="bat" id="bat" hidden title="Battery"><svg viewBox="0 0 22 10"><rect class="shell-b" x=".6" y=".6" width="17.4" height="8.8" rx="2.2"/><rect class="fill" id="batfill" x="2" y="2" width="14.6" height="6" rx="1"/><rect class="fill" x="19" y="3.4" width="2" height="3.2" rx=".8"/></svg><span id="batp">--</span><span id="batbolt" hidden>⚡</span></div>
       <canvas id="big" aria-hidden="true"></canvas>
+      <canvas id="eq" width="192" height="28" aria-hidden="true"></canvas>
       <div class="word" id="word">JARVIS</div>
       <div class="corner">
         <button class="ic" id="mic" title="Microphone on / off" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16" style="display:none"/></svg></button>
