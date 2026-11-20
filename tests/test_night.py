@@ -41,3 +41,20 @@ def test_pomodoro_sets_focus_and_two_timers(monkeypatch):
         assert calls[1][0] == 30 and "Break is over" in calls[1][1]
     finally:
         autopilot.focus(0)
+
+
+def test_whats_coming_orders_reminders_and_tasks(tmp_path, monkeypatch):
+    monkeypatch.setattr(reminders, "FILE", tmp_path / "r.json")
+    now = dt.datetime(2026, 5, 1, 10, 0)
+    reminders.add("Later", dt.datetime(2026, 5, 3, 9, 0))
+    reminders.add("First", dt.datetime(2026, 5, 1, 18, 0))
+    reminders.add("Too far", dt.datetime(2026, 5, 20, 9, 0))
+    monkeypatch.setattr(tasks, "list_tasks", lambda: [
+        {"title": "Report", "due": "2026-05-02", "done": False},
+        {"title": "Far", "due": "2026-06-02", "done": False}])
+    out = night.coming(now)
+    assert out.index("First") < out.index("Later") and "Too far" not in out
+    assert "05-02 Report" in out and "Far" not in out.split("Tasks due:")[1]
+    monkeypatch.setattr(reminders, "FILE", tmp_path / "empty.json")
+    monkeypatch.setattr(tasks, "list_tasks", lambda: [])
+    assert "Nothing waiting" in night.coming(now)

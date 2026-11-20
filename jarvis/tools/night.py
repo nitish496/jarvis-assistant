@@ -118,3 +118,27 @@ async def cancel_reminder(query: str) -> str:
 register(Tool("cancel_reminder", "Cancel a waiting reminder of Jarvis's own (including ones he set himself for urgent mail or exams). query = a few words from its title.",
               {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}, "Tasks", 1, cancel_reminder,
               summary=lambda i: f"Cancelling reminder {i.get('query', '')}"))
+
+
+def coming(now: dt.datetime | None = None, days: int = 3) -> str:
+    """Jarvis's own waiting reminders and the tasks due in the next few days, soonest first."""
+    now = now or dt.datetime.now()
+    end = (now + dt.timedelta(days=days)).timestamp()
+    rem = sorted((x for x in reminders._load() if not x.get("done") and x.get("at", 0) <= end), key=lambda x: x["at"])
+    lim = (now + dt.timedelta(days=days)).date().isoformat()
+    due = sorted((t for t in tasks.list_tasks() if not t.get("done") and t.get("due") and t["due"] <= lim), key=lambda t: t["due"])
+    parts = []
+    if rem:
+        parts.append("Reminders: " + "; ".join(f"{dt.datetime.fromtimestamp(x['at']):%a %-I:%M %p} {x['title'][:45]}" for x in rem[:5]) + ".")
+    if due:
+        parts.append("Tasks due: " + "; ".join(f"{t['due'][5:]} {t['title'][:40]}" for t in due[:5]) + ".")
+    return " ".join(parts) or f"Nothing waiting in the next {days} days."
+
+
+async def whats_coming(days: float = 3) -> str:
+    return coming(days=max(1, min(int(days), 30)))
+
+
+register(Tool("whats_coming", "List what is waiting in the next few days (default 3): Jarvis's own reminders and tasks that are due. Use for 'what is coming up', 'what do I have this week'.",
+              {"type": "object", "properties": {"days": {"type": "number"}}}, "Info", 0, whats_coming,
+              summary=lambda i: "Checking what is coming"))
