@@ -127,38 +127,68 @@ class GeminiBrain(Brain):
             self._said += " "
         return parts, finish
 
-    HEDGE_AFTER = 2.0            # seconds: if the main model has not started answering by then, ask the other too (was 5: the slow turns were exactly that wait)
+    HEDGE_AFTER = 1.6            # seconds with no first word before the next helper is added. Measured live: the main
+    #                              model answers in 0.8 to 1.4 s, but about a quarter of single requests stall or fail
+    #                              (503 or 504, up to 15 s), and a second request fails on its own, so racing helps a lot.
+
+    def __init__(self, *a, **k) -> None:
+        super().__init__(*a, **k)
+        self._injected = self._client is not None          # a client handed in (tests): never build a second one
+
+    def _other_client(self):
+        """A client on the next Gemini key, to ask the same model again; None with one key or an injected client."""
+        if self._injected:
+            return None
+        keys = config.keys("gemini")
+        if len(keys) < 2:
+            return None
+        from google import genai
+        from google.genai import types
+        n = (getattr(self, "_key_n", 0) + 1) % len(keys)
+        return genai.Client(api_key=keys[n], http_options=types.HttpOptions(timeout=12000))
 
     async def _hedged(self):
-        """Open a stream on the main model; if it is slow, ask the backup too and take whichever starts first.
-        Returns (stream, first_chunk), or None to use the ordinary one-by-one path. Nothing is yielded here,
-        so falling back is always safe."""
+        """Open a stream on the main model. If it has not started by HEDGE_AFTER, ask the same model again on another
+        key; after another HEDGE_AFTER, the backup model too. The first to start answering wins, the rest are
+        cancelled. Returns (stream, first_chunk), or None to use the ordinary one-by-one path. Nothing is yielded
+        here, so falling back is always safe."""
         backups = [m for m in config.GEMINI_BACKUPS if m != config.GEMINI_MODEL]
-        if not backups or getattr(self, "smart", False):
+        if getattr(self, "smart", False):
+            return None
+        other = self._other_client()
+        if not backups and other is None:
             return None
 
-        async def open_one(model):
-            stream = await self._get_client().aio.models.generate_content_stream(
+        async def open_one(model, client=None):
+            stream = await (client or self._get_client()).aio.models.generate_content_stream(
                 model=model, contents=self._contents(), config=self._gen_config())
             it = stream.__aiter__()
             return it, await it.__anext__()
 
-        first = asyncio.ensure_future(open_one(config.GEMINI_MODEL))
-        tasks = [first]
+        stages = []
+        if other is not None:
+            stages.append((f"Main model is slow, asking it again on another key", lambda: open_one(config.GEMINI_MODEL, other)))
+        if backups:
+            stages.append((f"Still slow, asking {backups[0]} too", lambda: open_one(backups[0])))
+        tasks = [asyncio.ensure_future(open_one(config.GEMINI_MODEL))]
         try:
-            done, _ = await asyncio.wait({first}, timeout=self.HEDGE_AFTER)
-            if not done:
-                hub.activity(f"Main model is slow, asking {backups[0]} too", "info")
-                tasks.append(asyncio.ensure_future(open_one(backups[0])))
-            while tasks:
-                done, _ = await asyncio.wait(set(tasks), return_when=asyncio.FIRST_COMPLETED)
-                for t in done:
-                    tasks.remove(t)
-                    if t.exception() is None:
-                        for other in tasks:
-                            other.cancel()
-                        return t.result()
-            return None
+            while True:
+                if tasks:
+                    done, _ = await asyncio.wait(set(tasks), timeout=self.HEDGE_AFTER if stages else None,
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                    for t in done:
+                        tasks.remove(t)
+                        if t.exception() is None:
+                            for rest in tasks:
+                                rest.cancel()
+                            return t.result()
+                    if done and tasks:                      # one failed, others are still going: keep waiting
+                        continue
+                if not stages:
+                    return None
+                note, start = stages.pop(0)
+                hub.activity(note, "info")
+                tasks.append(asyncio.ensure_future(start()))
         except asyncio.CancelledError:
             for t in tasks:
                 t.cancel()
