@@ -160,3 +160,12 @@ def test_small_hours_are_night_not_afternoon():
     assert fastinfo.answer("టైమ్ ఎంత", dt.datetime(2026, 1, 2, 4, 0)).startswith("ఇప్పుడు ఉదయం 4")
     assert fastinfo.answer("अभी कितने बजे हैं", dt.datetime(2026, 1, 2, 0, 7)).startswith("अभी रात के 12 बजकर 7")
     assert fastinfo.answer("టైమ్ ఎంత", dt.datetime(2026, 1, 2, 12, 0)).startswith("ఇప్పుడు మధ్యాహ్నం 12")
+
+
+def test_english_sir_is_not_added_to_telugu_or_hindi_replies(monkeypatch):
+    from jarvis.brain import Brain
+    monkeypatch.setattr(config, "PERSONA_SIR", True)
+    assert Brain._sir("Paused.") == "Paused, sir."
+    assert Brain._sir("బ్యాటరీ 98 శాతం ఉంది సర్.") == "బ్యాటరీ 98 శాతం ఉంది సర్."
+    assert Brain._sir("बैटरी 98 प्रतिशत है सर।") == "बैटरी 98 प्रतिशत है सर।"
+    assert Brain._sir("సరే.") == "సరే."

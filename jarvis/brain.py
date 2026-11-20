@@ -453,8 +453,8 @@ class Brain:
     def _sir(text: str) -> str:
         """Short canned confirmations get the butler's 'sir': "Paused." -> "Paused, sir." """
         t = text.strip()
-        if config.PERSONA_SIR and t.endswith(".") and len(t.split()) <= 8 and "sir" not in t.lower() \
-                and t.count(".") == 1:
+        if config.PERSONA_SIR and t.isascii() and t.endswith(".") and len(t.split()) <= 8 and "sir" not in t.lower() \
+                and t.count(".") == 1:               # English only: Telugu and Hindi replies carry their own సర్ / सर
             return t[:-1] + ", sir."
         return text
 
