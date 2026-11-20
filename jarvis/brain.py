@@ -380,9 +380,16 @@ class Brain:
     _lang_note = ""                     # set each turn from the letters of his latest message
 
     def _system(self) -> str:
-        return system_prompt() + self.role_note + self._lang_note
+        note = ("\nThis is a remark about a feeling, so you have no tools this turn: answer in your own words, and never say "
+                "or imply that you looked at, opened, read or did anything. You may offer to do something next."
+                if self._chat_only else "")
+        return system_prompt() + self.role_note + self._lang_note + note
+
+    _chat_only = False                  # True for a feeling or a bit of chat: answered without any tool
 
     def _params(self) -> list[dict]:
+        if self._chat_only:
+            return []
         return [t for t in registry.tool_params() if t["name"] not in self.skip_tools]
 
     # ---------------------------------------------------------------- wiring
@@ -602,6 +609,8 @@ class Brain:
         memory.focus(text)                  # the notes about what he is saying now come up first
         from jarvis import textnorm
         self._lang_note = textnorm.reply_language_note(text)
+        from jarvis import chatguard
+        self._chat_only = chatguard.is_chat(text)
         start = len(self.history)
         self._safe_len = start
         self._parts, self._said = [], ""
