@@ -41,3 +41,15 @@ def test_offline_brain_is_offered_it():
     from jarvis.tools import registry
     all_tools = [{"name": t.name, "description": t.description} for t in registry.REGISTRY.values()]
     assert "script_length" in [t["name"] for t in pick_tools("how long is this script", all_tools)]
+
+
+def test_upload_checklist_adds_each_step_once(monkeypatch):
+    from jarvis import tasks
+    store = []
+    monkeypatch.setattr(tasks, "list_tasks", lambda: list(store))
+    monkeypatch.setattr(tasks, "add_task", lambda title, due=None: store.append({"title": title, "due": due, "done": False}) or store[-1])
+    out = asyncio.run(creator.upload_checklist("Bridge video"))
+    assert "6 upload steps added for Bridge video" in out and "waits for your OK" in out
+    assert store[0]["title"] == "Bridge video: 4 to 5 emoji titles" and all(t["due"] == tasks.today_iso() for t in store)
+    assert "already on your list" in asyncio.run(creator.upload_checklist("Bridge video"))
+    assert len(store) == 6
