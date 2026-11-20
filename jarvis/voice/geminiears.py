@@ -11,9 +11,10 @@ import numpy as np
 
 from jarvis import config, settings
 
-PROMPT = ("Transcribe this short voice clip exactly as spoken. The speaker may use Telugu, English, or a mix. "
-          "Write Telugu in Telugu script, English in English. Output only the words spoken: no translation, "
-          "no notes, no quotes. If there is no clear speech, output nothing.")
+PROMPT = ("Transcribe this short voice clip exactly as spoken. The speaker may use any language: Telugu, Hindi, "
+          "Tamil, Spanish, French, Japanese, English, or a mix of two. Write each language in its own script "
+          "(Telugu in Telugu letters, Hindi in Devanagari, and so on). Output only the words spoken: no "
+          "translation, no notes, no quotes. If there is no clear speech, output nothing.")
 MIN_S, MAX_S = 0.5, 25.0            # shorter is noise; longer goes the slow local way
 used = 0                            # how many clips went to Gemini (shown in diagnostics)
 last_error = ""
@@ -22,6 +23,11 @@ last_error = ""
 def enabled() -> bool:
     """On by default; 'off' in settings stops every upload. Needs a Gemini key."""
     return settings.get("cloud_ears", "on") != "off" and bool(config.keys("gemini"))
+
+
+def foreign_script(text: str) -> bool:
+    """Words in a non-Latin script (Telugu, Hindi, Arabic, Japanese ...): Whisper's confidence there is not to be trusted."""
+    return sum(1 for c in text if ord(c) > 0x2FF and c not in "\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20b9") >= 2
 
 
 def wanted(p_english: float, best_lp: float, n_samples: int, telugu: bool = False,

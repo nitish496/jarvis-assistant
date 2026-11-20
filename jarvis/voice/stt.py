@@ -169,7 +169,21 @@ class STT:
         from mlx_whisper import decoding
         _, probs = decoding.detect_language(model, feats)
         p = probs if isinstance(probs, dict) else probs[0]
+        self.last_probs = dict(p)
         return float(p.get("en", 0.0))
+
+    last_probs: dict = {}
+    # Languages Whisper reads well on its own once it knows which one it is. The Indian languages are left out
+    # on purpose: they go to Gemini, which hears them far better.
+    LOCAL_LANGS = {"es", "fr", "de", "it", "pt", "nl", "pl", "ru", "ja", "ko", "zh", "tr", "id", "vi", "sv", "uk", "cs", "ro", "el", "ar", "he", "th"}
+    LANG_SURE = 0.6
+
+    def sure_foreign(self) -> str:
+        """A language code when the detector is sure of one Whisper can read by itself, else ''."""
+        if not self.last_probs:
+            return ""
+        lang, p = max(self.last_probs.items(), key=lambda kv: kv[1])
+        return lang if p >= self.LANG_SURE and lang in self.LOCAL_LANGS else ""
 
     def transcribe(self, audio_i16: np.ndarray) -> str:
         a = audio_i16.astype(np.float32) / 32768.0
@@ -198,6 +212,11 @@ class STT:
             except Exception as e:  # noqa: BLE001
                 print(f"[voice] language check failed: {e!r}")
                 p_en = 1.0
+            if p_en < EN_SURE and (lang := self.sure_foreign()):          # French, Spanish, Japanese ...: in its own language
+                txt, lp = self._decode(model, feats, lang, "")
+                if txt:
+                    self.last_lp, self.last_lang = lp, lang
+                    return clean(txt)
             en, lp_en = self._decode(model, feats, "en", PROMPT)
             self.last_lp, self.last_lang = lp_en, "en"
             if p_en >= EN_SURE:
@@ -214,9 +233,9 @@ class STT:
             else:
                 best_lp, best = lp_en, fix_words(clean(en))
             from . import geminiears                    # not clear English and Whisper unsure: Gemini listens too
-            if geminiears.wanted(p_en, best_lp, len(a), telugu=has_telugu(best)):
+            if geminiears.wanted(p_en, best_lp, len(a), telugu=has_telugu(best) or geminiears.foreign_script(best)):
                 heard = geminiears.transcribe(audio_i16)
                 if heard:
                     self.last_lp, self.last_lang = max(best_lp, -0.3), "te-cloud" if has_telugu(heard) else "cloud"
-                    return fix_words(clean(heard)) if not has_telugu(heard) else clean(heard)
+                    return clean(heard) if geminiears.foreign_script(heard) else fix_words(clean(heard))
             return best

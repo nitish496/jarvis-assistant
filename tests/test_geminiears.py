@@ -100,3 +100,23 @@ def test_all_keys_fail_gives_empty(monkeypatch, tmp_path):
     _on(monkeypatch, tmp_path)
     monkeypatch.setattr(G, "ask", lambda a, k, m=None: (_ for _ in ()).throw(RuntimeError("down")))
     assert G.transcribe(CLIP) == "" and G.last_error == "RuntimeError"
+
+
+def test_foreign_script_detection():
+    assert G.foreign_script("ఈరోజు వాతావరణం") and G.foreign_script("明日の朝") and G.foreign_script("नमस्ते दोस्त")
+    assert not G.foreign_script("What time is it?") and not G.foreign_script("Quel temps fait-il à Paris") and not G.foreign_script("ñ é ü")
+
+
+def test_sure_foreign_language_decoded_locally():
+    from jarvis.voice.stt import STT
+    s = STT()
+    s.last_probs = {"fr": 0.97, "en": 0.01}
+    assert s.sure_foreign() == "fr"
+    s.last_probs = {"fr": 0.45, "en": 0.4}             # not sure enough
+    assert s.sure_foreign() == ""
+    s.last_probs = {"te": 0.9, "en": 0.01}             # Indian languages go to Gemini instead
+    assert s.sure_foreign() == ""
+    s.last_probs = {"ta": 0.69, "hi": 0.13}
+    assert s.sure_foreign() == ""
+    s.last_probs = {}
+    assert s.sure_foreign() == ""
