@@ -9,3 +9,24 @@ import tempfile
 _tmp = tempfile.mkdtemp(prefix="jarvis-test-")
 os.environ["JARVIS_MEMORY_FILE"] = os.path.join(_tmp, "memory.json")
 os.environ["JARVIS_SETTINGS_FILE"] = os.path.join(_tmp, "settings.json")
+
+
+import pathlib
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _never_touch_real_data(monkeypatch):
+    """Tests write to a scratch folder, never to the real Application Support/Jarvis files: a test that built the
+    morning card once marked real feature tips as shown, and test turns once landed in the real speed log."""
+    scratch = pathlib.Path(_tmp)
+    from jarvis import habits, reminders, timing
+    monkeypatch.setattr(habits, "STATE", scratch / "habits.json")
+    monkeypatch.setattr(timing, "FILE", scratch / "timings.jsonl")
+    monkeypatch.setattr(reminders, "FILE", scratch / "reminders.json")
+    try:
+        from jarvis.tools import ideas
+        monkeypatch.setattr(ideas, "FILE", scratch / "ideas.json")
+    except ImportError:
+        pass
