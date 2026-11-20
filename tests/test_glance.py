@@ -35,3 +35,11 @@ def test_mail_count_is_kept_for_notch(monkeypatch):
     rows = [{"id": "1", "score": 3, "sender": "a", "subject": "x"}, {"id": "2", "score": 1, "sender": "b", "subject": "y"}]
     asyncio.run(mailwatch.check(hub=Hub(), rows=rows))
     assert mailwatch.needing == 1                                # only score >= 2 counts
+
+
+def test_notch_shows_focus_word_and_server_sends_it():
+    from pathlib import Path
+    root = Path(__file__).parent.parent / "jarvis"
+    js = (root / "web" / "notch.js").read_text(encoding="utf-8")
+    assert "focusOn = !!ev.focus" in js and 'return "FOCUS"' in js
+    assert '"focus":' in (root / "server.py").read_text(encoding="utf-8")

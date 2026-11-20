@@ -172,6 +172,7 @@ def _make_app() -> web.Application:
                     nxt = None
                 from . import mailwatch
                 broadcast({"type": "stats", **stats, "next_reminder": nxt, "mail_needing": mailwatch.needing,
+                           "focus": __import__("jarvis.autopilot", fromlist=["focusing"]).focusing(),
                            "online": __import__("jarvis.netwatch", fromlist=["online"]).online})
             await asyncio.sleep(STATS_INTERVAL)
 

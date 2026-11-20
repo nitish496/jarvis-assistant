@@ -36,7 +36,7 @@
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
       case "accent": window.JarvisAccent.apply(ev.hex, cores); break;
-      case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; netOn = ev.online !== false; setState(shown); break;
+      case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; netOn = ev.online !== false; focusOn = !!ev.focus; setState(shown); break;
       case "net": netOn = !!ev.online; setState(shown); break;
       case "transcript":
         add(ev.role, ev.text, ev.final !== false);
@@ -68,12 +68,13 @@
   }
 
   // ---------------------------------------------------------------- state, chat, questions
-  let shown = "idle", micAsleep = false, micOff = false, nextRem = null, mailNeed = 0, netOn = true;
+  let shown = "idle", micAsleep = false, micOff = false, nextRem = null, mailNeed = 0, netOn = true, focusOn = false;
   // Glance line: the next reminder's countdown shows under the core while idle, so it's seen without opening anything.
   function idleWord() {
     if (micOff) return "MIC OFF";
     if (micAsleep) return "MIC ASLEEP";
-    if (!netOn) return "NO NET · LOCAL";                   // internet gone: Jarvis is thinking on this Mac
+    if (!netOn) return "NO NET · LOCAL";
+    if (focusOn) return "FOCUS";                            // focus mode: news is held                   // internet gone: Jarvis is thinking on this Mac
     if (nextRem) {
       const m = nextRem.minutes;
       const t = m >= 2880 ? `IN ${Math.round(m / 1440)}D` : m >= 60 ? `IN ${Math.round(m / 60)}H` : `IN ${m}M`;   // minutes, hours, then days (an exam in 3 days reads "IN 3D")
