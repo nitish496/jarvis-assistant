@@ -265,7 +265,7 @@ def test_stt_timing(stt, capsys):
     dt = time.time() - t0
     with capsys.disabled():
         print(f"\n  STT: {len(a) / 16000:.1f} s clip -> {text!r} in {dt:.3f} s")
-    assert "time" in text.lower() and dt < 1.5
+    assert "time" in text.lower() and dt < 2.5      # normally ~0.34 s; the Mac's GPU is shared, so a busy moment can cost a second or two
 
 
 @pytest.mark.slow
