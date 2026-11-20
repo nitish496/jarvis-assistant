@@ -159,6 +159,19 @@ Every page Jarvis opens (search results, sites it types into, links you ask for)
 - **Script timer**: copy a script and ask "how long is this script": words, spoken seconds, and how far it is from the 55 to 70 second short.
 - **Telugu and Hindi** work for yes, no, stop, good morning, wake-word lead-ins ("హే జార్విస్"), music controls, memory recall and the offline brain's tool choice.
 
+## Speed: what was measured and what was done
+
+Measured live against the real Gemini API (not guessed):
+
+- The main model answers in 0.8 to 1.4 s when it behaves, but about a quarter of single requests stall or fail (503, 504, up to 15 s). A second request fails independently of the first.
+- **Racing:** if the main model has not started by 1.6 s, the same model is asked again on another key; 1.6 s later the backup model joins; then a third key. The first to start wins. Live: 8 of 8 answered, median 1.3 s.
+- **Stall watchdog:** an answer that starts and then goes silent for 4 s is used as it is, or asked again once if nothing useful came. Before this, such a stall ended as a false "I cannot reach the internet".
+- **Cloud ears** (Telugu through Gemini audio): attempts are staggered the same way; a stalled one is raced after 2 s. Telugu turns went from 11 to 13 s to about 2 to 3 s.
+- **No model at all** for plain requests: the time, the date, the battery, plan my day, what is coming up, ideas, week recap, and focus, snooze and pomodoro commands. English, Telugu and Hindi. About 0.2 s.
+- `scripts/live_smoke.py` runs five read-only questions with the real model and prints the time each takes. It flags a turn slower than 8 s or one that says "cannot reach the internet". Run it after any change to the brain.
+
+Tests never touch your real data folder (`tests/conftest.py` sends habits, the speed log, reminders and ideas to a scratch folder).
+
 ## How the two original problems are fixed
 1. **Jarvis answering the song lyrics.** Speech is turned into text on this Mac, and Jarvis acts only when
    that text starts with "Jarvis" (or Option+Space is held). Lyrics, videos and people nearby are dropped.
