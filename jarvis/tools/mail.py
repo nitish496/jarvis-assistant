@@ -60,7 +60,15 @@ end tell'''
             f"(number. sender | subject | date | account):\n{rows}")
 
 
-async def read_mail(number: Optional[int] = None, search: str = "") -> str:
+async def read_mail(number=None, search: str = "") -> str:
+    import re
+    ref = str(number).strip() if number is not None else ""
+    if re.fullmatch(r"[Uu]\s*\d+", ref):                       # "U6": a university mail from mail_attention
+        row = await uni_pick(ref)
+        if row is None:
+            raise ToolError(f"There is no {ref.upper()} in the university list. Ask me to check the university mail again.")
+        return await uni_read(row)
+    number = int(ref) if ref.isdigit() else None
     if number is None and not search:
         number = 1
     if number is not None:
@@ -85,11 +93,16 @@ tell application "Mail"
     return "From: " & (extract name from sender of m) & linefeed & "Subject: " & (subject of m) & linefeed & "Date: " & (date received of m as string) & linefeed & linefeed & body
 end tell'''
     code, out = await registry.osa(script, timeout=30)
-    if code != 0:
-        raise _fail(out)
-    if out.strip() == "NOTFOUND":
-        raise ToolError(f"No recent mail matches {search}.")
-    return out
+    mail_problem = out if code != 0 else ""                      # the Mail app was slow or refused: still try the university inbox
+    if code == 0 and out.strip() != "NOTFOUND":
+        return out
+    if search:
+        row = await uni_pick(search=search)
+        if row is not None:
+            return await uni_read(row)
+    if mail_problem:
+        raise _fail(mail_problem)
+    raise ToolError(f"No recent mail matches {search}, in the Mail app or the university inbox.")
 
 
 def _compose(to: str, subject: str, body: str, send: bool) -> str:
@@ -126,9 +139,11 @@ register(Tool("check_mail", "List the newest messages in the Mail app inbox (unr
               "optional: part of an account name such as 'Google' or 'iCloud'.",
               schema({"unread_only": {"type": "boolean"}, "limit": {"type": "integer"}, "account": S}),
               "Mail", 1, check_mail, lambda i: "Checked the mail"))
-register(Tool("read_mail", "Read one message from the inbox: by its number from check_mail, or the newest one "
-              "whose subject or sender contains the search text.",
-              schema({"number": {"type": "integer"}, "search": S}), "Mail", 1, read_mail,
+register(Tool("read_mail", "Read one message in full. number: its number from check_mail (3), or from mail_attention for the "
+              "university inbox (U6: gives sender, subject, date and Gmail's preview line; open_uni_mail opens the whole message). "
+              "Or search: words from the subject or sender (the Mail app first, then the university inbox). Never use the "
+              "browser to read mail, and never open Gmail's print page.",
+              schema({"number": S, "search": S}), "Mail", 1, read_mail,
               lambda i: f"Read mail {i.get('search') or i.get('number') or 1}"))
 register(Tool("draft_mail", "Open a new mail draft in the Mail app, filled in but NOT sent. Use this unless the "
               "user clearly said to send.", schema({"to": S, "subject": S, "body": S}, ["to", "subject", "body"]),
@@ -145,6 +160,9 @@ async def open_gmail(account: str = "") -> str:
     from jarvis import memory
     from jarvis.tools import screen
     account = str(account or "").strip()
+    from jarvis import config as _cfg
+    if account.lower() in ("university", "uni", "college", "campus", "student", "student mail") and _cfg.UNI_MAIL:
+        account = _cfg.UNI_MAIL                         # his university Google address, from .env
     email = account if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]+", account, re.I) else ""
     if account and not email:                         # a name: an address he told me to remember?
         for fact in memory.facts():                # every note, not only the ones for this request
@@ -309,8 +327,76 @@ def parse_feed(xml: str, now=None) -> tuple[int, list[dict]]:
             score = min(score, 1)
         rows.append({"n": f"U{k}", "id": tag(e, "id") or f"{address}|{subject}|{when}", "sender": sender or address,
                      "address": address, "subject": subject or "(no subject)", "date": shown,
-                     "account": "University", "uni": True, "score": score, "why": why or "university"})
+                     "account": "University", "uni": True, "score": score, "why": why or "university",
+                     "summary": tag(e, "summary")[:400]})
     return (int(total.group(1)) if total else len(rows)), rows
+
+
+_uni_cache: list[dict] = []          # the university mails last listed: "U6" in a later question means row 6 of this list
+
+
+def thread_hex(row_id: str) -> str:
+    """Gmail's own id for the message in hex: the feed gives it in decimal after the last colon."""
+    import re
+    m = re.search(r"(\d{6,})\s*$", row_id or "")
+    return format(int(m.group(1)), "x") if m else ""
+
+
+def uni_link(row: dict) -> str:
+    """The address of this message in Gmail on the university account (the normal page: nothing is printed)."""
+    from jarvis import config
+    th = thread_hex(row.get("id", ""))
+    return f"https://mail.google.com/mail/u/{config.UNI_MAIL}/#all/{th}" if th and config.UNI_MAIL else ""
+
+
+async def uni_read(row: dict) -> str:
+    """A university mail as far as Gmail's feed tells it: who, subject, when, and the first lines. The whole message is
+    not read here (Gmail's only plain page for that is the print page, which pops up Safari's print dialog), so the answer
+    says so and offers to open it."""
+    preview = " ".join(str(row.get("summary", "")).split())
+    return (f"From: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\nDate: {row.get('date', '')}\n"
+            f"(university inbox, {row.get('n', '')})\n\nPreview: {preview or '(Gmail gave no preview)'}\n\n"
+            "That is all Gmail shows in its list. The whole message is in Gmail on the university account: "
+            "call open_uni_mail with this number and it opens there for him to read.")
+
+
+async def open_uni_mail(number: str = "") -> str:
+    """Open one university mail in Safari/the browser, on the university account, at that message."""
+    row = await uni_pick(number)
+    if row is None:
+        raise ToolError(f"There is no {str(number).upper() or 'such message'} in the university list. Ask me to check the university mail again.")
+    url = uni_link(row)
+    if not url:
+        raise ToolError("I cannot tell which university message that is.")
+    from jarvis.tabs import open_page
+    await open_page(url)
+    return f"Opened {row['n']} on the university Gmail: {row['subject'][:70]}."
+
+
+register(Tool("open_uni_mail", "Open one university mail in the browser, on the university Gmail account, at that message. "
+              "number is its U number from mail_attention, like U6.",
+              schema({"number": S}, ["number"]), "Mail", 1, open_uni_mail, lambda i: f"Opening university mail {i.get('number', '')}"))
+
+
+async def uni_pick(ref: str = "", search: str = "") -> dict | None:
+    """The university row meant by "U6" or by words in its subject or sender; None if there is none."""
+    import re
+    global _uni_cache
+    if not _uni_cache:
+        await uni_rows()
+    m = re.fullmatch(r"\s*[Uu]\s*(\d+)\s*", str(ref or ""))
+    if m:
+        for r in _uni_cache:
+            if r["n"] == f"U{int(m.group(1))}":
+                return r
+        return None
+    words = [w for w in (search or "").lower().split() if len(w) > 1]
+    if words:
+        for r in _uni_cache:
+            hay = f"{r['subject']} {r['sender']} {r['address']}".lower()
+            if all(w in hay for w in words):
+                return r
+    return None
 
 
 async def uni_rows() -> list[dict]:
@@ -356,6 +442,7 @@ end tell'''
         uni_note = f"Safari is not signed in to {config.UNI_MAIL}, so the university inbox was not read."
         return []
     uni_total, rows = parse_feed(out)
+    _uni_cache[:] = rows
     return rows
 
 
