@@ -198,8 +198,9 @@ _EARS_MULTI = re.compile(r"^(?:please )?(?:switch|change|go|listen|understand|sp
 _EARS_EN = re.compile(r"^(?:please )?(?:switch|change|go|listen)(?: back)?(?: to| in)? (?:english only|only english|"
                       r"english|english mode)(?: please)?$", re.I)
 # "Good morning" on its own (with or without "hey Jarvis") is a request for the day's briefing.
-_MORNING = re.compile(r"^(?:(?:hey|hi|hello|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:a very |very )?good morning"
-                      r"(?:[ ,]+(?:jarvis|sir|buddy|mate))?[ .!]*$", re.I)
+_MORNING = re.compile(r"^(?:(?:hey|hi|hello|ok|okay|హే|హలో|హాయ్|हे|हेलो)[ ,]+)?(?:(?:jarvis|జార్విస్|जार्विस)[ ,.!]+)?(?:a very |very )?"
+                      r"(?:good morning|గుడ్ మార్నింగ్|శుభోదయం|శుభోదయము|సుప్రభాతం|गुड मॉर्निंग|सुप्रभात|शुभ प्रभात)"
+                      r"(?:[ ,]+(?:jarvis|sir|buddy|mate|సర్|జార్విస్|सर|जार्विस))?[ .!]*$", re.I)
 MORNING_ASK = """Good morning. Everything for my day has already been gathered and is below, so do not look anything up or call any tool. Tell it aloud in exactly this order, one or two short sentences each:
 1. Greeting and the weather, together in one sentence.
 2. News: the two or three headlines that matter most, in your own words.

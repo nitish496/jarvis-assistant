@@ -22,3 +22,16 @@ def test_stop_in_telugu_and_hindi(text):
 def test_words_are_not_cut_and_english_unchanged():
     assert _norm("అవును") == "అవును"
     assert _norm("  Hello,   World! It's  ") == "hello world it's"
+
+
+@pytest.mark.parametrize("text", ["good morning", "Hey Jarvis, good morning sir", "శుభోదయం", "గుడ్ మార్నింగ్ సర్",
+                                  "హే జార్విస్ గుడ్ మార్నింగ్", "सुप्रभात", "गुड मॉर्निंग"])
+def test_morning_greeting_starts_the_briefing(text):
+    from jarvis.brain import _MORNING
+    assert _MORNING.match(text.strip())
+
+
+@pytest.mark.parametrize("text", ["good morning what is the weather", "శుభోదయం టైమ్ ఎంత", "good evening"])
+def test_longer_or_other_greetings_do_not(text):
+    from jarvis.brain import _MORNING
+    assert not _MORNING.match(text.strip())
