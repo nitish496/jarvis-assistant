@@ -81,24 +81,45 @@ def _ask(audio_i16: np.ndarray, key: str, model: str | None = None) -> str:
 ask = _ask                          # tests swap this
 
 
+STAGGER = 2.0                       # seconds with no answer before the next attempt is raced alongside (measured: normal 1.6 s, a stall 10 s or more)
+
+
 def transcribe(audio_i16: np.ndarray) -> str:
-    """The words in the clip, or '' if Gemini could not be reached or heard nothing. Busy main model: the backup
-    answers; each key is tried; at most three calls, so a bad day costs seconds, not a minute."""
+    """The words in the clip, or '' if Gemini could not be reached or heard nothing. Attempts (a key and a model each,
+    at most three) start one after another: the next starts at once if one fails, or after STAGGER seconds if one is
+    still running, and the first to answer wins. So a stalled request costs about two seconds, not ten."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
     global used, last_error
     models = [config.GEMINI_MODEL] + [m for m in config.GEMINI_BACKUPS if m != config.GEMINI_MODEL][:1]
-    tries = 0
-    for key in config.keys("gemini"):
-        for model in models:
-            if tries >= 3:
-                return ""
-            tries += 1
-            try:
-                t0 = time.time()
-                text = _tidy(ask(audio_i16, key) if model == models[0] else ask(audio_i16, key, model))
+    plan = [(key, model) for key in config.keys("gemini") for model in models][:3]
+    if not plan:
+        return ""
+
+    def job(key: str, model: str) -> tuple[str, float]:
+        t0 = time.time()
+        text = _tidy(ask(audio_i16, key) if model == models[0] else ask(audio_i16, key, model))
+        return text, time.time() - t0
+
+    ex = ThreadPoolExecutor(max_workers=len(plan))
+    pending, launched = set(), 0
+    try:
+        while True:
+            if launched < len(plan) and not pending:
+                pending.add(ex.submit(job, *plan[launched])); launched += 1
+            done, pending = wait(pending, timeout=STAGGER if launched < len(plan) else None, return_when=FIRST_COMPLETED)
+            for f in done:
+                try:
+                    text, took = f.result()
+                except Exception as e:  # noqa: BLE001
+                    last_error = type(e).__name__
+                    continue
                 used += 1
                 last_error = ""
-                print(f"[voice] cloud ears: {len(audio_i16) / 16000:.1f}s clip -> {text!r} in {time.time() - t0:.1f}s")
+                print(f"[voice] cloud ears: {len(audio_i16) / 16000:.1f}s clip -> {text!r} in {took:.1f}s")
                 return text
-            except Exception as e:  # noqa: BLE001
-                last_error = type(e).__name__
-    return ""
+            if not done and launched < len(plan):               # still waiting: race the next attempt alongside
+                pending.add(ex.submit(job, *plan[launched])); launched += 1
+            elif not pending and launched >= len(plan):
+                return ""
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)

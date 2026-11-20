@@ -121,3 +121,29 @@ def test_sure_foreign_language_decoded_locally():
     assert s.sure_foreign() == ""
     s.last_probs = {}
     assert s.sure_foreign() == ""
+
+
+def test_a_stalled_first_attempt_is_raced_not_waited_for(monkeypatch, tmp_path):
+    import time
+    _on(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "GEMINI_BACKUPS", [])
+    monkeypatch.setattr(G, "STAGGER", 0.1)
+    seen = []
+
+    def fake(a, key, model=None):
+        seen.append(key)
+        if key == "k1":
+            time.sleep(2.0)                    # a stalled request
+            return "late"
+        return "హలో"
+    monkeypatch.setattr(G, "ask", fake)
+    t = time.time()
+    assert G.transcribe(CLIP) == "హలో" and time.time() - t < 1.0 and seen == ["k1", "k2"]
+
+
+def test_fast_first_attempt_starts_no_second(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    monkeypatch.setattr(G, "STAGGER", 0.5)
+    seen = []
+    monkeypatch.setattr(G, "ask", lambda a, k, m=None: (seen.append(k), "ok")[1])
+    assert G.transcribe(CLIP) == "ok" and seen == ["k1"]
