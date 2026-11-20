@@ -39,3 +39,9 @@ def test_forget_approvals_resets(tmp_path, monkeypatch):
     assert approvals.can_skip("tidy_files")
     assert "Done" in asyncio.run(about._forget_approvals())
     assert not approvals.can_skip("tidy_files")
+
+
+def test_timing_summary_median(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "FILE", tmp_path / "t.jsonl")
+    (tmp_path / "t.jsonl").write_text("\n".join(json.dumps({"to_first_word_s": v}) for v in (1.0, 3.0, 2.0)) + "\n")
+    assert timing.summary() == {"turns": 3, "median_s": 2.0, "worst_s": 3.0}

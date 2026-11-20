@@ -281,6 +281,7 @@ def _make_app() -> web.Application:
             "state": hub.state,
             "provider": hub.provider,
             "errors_last_hour": recent_errors,
+            "speed": __import__("jarvis.timing", fromlist=["summary"]).summary(),
             "tools": len(__import__("jarvis.tools.registry", fromlist=["REGISTRY"]).REGISTRY),
             "always_ask": sorted(__import__("jarvis.tools.registry", fromlist=["ALWAYS_ASK"]).ALWAYS_ASK),
             "shortcuts": {"Space": "talk without the wake word", "Esc": "stand down (stop)",

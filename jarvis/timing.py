@@ -31,3 +31,15 @@ def spoken() -> None:
             f.write(json.dumps(row) + "\n")
     except OSError:
         pass
+
+
+def summary(n: int = 20) -> dict | None:
+    """Median and worst of the last n turns, for the diagnostics panel. None until there is data."""
+    try:
+        rows = [json.loads(x) for x in FILE.read_text(encoding="utf-8").splitlines()[-n:]]
+    except (OSError, ValueError):
+        return None
+    vals = sorted(r["to_first_word_s"] for r in rows if "to_first_word_s" in r)
+    if not vals:
+        return None
+    return {"turns": len(vals), "median_s": vals[len(vals) // 2], "worst_s": vals[-1]}
