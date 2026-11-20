@@ -41,3 +41,15 @@ def test_offer_once_a_month(tmp_path, monkeypatch):
     routines.mark_offered(g, now)
     assert routines.offer(names, now + 60) is None
     assert routines.line(g).startswith("You often do news, then weather.")
+
+
+def test_offer_then_save_last(tmp_path, monkeypatch):
+    import asyncio
+    from jarvis import recipes
+    from jarvis.tools import recipe_tools
+    monkeypatch.setattr(recipes, "DIR", tmp_path / "skills")
+    monkeypatch.setattr(routines, "STATE", tmp_path / "routines.json")
+    routines.mark_offered(("news", "weather"))
+    assert routines.last_offered() == ("news", "weather")
+    out = asyncio.run(recipe_tools._save_routine("morning"))
+    assert out.startswith("Saved as")

@@ -84,6 +84,7 @@ def offer(registry_names: set[str], now: float | None = None) -> tuple[str, ...]
 def mark_offered(steps: tuple[str, ...], now: float | None = None) -> None:
     st = _state()
     st.setdefault("offered", {})[" > ".join(steps)] = now or time.time()
+    st["last"] = " > ".join(steps)
     try:
         STATE.write_text(json.dumps(st), encoding="utf-8")
     except OSError:
@@ -92,3 +93,11 @@ def mark_offered(steps: tuple[str, ...], now: float | None = None) -> None:
 
 def line(steps: tuple[str, ...]) -> str:
     return f"You often do {', then '.join(s.replace('_', ' ') for s in steps)}. Say 'save that as a routine' and I will remember it."
+
+
+def last_offered() -> tuple[str, ...] | None:
+    """The routine that was offered most recently, so 'save that as a routine' knows what 'that' is."""
+    st = _state()
+    key = st.get("last")
+    return tuple(key.split(" > ")) if key else None
+
