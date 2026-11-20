@@ -142,6 +142,16 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
         finally:
             autopilot.focus(0)
 
+    async def test_indic_voice_switch(self):
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertEqual(g["indic_voice"], "natural")
+        r = await self.http.post(self.base + "/api/settings", json={"what": "indic_voice", "value": "quick"})
+        self.assertEqual(r.status, 200)
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertEqual(g["indic_voice"], "quick")
+        bad = await self.http.post(self.base + "/api/settings", json={"what": "indic_voice", "value": "loud"})
+        self.assertEqual(bad.status, 400)
+
     async def test_order_saved(self):
         os.environ["NVIDIA_API_KEY"] = "x"
         r = await self.http.post(self.base + "/api/settings", json={"what": "order", "order": ["nvidia", "groq"]})

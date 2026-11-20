@@ -327,7 +327,8 @@ def _make_app() -> web.Application:
                                   "accent": theme.current(), "presets": theme.PRESETS,
                                   "cloud_ears": settings.get("cloud_ears", "on") != "off",
                                   "quiet": settings.get("quiet", "") or "23-7",
-                                  "conversation": settings.get("conversation", "on") != "off"})
+                                  "conversation": settings.get("conversation", "on") != "off",
+                                  "indic_voice": "quick" if settings.get("indic_voice", "natural") == "quick" else "natural"})
 
     async def settings_post(request: web.Request) -> web.Response:
         from jarvis import keystore, settings
@@ -346,6 +347,11 @@ def _make_app() -> web.Application:
             keystore.set_ollama(str(b.get("url", "")))
         elif what == "cloud_ears":
             settings.put("cloud_ears", "on" if b.get("value") else "off")
+        elif what == "indic_voice":
+            v = str(b.get("value", "")).strip().lower()
+            if v not in ("quick", "natural"):
+                return web.json_response({"ok": False, "error": "quick or natural"}, status=400)
+            settings.put("indic_voice", v)
         elif what == "conversation":
             settings.put("conversation", "on" if b.get("value") else "off")
         elif what == "quiet":

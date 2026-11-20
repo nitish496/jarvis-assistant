@@ -54,11 +54,11 @@ def render(text: str) -> bytes:
     return (np.clip(a, -1, 1) * 32767).astype(np.int16).tobytes()
 
 
-def cloud_render(text: str) -> bytes:
-    """A sentence Kokoro cannot read (Telugu, Hindi, ...): made by the cloud voice instead, which can.
-    If that is not available this raises, and the Mac's own voice for that script reads it."""
+def cloud_render(text: str, on_chunk=None) -> bytes:
+    """A sentence Kokoro cannot read (Telugu, Hindi, ...): made by the cloud voice instead, which can. `on_chunk` gets the
+    sound as it arrives. If that is not available this raises, and the Mac's own voice for that script reads it."""
     import asyncio
-    return asyncio.run(charon.render(text))
+    return asyncio.run(charon.render(text, on_chunk=on_chunk))
 
 
 class KokoroSpeaker(CharonSpeaker):
@@ -93,12 +93,16 @@ class KokoroSpeaker(CharonSpeaker):
                 for sent in split_sentences(text) or [text]:
                     if gen != self._gen:
                         break
-                    pcm = cloud_render(sent) if charon.other_script(sent) else render(sent)
-                    with self._buf_lock:
-                        if gen == self._gen:
-                            self._buf.extend(pcm)
-                    if gen == self._gen and not self._open_out():
-                        raise RuntimeError("no sound output")
+                    def push(pcm, gen=gen):
+                        with self._buf_lock:
+                            if gen == self._gen:
+                                self._buf.extend(pcm)
+                        if gen == self._gen and not self._open_out():
+                            raise RuntimeError("no sound output")
+                    if charon.other_script(sent):
+                        charon.speak_indic(sent, push, cloud_render)         # streams in: the first sound is there at about 1.3 s
+                    else:
+                        push(render(sent))
                     ok = True
                 # Play out only when nothing else is waiting: the next sentence is made while this one sounds.
                 n = 0

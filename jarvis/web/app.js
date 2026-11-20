@@ -336,6 +336,8 @@
   }
   function draw() {
     if (!st) return;
+    $("set-indic").value = st.indic_voice || "natural";
+    $("set-indic").onchange = async (e) => { const j = await post("/api/settings", { what: "indic_voice", value: e.target.value }); if (j) say(e.target.value === "quick" ? "Telugu and Hindi will use the Mac voice: instant, but robotic." : "Telugu and Hindi will use the Gemini voice."); };
     $("set-convo").checked = st.conversation !== false;
     $("set-convo").onchange = async (e) => { const j = await post("/api/settings", { what: "conversation", value: e.target.checked }); if (j) say(e.target.checked ? "I will keep listening after I answer." : "I will wait for my name each time."); };
     $("set-quiet").value = st.quiet || "23-7";

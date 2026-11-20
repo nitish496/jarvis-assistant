@@ -43,12 +43,72 @@ RETRY_AUDIO_TIMEOUT = 5.0           # second try, on a fresh session, before the
 _SCRIPT_VOICES = (("\u0c00", "\u0c7f", "Geeta"), ("\u0900", "\u097f", "Lekha"))      # Telugu, Hindi
 
 
+class _MacVoice(Exception):
+    """Not an error: this text goes straight to the Mac voice."""
+
+
 def mac_voice_for(text: str) -> str:
     """A Mac voice that can read this script, or '' when the usual one will do."""
     for lo, hi, name in _SCRIPT_VOICES:
         if sum(lo <= c <= hi for c in text) >= 2:
             return name
     return ""
+
+
+def indic_quick() -> bool:
+    """False (the default): Telugu and Hindi are spoken by the Gemini voice. True only when he chose "quick" in settings: the
+    Mac's own voices (Geeta, Lekha), which start at once but sound robotic (he said: like an old woman crying)."""
+    from jarvis import settings
+    return settings.get("indic_voice", "natural") == "quick"
+
+
+def mac_pcm(text: str, voice: str = "") -> bytes:
+    """The text read by a Mac voice, as 24 kHz mono 16-bit sound ready for the speaker's buffer. Raises if it cannot."""
+    import subprocess
+    import tempfile
+    import wave
+    name = voice or mac_voice_for(text) or config.TTS_VOICE
+    with tempfile.TemporaryDirectory() as d:
+        out = f"{d}/v.wav"
+        cmd = ["say"] + (["-v", name] if name else []) + ["-o", out, "--file-format=WAVE", "--data-format=LEI16@24000", "--", text]
+        subprocess.run(cmd, check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with wave.open(out) as w:
+            return w.readframes(w.getnframes())
+
+
+def speak_indic(text: str, push, cloud_stream) -> None:
+    """Sound for one sentence in a script Kokoro cannot read, handed to `push(bytes)` as it comes. The Gemini voice streams in
+    (`cloud_stream(text, on_chunk)`): the first sound is there in about 1.3 s and the rest arrives faster than it plays.
+    If Gemini fails, or sends nothing within CLOUD_LIMIT seconds, the Mac voice reads just this sentence. If he chose "quick",
+    the Mac voice is used at once."""
+    if indic_quick():
+        try:
+            push(mac_pcm(text))
+            return
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] Mac voice could not read it ({e!r}); using Gemini")
+    import concurrent.futures as cf
+    got, alive = [], [True]
+
+    def on_chunk(b: bytes) -> None:
+        if alive[0]:
+            got.append(len(b))
+            push(b)
+    ex = cf.ThreadPoolExecutor(1)
+    try:
+        ex.submit(cloud_stream, text, on_chunk).result(timeout=CLOUD_LIMIT)
+        return
+    except Exception as e:  # noqa: BLE001
+        print(f"[voice] Gemini voice stopped on this sentence ({type(e).__name__}); "
+              + ("the part that arrived is kept" if got else "using the Mac voice"))
+    finally:
+        alive[0] = False                     # a late chunk from a request we gave up on must not play
+        ex.shutdown(wait=False)
+    if not got:
+        push(mac_pcm(text))
+
+
+CLOUD_LIMIT = 9.0                    # seconds the Gemini voice may take for one sentence (normally about 3)
 
 
 def other_script(text: str) -> bool:
@@ -65,8 +125,10 @@ def live_config():
             prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voices.gemini_voice()))))
 
 
-async def render(text: str, model: str | None = None) -> bytes:
-    """One line read aloud, returned as 24 kHz mono 16-bit sound. Nothing is played."""
+async def render(text: str, model: str | None = None, on_chunk=None) -> bytes:
+    """One line read aloud, returned as 24 kHz mono 16-bit sound. Nothing is played here. `on_chunk(bytes)` is called with
+    each piece of sound the moment it arrives, so a speaker can start playing at once. It stops at `generation_complete`:
+    measured, the sound is all there 4 to 5 seconds before `turn_complete` arrives (which only comes when it would finish playing)."""
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", ""), http_options=types.HttpOptions(api_version="v1beta"))
@@ -82,7 +144,9 @@ async def render(text: str, model: str | None = None) -> bytes:
                         for part in sc.model_turn.parts or []:
                             if part.inline_data and part.inline_data.data:
                                 out.extend(part.inline_data.data)
-                    if sc and sc.turn_complete:
+                                if on_chunk:
+                                    on_chunk(part.inline_data.data)
+                    if sc and (sc.turn_complete or getattr(sc, "generation_complete", False)):
                         break
             if out:
                 return bytes(out)
@@ -272,7 +336,10 @@ class CharonSpeaker(Speaker):
             self._to_speaking()
             got = threading.Event()
             ok = False
+            mac_only = indic_quick() and bool(mac_voice_for(text))      # Telugu or Hindi: the Mac voice, no waiting on Gemini
             try:
+                if mac_only:
+                    raise _MacVoice()
                 fut = self._submit(self._synth(gen, text, got))
                 if got.wait(FIRST_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
                     ok = True
@@ -304,11 +371,14 @@ class CharonSpeaker(Speaker):
                     elif gen == self._gen:
                         fut.cancel()
                         self._submit(self._reset_session())
+            except _MacVoice:
+                pass
             except Exception as e:  # noqa: BLE001
                 print(f"[voice] charon failed: {e!r}")
             if not ok and gen == self._gen:
-                self.fallbacks += 1
-                print("[voice] Charon voice not available for this sentence - using the Mac voice")
+                if not mac_only:
+                    self.fallbacks += 1
+                    print("[voice] Charon voice not available for this sentence - using the Mac voice")
                 self._say_fallback(gen, text)
             drained = False
             with self._lock:
