@@ -1,0 +1,39 @@
+"""Good night: what is waiting tomorrow, gathered in one go, so the last thing he hears is a calm list."""
+from __future__ import annotations
+
+import datetime as dt
+import time
+
+from jarvis import reminders, tasks
+from jarvis.tools.registry import Tool, register
+
+
+def build(now: dt.datetime | None = None) -> str:
+    now = now or dt.datetime.now()
+    tomorrow = (now + dt.timedelta(days=1)).date()
+    start = dt.datetime.combine(tomorrow, dt.time(0, 0)).timestamp()
+    end = start + 86400
+    rem = sorted((x for x in reminders._load() if not x.get("done") and start <= x.get("at", 0) < end),
+                 key=lambda x: x["at"])
+    iso, tom = now.date().isoformat(), tomorrow.isoformat()
+    open_t = [t for t in tasks.list_tasks() if not t.get("done")]
+    late = [t for t in open_t if t.get("due") and t["due"] < iso]
+    due = [t for t in open_t if t.get("due") == tom]
+    parts = []
+    if rem:
+        shown = "; ".join(f"{dt.datetime.fromtimestamp(x['at']):%-I:%M %p} {x['title'][:50]}" for x in rem[:4])
+        parts.append(f"Tomorrow's reminders: {shown}.")
+    if due:
+        parts.append(f"Due tomorrow: {', '.join(t['title'][:40] for t in due[:3])}.")
+    if late:
+        parts.append(f"{len(late)} overdue task{'s' if len(late) != 1 else ''} still open.")
+    return " ".join(parts) or "Tomorrow is clear: no reminders, nothing due."
+
+
+async def good_night() -> str:
+    return build()
+
+
+register(Tool("good_night", "Say goodnight: lists what is waiting tomorrow (reminders, tasks due, overdue). Use when he says good night or is going to sleep; then wish him a good night in one line.",
+              {"type": "object", "properties": {}}, "Info", 0, good_night,
+              summary=lambda i: "Checking tomorrow"))
