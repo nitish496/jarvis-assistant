@@ -31,11 +31,14 @@ def foreign_script(text: str) -> bool:
 
 
 def wanted(p_english: float, best_lp: float, n_samples: int, telugu: bool = False,
-           en_sure: float = 0.75, unsure: float = -0.45) -> bool:
-    """Send this clip? Not clear English, and either Whisper read it as Telugu (its confidence there is not
-    to be trusted: measured confident and wrong) or is unsure of its reading; a sensible length."""
+           en_sure: float = 0.75, unsure: float = -0.45, not_english: float = 0.3) -> bool:
+    """Send this clip? Either Whisper read it in a non-Latin script (its confidence there is not to be trusted:
+    measured confident and wrong), or English is very unlikely and Whisper is unsure of its reading. Overlapping
+    speech (someone talking over Jarvis) lowers the English score a little: that must NOT go to the cloud."""
     secs = n_samples / 16000
-    return enabled() and p_english < en_sure and (telugu or best_lp < unsure) and MIN_S <= secs <= MAX_S
+    if not (enabled() and MIN_S <= secs <= MAX_S):
+        return False
+    return (telugu and p_english < en_sure) or (p_english < not_english and best_lp < unsure)
 
 
 def wav_bytes(audio_i16: np.ndarray) -> bytes:

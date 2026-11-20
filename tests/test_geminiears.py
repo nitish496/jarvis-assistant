@@ -29,8 +29,9 @@ def test_telugu_sent_even_when_whisper_is_confident(monkeypatch, tmp_path):
 
 def test_unsure_other_language_sent(monkeypatch, tmp_path):
     _on(monkeypatch, tmp_path)
-    assert G.wanted(0.3, -0.8, len(CLIP), telugu=False)
-    assert not G.wanted(0.3, -0.2, len(CLIP), telugu=False)       # sure of its own reading, not Telugu
+    assert G.wanted(0.1, -0.8, len(CLIP), telugu=False)
+    assert not G.wanted(0.1, -0.2, len(CLIP), telugu=False)       # sure of its own reading, not Telugu
+    assert not G.wanted(0.6, -0.9, len(CLIP), telugu=False)       # English with someone talking over it: stays local
 
 
 def test_length_limits(monkeypatch, tmp_path):
