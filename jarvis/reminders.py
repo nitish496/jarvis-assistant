@@ -32,8 +32,10 @@ def _save(items: list[dict]) -> None:
     config.save_text(FILE, json.dumps(items[-300:], indent=1))
 
 
-def add(title: str, when: dt.datetime) -> dict:
+def add(title: str, when: dt.datetime, repeat: str = "") -> dict:
     item = {"id": uuid.uuid4().hex[:8], "title": " ".join(str(title).split()), "at": when.timestamp(), "done": False}
+    if repeat in ("day", "week"):
+        item["repeat"] = repeat
     _save(_load() + [item])
     return item
 
@@ -43,12 +45,33 @@ def due(now: float | None = None) -> list[dict]:
     return [x for x in _load() if not x.get("done") and x.get("at", 0) <= now]
 
 
+def next_time(at: float, repeat: str, now: float | None = None) -> float:
+    """The next occurrence of a repeating reminder, always in the future (a Mac asleep for days skips, not floods)."""
+    step = 86400 * (7 if repeat == "week" else 1)
+    now = now or time.time()
+    while at <= now:
+        at += step
+    return at
+
+
 def mark_done(ids: list[str]) -> None:
     items = _load()
+    again = []
     for x in items:
-        if x["id"] in ids:
+        if x["id"] in ids and not x.get("done"):
             x["done"] = True
-    _save(items)
+            x["spoken"] = time.time()
+            if x.get("repeat"):
+                again.append({"id": uuid.uuid4().hex[:8], "title": x["title"], "done": False, "repeat": x["repeat"],
+                              "at": next_time(x.get("at", 0), x["repeat"])})
+        elif x["id"] in ids:
+            x["done"] = True
+    _save(items + again)
+
+
+def last_spoken() -> dict | None:
+    done = [x for x in _load() if x.get("done") and x.get("spoken")]
+    return max(done, key=lambda x: x["spoken"]) if done else None
 
 
 def pending_text() -> str:

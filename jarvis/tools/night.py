@@ -51,3 +51,39 @@ async def focus(minutes: float = 60) -> str:
 register(Tool("set_focus", "Focus mode: hold spoken mail and battery news for a number of minutes while he studies or works (reminders still ring). minutes 0 turns it off.",
               {"type": "object", "properties": {"minutes": {"type": "number"}}, "required": ["minutes"]}, "System", 1, focus,
               summary=lambda i: f"Focus for {i.get('minutes', '')} minutes"))
+
+
+async def repeat_reminder(title: str, time: str, every: str = "day") -> str:
+    from jarvis.tools.registry import ToolError
+    try:
+        h, m = (int(x) for x in time.strip().split(":"))
+        assert 0 <= h < 24 and 0 <= m < 60
+    except Exception:  # noqa: BLE001
+        raise ToolError("I need the time like 07:30.")
+    every = "week" if "week" in every.lower() else "day"
+    at = dt.datetime.now().replace(hour=h, minute=m, second=0, microsecond=0)
+    if at <= dt.datetime.now():
+        at += dt.timedelta(days=1)
+    reminders.add(title, at, repeat=every)
+    return f"I will remind you every {every} at {h:02d}:{m:02d}: {title}."
+
+
+register(Tool("add_repeating_reminder", "A reminder that comes back every day or every week at a time (HH:MM, 24-hour). Spoken by Jarvis.",
+              {"type": "object", "properties": {"title": {"type": "string"}, "time": {"type": "string"}, "every": {"type": "string"}},
+               "required": ["title", "time"]}, "Tasks", 1, repeat_reminder,
+              summary=lambda i: f"Repeating reminder: {i.get('title', '')}"))
+
+
+async def snooze(minutes: float = 10) -> str:
+    from jarvis.tools.registry import ToolError
+    last = reminders.last_spoken()
+    if not last:
+        raise ToolError("There is no reminder to snooze.")
+    m = max(1, min(float(minutes), 24 * 60))
+    reminders.add(last["title"], dt.datetime.now() + dt.timedelta(minutes=m))
+    return f"Snoozed for {round(m)} minutes: {last['title']}."
+
+
+register(Tool("snooze_reminder", "Snooze the reminder Jarvis just spoke: it comes back after some minutes (default 10).",
+              {"type": "object", "properties": {"minutes": {"type": "number"}}}, "Tasks", 1, snooze,
+              summary=lambda i: f"Snoozing {i.get('minutes', 10)} minutes"))
