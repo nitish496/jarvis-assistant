@@ -103,3 +103,18 @@ async def pomodoro(work: float = 25, rest: float = 5) -> str:
 register(Tool("start_pomodoro", "Start a study round: focus mode for the work minutes (default 25), a spoken call when it ends, then a short break (default 5) and a call when it is over.",
               {"type": "object", "properties": {"work": {"type": "number"}, "rest": {"type": "number"}}}, "System", 1, pomodoro,
               summary=lambda i: f"Pomodoro {i.get('work', 25)} minutes"))
+
+
+async def cancel_reminder(query: str) -> str:
+    from jarvis.tools.registry import ToolError
+    gone = reminders.cancel(query)
+    if not gone:
+        raise ToolError("I could not find a waiting reminder with those words.")
+    if len(gone) == 1:
+        return f"Cancelled: {gone[0]['title']}."
+    return f"Cancelled {len(gone)} reminders: " + "; ".join(x["title"][:40] for x in gone[:3]) + "."
+
+
+register(Tool("cancel_reminder", "Cancel a waiting reminder of Jarvis's own (including ones he set himself for urgent mail or exams). query = a few words from its title.",
+              {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}, "Tasks", 1, cancel_reminder,
+              summary=lambda i: f"Cancelling reminder {i.get('query', '')}"))

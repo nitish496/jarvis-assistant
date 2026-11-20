@@ -69,6 +69,20 @@ def mark_done(ids: list[str]) -> None:
     _save(items + again)
 
 
+def cancel(query: str) -> list[dict]:
+    """Remove waiting reminders whose title mentions the words in `query` (all words must appear). Returns what was removed.
+    An empty query cancels nothing: it must say which one."""
+    words = [w for w in query.lower().split() if len(w) > 1]
+    if not words:
+        return []
+    items = _load()
+    gone = [x for x in items if not x.get("done") and all(w in x["title"].lower() for w in words)]
+    if gone:
+        ids = {x["id"] for x in gone}
+        _save([x for x in items if x["id"] not in ids])
+    return gone
+
+
 def last_spoken() -> dict | None:
     done = [x for x in _load() if x.get("done") and x.get("spoken")]
     return max(done, key=lambda x: x["spoken"]) if done else None

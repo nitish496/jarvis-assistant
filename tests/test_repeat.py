@@ -55,3 +55,21 @@ def test_reminder_is_said_in_the_script_it_was_written_in():
     assert reminders.spoken_line("Call home") == "Sir, a reminder: Call home."
     assert reminders.spoken_line("అమ్మకి ఫోన్ చేయి") == "సర్, రిమైండర్: అమ్మకి ఫోన్ చేయి."
     assert reminders.spoken_line("माँ को फोन करो") == "सर, रिमाइंडर: माँ को फोन करो।"
+
+
+def test_cancel_reminder_by_words():
+    reminders.add("Deal with mail from Dean: fee deadline", dt.datetime.now() + dt.timedelta(hours=3))
+    reminders.add("Call home", dt.datetime.now() + dt.timedelta(hours=1))
+    assert reminders.cancel("") == []                     # must say which one
+    assert reminders.cancel("nothing like this") == []
+    out = asyncio.run(night.cancel_reminder("mail dean"))
+    assert "Cancelled: Deal with mail from Dean" in out
+    assert [x["title"] for x in reminders._load()] == ["Call home"]
+    with pytest.raises(Exception):
+        asyncio.run(night.cancel_reminder("mail dean"))
+
+
+def test_cancel_never_touches_spoken_or_other_reminders():
+    r = reminders.add("Call home", dt.datetime.now() - dt.timedelta(minutes=1))
+    reminders.mark_done([r["id"]])
+    assert reminders.cancel("call home") == []

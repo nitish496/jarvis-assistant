@@ -44,3 +44,8 @@ def test_local_brain_understands_telugu_and_hindi_words(phrase, tool):
     all_tools = [{"name": t.name, "description": t.description} for t in registry.REGISTRY.values()]
     assert tool in {t["name"] for t in all_tools}
     assert tool in [t["name"] for t in pick_tools(phrase, all_tools)]
+
+
+def test_local_brain_is_offered_cancel_reminder():
+    all_tools = [{"name": t.name, "description": t.description} for t in registry.REGISTRY.values()]
+    assert "cancel_reminder" in [t["name"] for t in pick_tools("cancel that reminder about the mail", all_tools)]
