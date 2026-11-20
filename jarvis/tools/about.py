@@ -16,6 +16,13 @@ async def _about(**_) -> str:
     if off:
         parts.append(f"Switched off: {', '.join(off)}.")
     parts.append(f"{left} reminder{'s' if left != 1 else ''} waiting.")
+    try:
+        from jarvis import autopilot, voices
+        parts.append(f"Voice: {voices.current()}." + (" Focus mode is on." if autopilot.focusing() else ""))
+    except Exception:  # noqa: BLE001
+        pass
+    parts.append("Also: any language including Telugu, voice and colour changes, focus mode, good night, "
+                 "a weekly recap, exam reminders, and local thinking when the internet drops.")
     return " ".join(parts)
 
 

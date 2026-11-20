@@ -101,3 +101,15 @@ def test_focus_tool():
         assert "off" in asyncio.run(night.focus(0)) and not autopilot.focusing()
     finally:
         autopilot.focus(0)
+
+
+def test_about_mentions_new_features_and_focus():
+    import asyncio
+    from jarvis import autopilot
+    from jarvis.tools import about
+    try:
+        autopilot.focus(10)
+        out = asyncio.run(about._about())
+        assert "Focus mode is on" in out and "Telugu" in out and "good night" in out
+    finally:
+        autopilot.focus(0)
