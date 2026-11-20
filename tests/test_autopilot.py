@@ -78,3 +78,26 @@ def test_live_check_is_silent_at_night(monkeypatch):
     monkeypatch.setattr(power, "away", lambda *_: False)
     monkeypatch.setattr(autopilot, "quiet_now", lambda *a: True)
     assert asyncio.run(mailwatch.check(None)) == []
+
+
+def test_focus_holds_news_then_ends():
+    import time
+    from jarvis import autopilot
+    autopilot.focus(30)
+    try:
+        assert autopilot.focusing() and autopilot.quiet_now()
+        assert not autopilot.focusing(time.time() + 31 * 60)
+    finally:
+        autopilot.focus(0)
+    assert not autopilot.focusing()
+
+
+def test_focus_tool():
+    import asyncio
+    from jarvis import autopilot
+    from jarvis.tools import night
+    try:
+        assert "Focus on for 45" in asyncio.run(night.focus(45)) and autopilot.focusing()
+        assert "off" in asyncio.run(night.focus(0)) and not autopilot.focusing()
+    finally:
+        autopilot.focus(0)

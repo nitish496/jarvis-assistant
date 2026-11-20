@@ -54,6 +54,24 @@ def line_for(made: list[dict]) -> str:
 QUIET = (23, 7)              # no spoken mail news between 23:00 and 07:00; it waits, and is said after
 
 
+_focus_until = 0.0           # epoch seconds; set by the focus tool, never saved (a restart ends it)
+
+
+def focus(minutes: float, now: float | None = None) -> float:
+    """Hold spoken news (mail, battery) for this many minutes. 0 ends focus. Returns the end time."""
+    import time
+    global _focus_until
+    _focus_until = 0.0 if minutes <= 0 else (now or time.time()) + min(minutes, 12 * 60) * 60
+    return _focus_until
+
+
+def focusing(now: float | None = None) -> bool:
+    import time
+    return (now or time.time()) < _focus_until
+
+
 def quiet_now(now: dt.datetime | None = None) -> bool:
+    if now is None and focusing():
+        return True
     h = (now or dt.datetime.now()).hour
     return h >= QUIET[0] or h < QUIET[1]

@@ -37,3 +37,17 @@ async def good_night() -> str:
 register(Tool("good_night", "Say goodnight: lists what is waiting tomorrow (reminders, tasks due, overdue). Use when he says good night or is going to sleep; then wish him a good night in one line.",
               {"type": "object", "properties": {}}, "Info", 0, good_night,
               summary=lambda i: "Checking tomorrow"))
+
+
+async def focus(minutes: float = 60) -> str:
+    from jarvis import autopilot
+    m = float(minutes)
+    autopilot.focus(m)
+    if m <= 0:
+        return "Focus is off. I will speak up again."
+    return f"Focus on for {round(min(m, 720))} minutes. I will hold mail and battery news, but reminders still ring."
+
+
+register(Tool("set_focus", "Focus mode: hold spoken mail and battery news for a number of minutes while he studies or works (reminders still ring). minutes 0 turns it off.",
+              {"type": "object", "properties": {"minutes": {"type": "number"}}, "required": ["minutes"]}, "System", 1, focus,
+              summary=lambda i: f"Focus for {i.get('minutes', '')} minutes"))
