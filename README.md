@@ -147,7 +147,10 @@ Every page Jarvis opens (search results, sites it types into, links you ask for)
 - **Good night**: say "good night" and Jarvis lists tomorrow's reminders, tasks due and overdue tasks.
 - **Week recap**: ask "what did you do for me this week" for counts from the action log.
 - **Exams**: reminders a week before, three days before (offers a study summary), the evening before, and the morning of.
-- **Quiet hours**: spoken mail news waits between 23:00 and 07:00 and is said in the morning.
+- **Quiet hours**: spoken mail and battery news wait between 23:00 and 07:00 (changeable in the settings screen: never, 22-7, 23-7, 0-8).
+- **Focus mode**: "I'm studying for two hours" holds mail and battery news for that time. The notch shows FOCUS. Reminders still ring.
+- **Low battery**: one line at 20% and one at 10% while unplugged, then silent until you charge.
+- **Study plan**: "make a study plan for physics, exam on the 20th" adds one dated revision task a day, up to seven.
 
 ## How the two original problems are fixed
 1. **Jarvis answering the song lyrics.** Speech is turned into text on this Mac, and Jarvis acts only when
