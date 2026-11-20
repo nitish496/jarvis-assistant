@@ -66,9 +66,35 @@ _ALSO = {"close": "quit", "exit": "quit", "remind": "reminder", "silence": "mute
          "schedule": "calendar", "meeting": "calendar", "text": "message", "headlines": "news", "google": "search"}
 
 
+# Everyday Telugu and Hindi words (as people say and type them) mapped to the English words the tool list is matched on.
+# Matched as substrings, because Indian-language words carry endings ("మెయిల్స్", "रिमाइंडर").
+_INDIC = {
+    "మెయిల్": "mail", "ఈమెయిల్": "mail", "मेल": "mail",
+    "రిమైండర్": "reminder remind", "గుర్తు చేయ": "reminder remind", "याद दिला": "reminder remind", "रिमाइंडर": "reminder remind",
+    "టైమ్": "time", "సమయం": "time", "टाइम": "time", "समय": "time", "కాలం": "time",
+    "బ్యాటరీ": "battery stats", "बैटरी": "battery stats",
+    "వాతావరణం": "weather", "వెదర్": "weather", "मौसम": "weather",
+    "న్యూస్": "news", "వార్తలు": "news", "समाचार": "news", "खबर": "news",
+    "పాట": "play music", "మ్యూజిక్": "music play", "गाना": "play music", "संगीत": "music",
+    "ఓపెన్": "open", "తెరువు": "open", "खोलो": "open",
+    "క్లోజ్": "quit close", "మూసేయ": "quit close", "बंद": "quit close",
+    "టాస్క్": "task", "పని": "task", "టాస్క": "task",
+    "గుడ్ నైట్": "good night", "శుభ రాత్రి": "good night", "शुभ रात्रि": "good night",
+    "ఫోకస్": "focus", "డిస్టర్బ్": "focus disturb", "पढ़ाई": "focus studying", "చదువు": "focus studying",
+    "ప్లాన్": "plan", "షెడ్యూల్": "calendar", "క్యాలెండర్": "calendar", "మీటింగ్": "calendar meeting",
+    "సెర్చ్": "search", "వెతుకు": "search", "खोज": "search",
+    "స్నూజ్": "snooze", "టైమర్": "timer", "టైమర": "timer", "టైమ్ర్": "timer",
+    "వాయిస్": "voice", "రంగు": "colour",
+}
+
+
 def _words(text: str) -> set[str]:
     import re
-    found = {w for w in re.findall(r"[a-z]{3,}", text.lower()) if w not in _STOPWORDS}
+    low = text.lower()
+    found = {w for w in re.findall(r"[a-z]{3,}", low) if w not in _STOPWORDS}
+    for k, v in _INDIC.items():
+        if k in text or k in low:
+            found |= set(v.split())
     return found | {_ALSO[w] for w in found if w in _ALSO}
 
 

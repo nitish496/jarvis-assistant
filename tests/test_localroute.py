@@ -25,3 +25,22 @@ CASES = {
 def test_local_brain_is_offered_the_right_tool(phrase, tool):
     all_tools = [{"name": t.name, "description": t.description} for t in registry.REGISTRY.values()]
     assert tool in [t["name"] for t in pick_tools(phrase, all_tools)]
+
+
+TELUGU = {
+    "నా మెయిల్స్ చూడు": "check_mail",
+    "ఇప్పుడు టైమ్ ఎంత": "get_time",
+    "బ్యాటరీ ఎంత ఉంది": "system_stats",
+    "రేపు ఉదయం రిమైండర్ పెట్టు": "add_reminder",
+    "గుడ్ నైట్": "good_night",
+    "నేను చదువుతున్నాను డిస్టర్బ్ చేయకు": "set_focus",
+    "10 నిమిషాల టైమర్ పెట్టు": "set_timer",
+    "आज का मौसम बताओ": "weather",
+}
+
+
+@pytest.mark.parametrize("phrase,tool", list(TELUGU.items()))
+def test_local_brain_understands_telugu_and_hindi_words(phrase, tool):
+    all_tools = [{"name": t.name, "description": t.description} for t in registry.REGISTRY.values()]
+    assert tool in {t["name"] for t in all_tools}
+    assert tool in [t["name"] for t in pick_tools(phrase, all_tools)]
