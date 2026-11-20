@@ -178,11 +178,14 @@ def _spoken(s: str) -> str:
 
 # ---------------------------------------------------------------- local intent matching
 _YES = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow",
-        "yes please", "approved", "approve", "confirmed"}
+        "yes please", "approved", "approve", "confirmed",
+        "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "हाँ", "हां", "ठीक है", "कर दो", "जी हाँ"}
 _NO = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
-       "no don't", "never mind", "nevermind"}
+       "no don't", "never mind", "nevermind",
+       "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "नहीं", "मत करो", "रहने दो"}
 _STOP = {"stop", "wait", "cancel", "never mind", "nevermind", "stop it", "stop talking", "be quiet",
-         "quiet", "enough", "hold on", "stop stop"}
+         "quiet", "enough", "hold on", "stop stop",
+         "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "చాలు", "ఊరుకో", "रुको", "बस", "बंद करो", "चुप"}
 _TO_LOCAL = re.compile(r"^(?:please )?(?:switch|go|change|move|run)(?: over)?(?: to| on)?(?: the| your)? "
                        r"(?:local|offline|ollama|llama|on device)(?: model| mode| brain)?(?: please)?$|"
                        r"^(?:use|go)(?: the| your)? (?:local|offline|ollama)(?: model| mode| brain)?$", re.I)
@@ -332,7 +335,11 @@ _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?
 
 
 def _norm(text: str) -> str:
-    t = re.sub(r"[^\w\s']", " ", text.lower())
+    import unicodedata
+    # keep letters, digits, spaces, apostrophes and the combining marks that Telugu, Hindi and other scripts
+    # need inside a word (a plain \w drops them and cuts the word to pieces)
+    t = "".join(c if (c.isalnum() or c == "'" or c.isspace() or unicodedata.category(c)[0] == "M") else " "
+                for c in text.lower())
     return re.sub(r"\s+", " ", t).strip()
 
 
