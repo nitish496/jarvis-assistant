@@ -291,6 +291,13 @@ def briefing_rows(data: str) -> list[dict]:
             chats.append(f"{m.group(1)} on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
         elif find(app).startswith("No unread"):
             chats.append(f"none on {'WhatsApp' if app == 'whatsapp' else 'Instagram'}")
+    try:                                                   # Mondays: what Jarvis did last week
+        from jarvis import habits as _hw
+        mon = _hw.monday_recap()
+        if mon:
+            rows.append({"label": "LAST WEEK", "value": mon})
+    except Exception as e:  # noqa: BLE001
+        print(f"[brief] week recap skipped: {e!r}")
     try:                                                   # a streak of 3+ days, shown plainly
         from jarvis import habits as _h
         line = _h.streak_line()

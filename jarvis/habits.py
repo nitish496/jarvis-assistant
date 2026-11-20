@@ -141,3 +141,13 @@ def week_recap(now: float | None = None) -> str:
     top = sorted(c.items(), key=lambda kv: -kv[1])[:3]
     names = ", ".join(f"{t.replace('_', ' ')} {n} times" for t, n in top)
     return f"This week I did {total} things for you. Most used: {names}."
+
+
+def monday_recap(today=None, now: float | None = None) -> str | None:
+    """On a Monday, last week in one line for the morning card; None on other days or with nothing logged."""
+    import datetime as dt
+    today = today or dt.date.today()
+    if today.weekday() != 0:
+        return None
+    text = week_recap(now)
+    return None if text.startswith("Nothing") else text.replace("This week I did", "I did", 1)

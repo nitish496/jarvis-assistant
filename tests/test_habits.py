@@ -69,3 +69,14 @@ def test_week_recap_counts_and_orders(tmp_path, monkeypatch):
 def test_week_recap_empty(tmp_path, monkeypatch):
     _log(tmp_path, monkeypatch, [])
     assert "Nothing logged" in habits.week_recap()
+
+
+def test_monday_recap_only_on_mondays_with_data(tmp_path, monkeypatch):
+    import datetime as dt
+    import time
+    now = time.time()
+    _log(tmp_path, monkeypatch, [{"ts": now - 60, "tool": "news", "outcome": "ok"}])
+    assert "I did 1 things" in habits.monday_recap(dt.date(2026, 11, 23), now)      # a Monday
+    assert habits.monday_recap(dt.date(2026, 11, 24), now) is None                # a Tuesday
+    _log(tmp_path, monkeypatch, [])
+    assert habits.monday_recap(dt.date(2026, 11, 23), now) is None
