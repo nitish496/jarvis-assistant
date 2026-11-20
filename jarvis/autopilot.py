@@ -70,8 +70,26 @@ def focusing(now: float | None = None) -> bool:
     return (now or time.time()) < _focus_until
 
 
+def quiet_window() -> tuple[int, int] | None:
+    """The saved quiet hours as (from, to), the default, or None when switched off. Setting looks like "23-7" or "off"."""
+    from jarvis import settings
+    v = settings.get("quiet", "").strip().lower()
+    if v == "off":
+        return None
+    try:
+        a, b = (int(x) for x in v.split("-"))
+        if 0 <= a <= 23 and 0 <= b <= 23 and a != b:
+            return a, b
+    except ValueError:
+        pass
+    return QUIET
+
+
 def quiet_now(now: dt.datetime | None = None) -> bool:
     if now is None and focusing():
         return True
+    w = quiet_window()
+    if w is None:
+        return False
     h = (now or dt.datetime.now()).hour
-    return h >= QUIET[0] or h < QUIET[1]
+    return (h >= w[0] or h < w[1]) if w[0] > w[1] else (w[0] <= h < w[1])

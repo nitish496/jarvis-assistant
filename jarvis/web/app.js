@@ -334,6 +334,8 @@
   }
   function draw() {
     if (!st) return;
+    $("set-quiet").value = st.quiet || "23-7";
+    $("set-quiet").onchange = async (e) => { const j = await post("/api/settings", { what: "quiet", value: e.target.value }); if (j) say(e.target.value === "off" ? "I may speak at any hour." : "I will stay quiet then."); };
     $("set-cloud").checked = !!st.cloud_ears;
     $("set-cloud").onchange = async (e) => { const j = await post("/api/settings", { what: "cloud_ears", value: e.target.checked }); if (j) { st.cloud_ears = e.target.checked; say(st.cloud_ears ? "Gemini will listen to Telugu clips." : "Nothing leaves this Mac now."); } };
     $("set-accent").innerHTML = Object.entries(st.presets || {}).map(([n, h]) =>

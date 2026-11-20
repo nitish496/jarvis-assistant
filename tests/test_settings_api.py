@@ -108,6 +108,20 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
         from jarvis.voice import geminiears
         self.assertFalse(geminiears.enabled())
 
+    async def test_quiet_hours_setting(self):
+        import datetime as dt
+        from jarvis import autopilot
+        g = await (await self.http.get(self.base + "/api/settings")).json()
+        self.assertEqual(g["quiet"], "23-7")
+        r = await self.http.post(self.base + "/api/settings", json={"what": "quiet", "value": "0-8"})
+        self.assertEqual(r.status, 200)
+        self.assertTrue(autopilot.quiet_now(dt.datetime(2026, 1, 1, 7, 30)))
+        self.assertFalse(autopilot.quiet_now(dt.datetime(2026, 1, 1, 23, 30)))
+        await self.http.post(self.base + "/api/settings", json={"what": "quiet", "value": "off"})
+        self.assertFalse(autopilot.quiet_now(dt.datetime(2026, 1, 1, 3, 0)))
+        bad = await self.http.post(self.base + "/api/settings", json={"what": "quiet", "value": "late"})
+        self.assertEqual(bad.status, 400)
+
     async def test_order_saved(self):
         os.environ["NVIDIA_API_KEY"] = "x"
         r = await self.http.post(self.base + "/api/settings", json={"what": "order", "order": ["nvidia", "groq"]})
