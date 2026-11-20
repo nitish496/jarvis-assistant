@@ -17,6 +17,11 @@ QUESTIONS = [
     "what is coming up this week",
     "how long is this script: one two three four five six seven eight nine ten",
     "ఇప్పుడు టైమ్ ఎంత?",
+    "how much battery do I have",
+    "plan my day",
+    "focus for 20 minutes",
+    "బ్యాటరీ ఎంత ఉంది",
+    "what's the weather like in Hyderabad",
 ]
 
 

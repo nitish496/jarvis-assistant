@@ -152,3 +152,11 @@ def test_brain_runs_a_small_command_without_the_model(monkeypatch):
     b._chat = boom
     asyncio.run(b.handle("focus for 30 minutes", "voice"))
     assert calls == [("set_focus", {"minutes": 30})] and said and said[0].startswith("Focus on for 30 minutes")
+
+
+def test_small_hours_are_night_not_afternoon():
+    assert fastinfo.answer("టైమ్ ఎంత", dt.datetime(2026, 1, 2, 0, 7)) == "ఇప్పుడు రాత్రి 12 గంటల 7 నిమిషాలు సర్."
+    assert fastinfo.answer("టైమ్ ఎంత", dt.datetime(2026, 1, 2, 3, 59)).startswith("ఇప్పుడు రాత్రి 3")
+    assert fastinfo.answer("టైమ్ ఎంత", dt.datetime(2026, 1, 2, 4, 0)).startswith("ఇప్పుడు ఉదయం 4")
+    assert fastinfo.answer("अभी कितने बजे हैं", dt.datetime(2026, 1, 2, 0, 7)).startswith("अभी रात के 12 बजकर 7")
+    assert fastinfo.answer("టైమ్ ఎంత", dt.datetime(2026, 1, 2, 12, 0)).startswith("ఇప్పుడు మధ్యాహ్నం 12")

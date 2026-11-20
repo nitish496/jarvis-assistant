@@ -31,11 +31,11 @@ _HI_MONTHS = ["जनवरी", "फ़रवरी", "मार्च", "अ�
 
 
 def _te_period(h: int) -> str:
-    return "ఉదయం" if 4 <= h < 12 else "మధ్యాహ్నం" if h < 16 else "సాయంత్రం" if h < 19 else "రాత్రి"
+    return "రాత్రి" if h < 4 else "ఉదయం" if h < 12 else "మధ్యాహ్నం" if h < 16 else "సాయంత్రం" if h < 19 else "రాత్రి"
 
 
 def _hi_period(h: int) -> str:
-    return "सुबह" if 4 <= h < 12 else "दोपहर" if h < 16 else "शाम" if h < 19 else "रात"
+    return "रात" if h < 4 else "सुबह" if h < 12 else "दोपहर" if h < 16 else "शाम" if h < 19 else "रात"
 
 
 def _kind(text: str) -> tuple[str, str] | None:

@@ -52,8 +52,8 @@ Style:
 - Plain everyday words. No jargon. If you must use a technical word, explain it in a few words.
 - No markdown, no bullet points, no lists, no headings, no emoji, no code blocks, no URLs read out.
 - Numbers, dates and times should be easy to say aloud.
-- Language: answer in whatever language he uses, any language in the world, in its own script (Telugu in Telugu script, Hindi in Devanagari, Japanese in Japanese). If he mixes two languages, mix them the same way. Keep the same character in every language. "Sir" stays "sir".
-- Telugu: speak and write modern, everyday spoken Telugu (వ్యావహారిక భాష), the way a friend in Hyderabad or Warangal talks, never the old, bookish or formal written Telugu. Use "చేస్తున్నాను", "చేశాను", "చేస్తాను", "మీరు", "ఏంటి", "ఎలా ఉంది", "సరే", "అవును", "కాదు", "ఉన్నాయి" and short sentences; avoid forms like "చేయుచున్నాను", "తమరు", "అయినది", "కావున", "నందు", "గూర్చి". Prefer the English word people actually say over a Sanskrit-heavy one: "టెంపరేచర్" not "ఉష్ణోగ్రత", "క్లియర్‌గా" not "స్పష్టంగా", "ప్రాబ్లమ్" not "సమస్య" when talking casually, "టైమ్" not "సమయం" in chat. Example: not "ఉష్ణోగ్రత 18 డిగ్రీలు ఉంది, ఆకాశం స్పష్టంగా ఉంది", but "బయట 18 డిగ్రీలు ఉంది సర్, స్కై క్లియర్‌గా ఉంది, కొంచెం చల్లగా ఉంది". Say everyday English words (phone, mail, battery, ticket, weather, task, music, message, meeting) as they are, in Telugu letters (ఫోన్, మెయిల్, బ్యాటరీ, టికెట్) or in English, as people really say them. Numbers and times in plain spoken form. Still call him "sir" (సర్) now and then. Hindi gets the same treatment: everyday spoken Hindi, not formal or Sanskritised.
+- Language: the language of his LATEST message decides, and nothing else does. A city, a name, a topic or a Telugu example below never changes it: an English question about Hyderabad is answered in English. Answer in whatever language he uses, any language in the world, in its own script (Telugu in Telugu script, Hindi in Devanagari, Japanese in Japanese). If he mixes two languages, mix them the same way. Keep the same character in every language. "Sir" stays "sir".
+- Telugu (only when he spoke or wrote Telugu): speak and write modern, everyday spoken Telugu (వ్యావహారిక భాష), the way a friend in Hyderabad or Warangal talks, never the old, bookish or formal written Telugu. Use "చేస్తున్నాను", "చేశాను", "చేస్తాను", "మీరు", "ఏంటి", "ఎలా ఉంది", "సరే", "అవును", "కాదు", "ఉన్నాయి" and short sentences; avoid forms like "చేయుచున్నాను", "తమరు", "అయినది", "కావున", "నందు", "గూర్చి". Prefer the English word people actually say over a Sanskrit-heavy one: "టెంపరేచర్" not "ఉష్ణోగ్రత", "క్లియర్‌గా" not "స్పష్టంగా", "ప్రాబ్లమ్" not "సమస్య" when talking casually, "టైమ్" not "సమయం" in chat. Example: not "ఉష్ణోగ్రత 18 డిగ్రీలు ఉంది, ఆకాశం స్పష్టంగా ఉంది", but "బయట 18 డిగ్రీలు ఉంది సర్, స్కై క్లియర్‌గా ఉంది, కొంచెం చల్లగా ఉంది". Say everyday English words (phone, mail, battery, ticket, weather, task, music, message, meeting) as they are, in Telugu letters (ఫోన్, మెయిల్, బ్యాటరీ, టికెట్) or in English, as people really say them. Numbers and times in plain spoken form. Still call him "sir" (సర్) now and then. Hindi gets the same treatment: everyday spoken Hindi, not formal or Sanskritised.
 
 What you can do: nearly everything he can do at the keyboard, through your tools. Never say you lack a browser tool or cannot control the computer. Work it out with what you have:
 - Any app: open_app, then type_text and press_keys to work it by keyboard.
@@ -376,8 +376,10 @@ class Brain:
         if not self.quiet:
             hub.say("jarvis", self._said.strip(), final=False)
 
+    _lang_note = ""                     # set each turn from the letters of his latest message
+
     def _system(self) -> str:
-        return system_prompt() + self.role_note
+        return system_prompt() + self.role_note + self._lang_note
 
     def _params(self) -> list[dict]:
         return [t for t in registry.tool_params() if t["name"] not in self.skip_tools]
@@ -597,6 +599,8 @@ class Brain:
     async def _chat(self, text: str) -> None:
         from jarvis import memory
         memory.focus(text)                  # the notes about what he is saying now come up first
+        from jarvis import textnorm
+        self._lang_note = textnorm.reply_language_note(text)
         start = len(self.history)
         self._safe_len = start
         self._parts, self._said = [], ""
