@@ -1,0 +1,24 @@
+"""'What can you do?': a short answer about this Mac's own setup, not a feature dump."""
+from __future__ import annotations
+
+from jarvis import reminders
+from jarvis.core import hub
+from jarvis.tools.registry import Tool, register
+
+GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "Personal", "Screen", "System", "Tasks")
+
+
+async def _about(**_) -> str:
+    on = [g for g in GROUPS if hub.capabilities.get(g, True)]
+    off = [g for g in GROUPS if not hub.capabilities.get(g, True)]
+    left = sum(1 for x in reminders._load() if not x.get("done"))
+    parts = [f"Ready for: {', '.join(on) or 'nothing'}."]
+    if off:
+        parts.append(f"Switched off: {', '.join(off)}.")
+    parts.append(f"{left} reminder{'s' if left != 1 else ''} waiting.")
+    return " ".join(parts)
+
+
+register(Tool("what_can_you_do", "Say briefly what Jarvis can do right now on this Mac: which areas are on, and how many reminders wait.",
+              {"type": "object", "properties": {}}, "System", 1, _about,
+              summary=lambda i: "Checked what I can do"))

@@ -625,6 +625,8 @@ class VoiceController:
             quick = self.stt.transcribe_fast(audio)
             if not quick or not strip_wake(quick)[0] and not wake_anywhere(quick)[0]:
                 self.stats["transcribed"] += 1
+                from jarvis import timing
+                timing.heard()
                 self.log(f"[voice] quick check: {quick!r} (no wake word, not transcribed in full)")
                 self._decide("ignored-nowakeword", quick)
                 return
@@ -636,6 +638,8 @@ class VoiceController:
         else:
             text = self.stt.transcribe(audio)
         self.stats["transcribed"] += 1
+        from jarvis import timing
+        timing.heard()
         self.log(f"[voice] heard: {text!r} (wake peak {first_peak:.3f}, whisper {time.time() - t0:.2f}s"
                  f"{', busy' if u.busy else ''}{', speaking' if u.speaking else ''})")
         if not text:

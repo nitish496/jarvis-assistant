@@ -116,8 +116,14 @@ async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
         return False, OFF_MESSAGE
     asks = t.must_ask(inp) or name in ALWAYS_ASK
     level = t.level if (asks or t.level < 3) else 2
+    from jarvis import approvals
+    if asks and name not in ALWAYS_ASK and t.level == 3 and not name.startswith("phone_") and approvals.can_skip(name):
+        asks = False                                   # you have said yes to this many times: no question
+        hub.activity(f"Did without asking (you always said yes): {summary}", "tool", 2)
     if asks:
         allowed = await hub.ask_permission(summary, tool=name)
+        if name not in ALWAYS_ASK:
+            approvals.record(name, bool(allowed))
         if not allowed:
             actionlog.log(name, inp, level, "denied", DENIED_MESSAGE)
             return False, DENIED_MESSAGE

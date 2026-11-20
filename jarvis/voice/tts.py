@@ -60,6 +60,8 @@ class Speaker:
         sentences = split_sentences(text_chunk or "")
         if not sentences:
             return
+        from jarvis import timing
+        timing.spoken()
         with self._lock:
             for s in sentences:
                 self._pending += 1
