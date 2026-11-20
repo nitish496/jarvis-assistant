@@ -63,3 +63,18 @@ def test_mailwatch_announces_and_sets_reminder(monkeypatch, tmp_path):
     rows = [{"id": "m1", "sender": "Registrar", "address": "r@uni.edu", "subject": "Fee deadline tomorrow", "score": 5, "uni": True}]
     new = asyncio.run(mailwatch.check(hub, rows=rows))
     assert new and "reminder" in said[0] and len(reminders._load()) == 1
+
+
+def test_quiet_hours():
+    import datetime as dt
+    from jarvis import autopilot
+    q = lambda h: autopilot.quiet_now(dt.datetime(2026, 1, 1, h, 0))
+    assert q(23) and q(2) and q(6) and not q(7) and not q(12) and not q(22)
+
+
+def test_live_check_is_silent_at_night(monkeypatch):
+    import asyncio
+    from jarvis import autopilot, mailwatch, power
+    monkeypatch.setattr(power, "away", lambda *_: False)
+    monkeypatch.setattr(autopilot, "quiet_now", lambda *a: True)
+    assert asyncio.run(mailwatch.check(None)) == []

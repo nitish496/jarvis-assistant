@@ -49,3 +49,11 @@ def line_for(made: list[dict]) -> str:
     t = dt.datetime.fromtimestamp(made[0]["at"])
     when = t.strftime("%-I:%M %p").lower()
     return f" I have set a reminder for {when}." if len(made) == 1 else f" I have set {len(made)} reminders, the first for {when}."
+
+
+QUIET = (23, 7)              # no spoken mail news between 23:00 and 07:00; it waits, and is said after
+
+
+def quiet_now(now: dt.datetime | None = None) -> bool:
+    h = (now or dt.datetime.now()).hour
+    return h >= QUIET[0] or h < QUIET[1]

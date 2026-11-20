@@ -50,6 +50,9 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     if rows is None and power.away(0):          # locked or display off: nobody to tell, do not wake Mail or Safari
         return []
     if rows is None:
+        from . import autopilot
+        if autopilot.quiet_now():                   # night: no talking; the mail waits and is said in the morning
+            return []
         from .tools.mail import unread_rows
         rows = await unread_rows(quiet=True)         # never starts Mail or Safari by itself
     need = [r for r in rows if r["score"] >= 2]
