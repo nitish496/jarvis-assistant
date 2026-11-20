@@ -170,7 +170,8 @@ def _make_app() -> web.Application:
                     nxt = reminders.next_pending()
                 except Exception:
                     nxt = None
-                broadcast({"type": "stats", **stats, "next_reminder": nxt})
+                from . import mailwatch
+                broadcast({"type": "stats", **stats, "next_reminder": nxt, "mail_needing": mailwatch.needing})
             await asyncio.sleep(STATS_INTERVAL)
 
     async def on_startup(app: web.Application) -> None:

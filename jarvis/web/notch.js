@@ -34,7 +34,7 @@
         micAsleep = !!ev.mic_sleeping; setMicOff(!!ev.listening_paused);
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
-      case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; setState(shown); break;
+      case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; setState(shown); break;
       case "transcript":
         add(ev.role, ev.text, ev.final !== false);
         break;
@@ -65,7 +65,7 @@
   }
 
   // ---------------------------------------------------------------- state, chat, questions
-  let shown = "idle", micAsleep = false, micOff = false, nextRem = null;
+  let shown = "idle", micAsleep = false, micOff = false, nextRem = null, mailNeed = 0;
   // Glance line: the next reminder's countdown shows under the core while idle, so it's seen without opening anything.
   function idleWord() {
     if (micOff) return "MIC OFF";
@@ -75,6 +75,7 @@
       const t = m >= 60 ? `IN ${Math.round(m / 60)}H` : `IN ${m}M`;
       return `${t} · ${String(nextRem.title).slice(0, 10).toUpperCase()}`;
     }
+    if (mailNeed > 0) return `${mailNeed} MAIL`;          // mail that needs him, when no reminder is due
     return "JARVIS";
   }
   function setState(s) {

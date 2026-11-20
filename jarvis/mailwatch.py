@@ -40,6 +40,9 @@ def line_for(new: list[dict]) -> str:
     return f"{head}: from {first['sender']}, {first['subject'].rstrip('.')}."
 
 
+needing = 0          # last count of mail that needs him (for the notch glance line)
+
+
 async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     """One pass. Returns the messages announced."""
     hub = hub or _hub
@@ -50,6 +53,8 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
         from .tools.mail import unread_rows
         rows = await unread_rows(quiet=True)         # never starts Mail or Safari by itself
     need = [r for r in rows if r["score"] >= 2]
+    global needing
+    needing = len(need)                              # shown on the notch: how many mails need him
     seen = _load()
     if seen is None:                                 # first time: learn what is there, say nothing
         _save([r["id"] for r in need])
