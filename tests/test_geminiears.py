@@ -147,3 +147,18 @@ def test_fast_first_attempt_starts_no_second(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(G, "ask", lambda a, k, m=None: (seen.append(k), "ok")[1])
     assert G.transcribe(CLIP) == "ok" and seen == ["k1"]
+
+
+def test_cloud_result_waits_only_for_the_budget():
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from jarvis.voice import stt
+    ex = ThreadPoolExecutor(2)
+    slow = ex.submit(lambda: (time.sleep(2.0), "late")[1])
+    t = time.time()
+    assert stt.cloud_result(slow, time.time(), budget=0.2) == "" and time.time() - t < 1.0      # too slow: the local reading stands
+    fast = ex.submit(lambda: "హలో")
+    assert stt.cloud_result(fast, time.time(), budget=1.0) == "హలో"
+    boom = ex.submit(lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    assert stt.cloud_result(boom, time.time(), budget=1.0) == ""
+    ex.shutdown(wait=False)

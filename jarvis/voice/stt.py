@@ -78,6 +78,17 @@ def has_telugu(text: str) -> bool:
     return len(_re.findall(r"[\u0C00-\u0C7F]", text)) >= 2
 
 
+def cloud_result(future, started: float, budget: float | None = None) -> str:
+    """The cloud's words, waiting no longer than the budget counted from `started`; '' if it is late or failed,
+    so the caller keeps the local reading."""
+    budget = CLOUD_BUDGET if budget is None else budget
+    try:
+        return future.result(timeout=max(0.05, budget - (time.time() - started))) or ""
+    except Exception as e:  # noqa: BLE001
+        print(f"[voice] cloud ears gave up after {time.time() - started:.1f}s ({type(e).__name__}); using the local reading")
+        return ""
+
+
 def multi_ready() -> bool:
     """Is the many-languages model fully on this Mac? (A half-finished download does not count.)"""
     try:
@@ -242,16 +253,12 @@ class STT:
                 best_lp, best = lp_en, fix_words(clean(en))
             from . import geminiears                    # not clear English and Whisper unsure: Gemini listens too
             if geminiears.wanted(p_en, best_lp, len(a), telugu=has_telugu(best) or geminiears.foreign_script(best)):
-                heard = ""
-                try:
-                    if early is None:
-                        from concurrent.futures import ThreadPoolExecutor
-                        _ex2 = ThreadPoolExecutor(1)
-                        early, t_cloud = _ex2.submit(geminiears.transcribe, audio_i16), time.time()
-                        _ex2.shutdown(wait=False)
-                    heard = early.result(timeout=max(0.3, CLOUD_BUDGET - (time.time() - t_cloud)))
-                except Exception as e:  # noqa: BLE001      (a timeout: the local reading stands)
-                    print(f"[voice] cloud ears gave up after {time.time() - t_cloud:.1f}s ({type(e).__name__}); using the local reading")
+                if early is None:
+                    from concurrent.futures import ThreadPoolExecutor
+                    _ex2 = ThreadPoolExecutor(1)
+                    early, t_cloud = _ex2.submit(geminiears.transcribe, audio_i16), time.time()
+                    _ex2.shutdown(wait=False)
+                heard = cloud_result(early, t_cloud)
                 if heard:
                     self.last_lp, self.last_lang = max(best_lp, -0.3), "te-cloud" if has_telugu(heard) else "cloud"
                     return clean(heard) if geminiears.foreign_script(heard) else fix_words(clean(heard))
