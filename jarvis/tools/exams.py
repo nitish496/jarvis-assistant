@@ -34,6 +34,14 @@ async def add_exam(subject: str, date: str) -> str:
     if day < dt.date.today():
         raise ToolError("That date has already passed.")
     made = []
+    week = day - dt.timedelta(days=7)
+    if week >= dt.date.today():
+        reminders.add(f"{subject} exam is a week away. Time to plan your revision, sir.", dt.datetime.combine(week, dt.time(18, 0)))
+        made.append(f"{week:%A %d %B} at 18:00")
+    eve = day - dt.timedelta(days=1)
+    if eve >= dt.date.today():
+        reminders.add(f"{subject} exam is tomorrow. Pack your things and sleep early, sir.", dt.datetime.combine(eve, dt.time(20, 0)))
+        made.append(f"the evening before at 20:00")
     three = day - dt.timedelta(days=3)
     if three >= dt.date.today():
         when = dt.datetime.combine(three, dt.time(18, 0))
@@ -48,7 +56,7 @@ async def add_exam(subject: str, date: str) -> str:
     return f"{subject} exam on {day:%A %d %B} is noted. I will remind you on " + " and ".join(made) + "."
 
 
-register(Tool("add_exam", "Note an exam date: Jarvis reminds him three days before (offering a study summary) and on "
+register(Tool("add_exam", "Note an exam date: Jarvis reminds him a week, three days and the evening before (offering a study summary) and on "
               "the morning of the exam, on the Mac and on his phone. date like '19 November' or '2026-11-19'.",
               schema({"subject": S, "date": S}, ["subject", "date"]), "Tasks", 1, add_exam,
               lambda i: f"Noting exam {i.get('subject', '')}"))
