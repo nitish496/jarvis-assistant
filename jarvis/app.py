@@ -227,6 +227,9 @@ class JarvisApp:
         from jarvis import batterywatch
         self._battery = asyncio.create_task(batterywatch.run(
             hub, lambda t: self.voice.speaker.speak(t) if self.voice else None))
+        from jarvis import winddown
+        self._winddown = asyncio.create_task(winddown.run(
+            hub, lambda t: self.voice.speaker.speak(t) if self.voice else None))
         await self._stop_async.wait()
         await self._shutdown()
 
