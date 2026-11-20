@@ -210,5 +210,13 @@ class STT:
             te = clean(te)
             if te and has_telugu(te) and lp_te >= lp_en + TE_MARGIN:
                 self.last_lp, self.last_lang = lp_te, "te"
-                return te
-            return fix_words(clean(en))
+                best_lp, best = lp_te, te
+            else:
+                best_lp, best = lp_en, fix_words(clean(en))
+            from . import geminiears                    # not clear English and Whisper unsure: Gemini listens too
+            if geminiears.wanted(p_en, best_lp, len(a), telugu=has_telugu(best)):
+                heard = geminiears.transcribe(audio_i16)
+                if heard:
+                    self.last_lp, self.last_lang = max(best_lp, -0.3), "te-cloud" if has_telugu(heard) else "cloud"
+                    return fix_words(clean(heard)) if not has_telugu(heard) else clean(heard)
+            return best

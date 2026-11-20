@@ -1,0 +1,95 @@
+"""Telugu (and other) speech that the local model cannot follow: the clip goes to Gemini as audio and comes back as text.
+Only clips that are not clearly English and that Whisper is unsure about are sent, and never when the setting is off.
+The clip is not kept anywhere on this Mac."""
+from __future__ import annotations
+
+import io
+import time
+import wave
+
+import numpy as np
+
+from jarvis import config, settings
+
+PROMPT = ("Transcribe this short voice clip exactly as spoken. The speaker may use Telugu, English, or a mix. "
+          "Write Telugu in Telugu script, English in English. Output only the words spoken: no translation, "
+          "no notes, no quotes. If there is no clear speech, output nothing.")
+MIN_S, MAX_S = 0.5, 25.0            # shorter is noise; longer goes the slow local way
+used = 0                            # how many clips went to Gemini (shown in diagnostics)
+last_error = ""
+
+
+def enabled() -> bool:
+    """On by default; 'off' in settings stops every upload. Needs a Gemini key."""
+    return settings.get("cloud_ears", "on") != "off" and bool(config.keys("gemini"))
+
+
+def wanted(p_english: float, best_lp: float, n_samples: int, telugu: bool = False,
+           en_sure: float = 0.75, unsure: float = -0.45) -> bool:
+    """Send this clip? Not clear English, and either Whisper read it as Telugu (its confidence there is not
+    to be trusted: measured confident and wrong) or is unsure of its reading; a sensible length."""
+    secs = n_samples / 16000
+    return enabled() and p_english < en_sure and (telugu or best_lp < unsure) and MIN_S <= secs <= MAX_S
+
+
+def wav_bytes(audio_i16: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(np.asarray(audio_i16, dtype=np.int16).tobytes())
+    return buf.getvalue()
+
+
+def _tidy(text: str) -> str:
+    t = (text or "").strip().strip('"').strip("'").strip()
+    low = t.lower()
+    if low in ("", "nothing", "none", "no speech", "[silence]") or low.startswith(("i cannot", "i can't", "sorry")):
+        return ""
+    return " ".join(t.split())
+
+
+_clients: dict = {}
+
+
+def _client(key: str):
+    """One connection kept per key: a fresh one for every clip costs a second or more."""
+    if key not in _clients:
+        from google import genai
+        from google.genai import types
+        _clients[key] = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=10000))
+    return _clients[key]
+
+
+def _ask(audio_i16: np.ndarray, key: str, model: str | None = None) -> str:
+    from google.genai import types
+    r = _client(key).models.generate_content(
+        model=model or config.GEMINI_MODEL,
+        contents=[PROMPT, types.Part.from_bytes(data=wav_bytes(audio_i16), mime_type="audio/wav")],
+        config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=300))
+    return r.text or ""
+
+
+ask = _ask                          # tests swap this
+
+
+def transcribe(audio_i16: np.ndarray) -> str:
+    """The words in the clip, or '' if Gemini could not be reached or heard nothing. Busy main model: the backup
+    answers; each key is tried; at most three calls, so a bad day costs seconds, not a minute."""
+    global used, last_error
+    models = [config.GEMINI_MODEL] + [m for m in config.GEMINI_BACKUPS if m != config.GEMINI_MODEL][:1]
+    tries = 0
+    for key in config.keys("gemini"):
+        for model in models:
+            if tries >= 3:
+                return ""
+            tries += 1
+            try:
+                t0 = time.time()
+                text = _tidy(ask(audio_i16, key) if model == models[0] else ask(audio_i16, key, model))
+                used += 1
+                last_error = ""
+                print(f"[voice] cloud ears: {len(audio_i16) / 16000:.1f}s clip -> {text!r} in {time.time() - t0:.1f}s")
+                return text
+            except Exception as e:  # noqa: BLE001
+                last_error = type(e).__name__
+    return ""

@@ -309,6 +309,7 @@
       row("memory", s.memory_percent != null ? Math.round(s.memory_percent) + "%" : "?"),
       row("battery", s.battery_percent != null ? Math.round(s.battery_percent) + "%" + (s.battery_charging ? " (charging)" : "") : "n/a"),
       row("errors (last hour)", d.errors_last_hour), row("tools", d.tools),
+      row("cloud ears (clips sent)", d.cloud_ears != null ? d.cloud_ears : 0),
       row("speed (to first word)", d.speed ? `median ${d.speed.median_s}s · worst ${d.speed.worst_s}s over ${d.speed.turns} turns` : "no turns yet"),
     ].join("");
     $("diag-keys").innerHTML = Object.entries(d.shortcuts || {}).map(([k, v]) => row(k, v)).join("");
@@ -332,6 +333,8 @@
   }
   function draw() {
     if (!st) return;
+    $("set-cloud").checked = !!st.cloud_ears;
+    $("set-cloud").onchange = async (e) => { const j = await post("/api/settings", { what: "cloud_ears", value: e.target.checked }); if (j) { st.cloud_ears = e.target.checked; say(st.cloud_ears ? "Gemini will listen to Telugu clips." : "Nothing leaves this Mac now."); } };
     $("set-accent").innerHTML = Object.entries(st.presets || {}).map(([n, h]) =>
       `<button type="button" class="sw-c" data-c="${h}" style="background:${h}" aria-label="${esc(n)}" aria-pressed="${(st.accent || "").toLowerCase() === h}" title="${esc(n)}"></button>`).join("") +
       `<input type="color" id="set-accent-any" value="${esc(st.accent || "#57cfff")}" aria-label="Any colour">`;

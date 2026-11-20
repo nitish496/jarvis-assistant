@@ -284,6 +284,7 @@ def _make_app() -> web.Application:
             "provider": hub.provider,
             "errors_last_hour": recent_errors,
             "speed": __import__("jarvis.timing", fromlist=["summary"]).summary(),
+            "cloud_ears": __import__("jarvis.voice.geminiears", fromlist=["used"]).used,
             "tools": len(__import__("jarvis.tools.registry", fromlist=["REGISTRY"]).REGISTRY),
             "always_ask": sorted(__import__("jarvis.tools.registry", fromlist=["ALWAYS_ASK"]).ALWAYS_ASK),
             "shortcuts": {"Space": "talk without the wake word", "Esc": "stand down (stop)",
@@ -316,12 +317,13 @@ def _make_app() -> web.Application:
     async def settings_get(request: web.Request) -> web.Response:
         from jarvis import keystore, voices
         from jarvis import emailaccounts
-        from jarvis import theme
+        from jarvis import theme, settings
         return web.json_response({**keystore.status(), "voices": voices.listing(), "mail": emailaccounts.listing(),
-                                  "accent": theme.current(), "presets": theme.PRESETS})
+                                  "accent": theme.current(), "presets": theme.PRESETS,
+                                  "cloud_ears": settings.get("cloud_ears", "on") != "off"})
 
     async def settings_post(request: web.Request) -> web.Response:
-        from jarvis import keystore
+        from jarvis import keystore, settings
         if not _local_only(request):
             return web.json_response({"ok": False, "error": "not from here"}, status=403)
         try:
@@ -335,6 +337,8 @@ def _make_app() -> web.Application:
             keystore.set_chain([str(x) for x in (b.get("order") or [])])
         elif what == "ollama":
             keystore.set_ollama(str(b.get("url", "")))
+        elif what == "cloud_ears":
+            settings.put("cloud_ears", "on" if b.get("value") else "off")
         elif what == "accent":
             from jarvis import theme
             if theme.set_accent(str(b.get("value", ""))) is None:

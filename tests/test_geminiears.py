@@ -1,0 +1,102 @@
+"""Cloud ears: when a clip is sent, what is sent, how replies are tidied, the off switch."""
+import io
+import wave
+
+import numpy as np
+
+from jarvis import config, settings
+from jarvis.voice import geminiears as G
+
+CLIP = np.zeros(16000 * 2, dtype=np.int16)
+
+
+def _on(monkeypatch, tmp_path, val="on"):
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "s.json")
+    monkeypatch.setattr(config, "keys", lambda p: ["k1", "k2"] if p == "gemini" else [])
+    settings.put("cloud_ears", val)
+
+
+def test_clear_english_never_sent(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    assert not G.wanted(0.95, -0.9, len(CLIP), telugu=False)
+    assert not G.wanted(0.80, -0.9, len(CLIP), telugu=True)
+
+
+def test_telugu_sent_even_when_whisper_is_confident(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    assert G.wanted(0.1, -0.1, len(CLIP), telugu=True)
+
+
+def test_unsure_other_language_sent(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    assert G.wanted(0.3, -0.8, len(CLIP), telugu=False)
+    assert not G.wanted(0.3, -0.2, len(CLIP), telugu=False)       # sure of its own reading, not Telugu
+
+
+def test_length_limits(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    assert not G.wanted(0.1, -0.9, 16000 // 4, telugu=True)         # a click, not speech
+    assert not G.wanted(0.1, -0.9, 16000 * 40, telugu=True)         # long: slow local way
+
+
+def test_off_switch_and_no_key(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path, "off")
+    assert not G.wanted(0.1, -0.9, len(CLIP), telugu=True)
+    _on(monkeypatch, tmp_path, "on")
+    monkeypatch.setattr(config, "keys", lambda p: [])
+    assert not G.wanted(0.1, -0.9, len(CLIP), telugu=True)
+
+
+def test_wav_is_16k_mono():
+    w = wave.open(io.BytesIO(G.wav_bytes(CLIP)))
+    assert (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()) == (1, 2, 16000, len(CLIP))
+
+
+def test_tidy_drops_refusals_and_quotes():
+    assert G._tidy('  "ఈరోజు వాతావరణం ఎలా ఉంది?"  ') == "ఈరోజు వాతావరణం ఎలా ఉంది?"
+    assert G._tidy("Sorry, I can't hear that") == "" and G._tidy("nothing") == "" and G._tidy("") == ""
+
+
+def test_second_key_used_when_first_fails(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    seen = []
+
+    monkeypatch.setattr(config, "GEMINI_BACKUPS", [])
+
+    def fake(a, key, model=None):
+        seen.append(key)
+        if key == "k1":
+            raise RuntimeError("busy")
+        return "హలో"
+    monkeypatch.setattr(G, "ask", fake)
+    assert G.transcribe(CLIP) == "హలో" and seen == ["k1", "k2"]
+
+
+def test_busy_main_model_falls_to_backup(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "GEMINI_MODEL", "main")
+    monkeypatch.setattr(config, "GEMINI_BACKUPS", ["main", "backup"])
+    seen = []
+
+    def fake(a, key, model=None):
+        seen.append(model)
+        if model is None:
+            raise RuntimeError("503")
+        return "ok"
+    monkeypatch.setattr(G, "ask", fake)
+    assert G.transcribe(CLIP) == "ok" and seen == [None, "backup"]
+
+
+def test_at_most_three_calls(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "keys", lambda p: ["a", "b", "c", "d"])
+    monkeypatch.setattr(config, "GEMINI_BACKUPS", ["x", "y"])
+    n = []
+    monkeypatch.setattr(G, "ask", lambda a, k, m=None: (n.append(1), (_ for _ in ()).throw(RuntimeError("x")))[1])
+    assert G.transcribe(CLIP) == "" and len(n) == 3
+
+
+def test_all_keys_fail_gives_empty(monkeypatch, tmp_path):
+    _on(monkeypatch, tmp_path)
+    monkeypatch.setattr(G, "ask", lambda a, k, m=None: (_ for _ in ()).throw(RuntimeError("down")))
+    assert G.transcribe(CLIP) == "" and G.last_error == "RuntimeError"
