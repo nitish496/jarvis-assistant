@@ -152,6 +152,13 @@ Every page Jarvis opens (search results, sites it types into, links you ask for)
 - **Low battery**: one line at 20% and one at 10% while unplugged, then silent until you charge.
 - **Study plan**: "make a study plan for physics, exam on the 20th" adds one dated revision task a day, up to seven.
 
+- **Reminders**: repeating ones ("remind me every day at 7:30 to take vitamins"), snooze for the one just spoken, cancel by a few words (this also undoes the reminders Jarvis set itself), and "what is coming up" for the next few days. A reminder written in Telugu or Hindi is said in that language.
+- **Pomodoro and plan my day**: "start a pomodoro" turns focus on and calls out both ends; "plan my day" picks the top three things (overdue first).
+- **Wind-down**: at 22:30, if something waits tomorrow, one calm line, once a day.
+- **Idea box**: "save idea: ...", "list my ideas", "what should I make next" (the oldest waiting one), "idea done". Any language.
+- **Script timer**: copy a script and ask "how long is this script": words, spoken seconds, and how far it is from the 55 to 70 second short.
+- **Telugu and Hindi** work for yes, no, stop, good morning, wake-word lead-ins ("హే జార్విస్"), music controls, memory recall and the offline brain's tool choice.
+
 ## How the two original problems are fixed
 1. **Jarvis answering the song lyrics.** Speech is turned into text on this Mac, and Jarvis acts only when
    that text starts with "Jarvis" (or Option+Space is held). Lyrics, videos and people nearby are dropped.
