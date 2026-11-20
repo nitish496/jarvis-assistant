@@ -10,6 +10,7 @@ from jarvis import config
 
 FILE = config.DATA_DIR / "timings.jsonl"
 _t_heard: float | None = None
+_marks: dict = {}
 _lock = threading.Lock()
 
 
@@ -17,15 +18,24 @@ def heard() -> None:
     global _t_heard
     with _lock:
         _t_heard = time.time()
+        _marks.clear()
+
+
+def mark(name: str) -> None:
+    """Note a step inside this turn (seconds since the user stopped talking). First mark wins."""
+    with _lock:
+        if _t_heard is not None and name not in _marks:
+            _marks[name] = round(time.time() - _t_heard, 2)
 
 
 def spoken() -> None:
     global _t_heard
     with _lock:
         t0, _t_heard = _t_heard, None
+        marks = dict(_marks)
     if t0 is None:
         return
-    row = {"ts": time.time(), "to_first_word_s": round(time.time() - t0, 2)}
+    row = {"ts": time.time(), "to_first_word_s": round(time.time() - t0, 2), **marks}
     try:
         with open(FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")

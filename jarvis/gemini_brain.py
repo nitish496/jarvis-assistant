@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 
-from . import config
+from . import config, timing
 from .brain import (HISTORY_LIMIT, MAX_STEPS, MAX_TOKENS, Brain, SentenceChunker,
                     _MissingKey, _Refused, _Truncated)
 from .core import hub
@@ -179,6 +179,7 @@ class GeminiBrain(Brain):
         won = await self._hedged()
         if won is not None:
             it, first = won
+            timing.mark("model_first_chunk")
             yield first
             async for chunk in it:
                 yield chunk
@@ -190,6 +191,8 @@ class GeminiBrain(Brain):
                 stream = await self._get_client().aio.models.generate_content_stream(
                     model=model, contents=self._contents(), config=self._gen_config())
                 async for chunk in stream:
+                    if not started:
+                        timing.mark("model_first_chunk")
                     started = True
                     yield chunk
                 return
