@@ -219,6 +219,11 @@ class JarvisApp:
         self._phone = asyncio.create_task(phone.listen(hub))         # answers and news from the phone
         from jarvis import away
         self._away = asyncio.create_task(away.run(hub))                # away mode: draft replies, hold them
+        if self.brain is not None and hasattr(self.brain, "switch"):
+            from jarvis import netwatch
+            from jarvis.ollama_brain import ollama_ready
+            self._net = asyncio.create_task(netwatch.run(
+                hub, self.brain.switch, ollama_ready, lambda t: self.voice.speaker.speak(t) if self.voice else None))
         await self._stop_async.wait()
         await self._shutdown()
 

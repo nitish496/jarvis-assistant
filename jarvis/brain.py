@@ -815,8 +815,9 @@ class BrainHost:
                 hub.emit("provider", mode=hub.provider, model=hub.provider_model)
             return
 
-    def switch(self, mode: str) -> tuple[str, str, str]:
-        """Returns (mode now in use, model label, one spoken line)."""
+    def switch(self, mode: str, persist: bool = True) -> tuple[str, str, str]:
+        """Returns (mode now in use, model label, one spoken line). persist=False: a temporary switch (no internet)
+        that is not remembered for the next start."""
         from jarvis import settings
         mode = "local" if mode == "local" else "cloud"
         if mode == self.mode:
@@ -829,7 +830,10 @@ class BrainHost:
         self.mode = mode
         self.active = self._chain()[0]
         self.brain = self._get(self.active)
-        settings.put("brain", mode)
+        if persist:
+            settings.put("brain", mode)
+        hub.provider, hub.provider_model = self.mode, self.label()
+        hub.emit("provider", mode=hub.provider, model=hub.provider_model)
         line = ("Switched to the local model. Nothing I think about leaves this Mac now, though I am a little slower."
                 if mode == "local" else "Back on the cloud model.")
         return self.mode, self.label(), line

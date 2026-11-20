@@ -309,6 +309,7 @@
       row("memory", s.memory_percent != null ? Math.round(s.memory_percent) + "%" : "?"),
       row("battery", s.battery_percent != null ? Math.round(s.battery_percent) + "%" + (s.battery_charging ? " (charging)" : "") : "n/a"),
       row("errors (last hour)", d.errors_last_hour), row("tools", d.tools),
+      row("internet", d.online === false ? "down (local model)" : "up"),
       row("cloud ears (clips sent)", d.cloud_ears != null ? d.cloud_ears : 0),
       row("speed (to first word)", d.speed ? `median ${d.speed.median_s}s · worst ${d.speed.worst_s}s over ${d.speed.turns} turns` : "no turns yet"),
     ].join("");

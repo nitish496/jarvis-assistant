@@ -1,0 +1,91 @@
+"""Offline mode: internet drops -> local model, said aloud; returns -> back to cloud; only our own switch is undone."""
+from jarvis import netwatch
+
+
+class Hub:
+    def __init__(self, provider="cloud"):
+        self.provider, self.events, self.acts = provider, [], []
+
+    def emit(self, t, **d):
+        self.events.append((t, d))
+
+    def activity(self, text, level="info"):
+        self.acts.append(text)
+
+
+def make(provider="cloud", ready=(True, ""), probes=()):
+    hub, said, sw = Hub(provider), [], []
+
+    def switch(mode, persist=True):
+        sw.append((mode, persist))
+        hub.provider = mode
+        return mode, "m", "line"
+    seq = list(probes)
+    w = netwatch.Watch(hub, switch, lambda: ready, said.append, probe=lambda: seq.pop(0))
+    return w, hub, said, sw
+
+
+def test_one_dropped_check_is_not_an_outage():
+    w, hub, said, sw = make(probes=[False, True])
+    w.step(); w.step()
+    assert sw == [] and said == [] and w.online
+
+
+def test_two_failures_go_local_and_say_so():
+    w, hub, said, sw = make(probes=[False, False])
+    w.step(); w.step()
+    assert sw == [("local", False)] and w.auto and not w.online
+    assert said and "local model" in said[0]
+    assert ("net", {"online": False}) in hub.events
+
+
+def test_back_online_returns_to_cloud():
+    w, hub, said, sw = make(probes=[False, False, True])
+    w.step(); w.step(); w.step()
+    assert sw == [("local", False), ("cloud", False)] and not w.auto and w.online
+    assert "cloud" in said[-1]
+
+
+def test_user_chose_local_stays_local():
+    w, hub, said, sw = make(provider="local", probes=[False, False, True])
+    w.step(); w.step(); w.step()
+    assert sw == [] and not w.auto
+
+
+def test_local_model_not_ready_says_why_and_does_not_switch():
+    w, hub, said, sw = make(ready=(False, "Ollama is not running."), probes=[False, False])
+    w.step(); w.step()
+    assert sw == [] and not w.auto and "not ready" in said[0]
+
+
+def test_no_repeat_announcements_while_down():
+    w, hub, said, sw = make(probes=[False, False, False, False])
+    for _ in range(4):
+        w.step()
+    assert len(said) == 1 and len(sw) == 1
+
+
+def test_reachable_uses_sockets(monkeypatch):
+    import socket
+    def boom(*a, **k): raise OSError("down")
+    monkeypatch.setattr(socket, "create_connection", boom)
+    assert netwatch.reachable() is False
+
+
+def test_temporary_switch_is_not_remembered(monkeypatch, tmp_path):
+    from jarvis import brain, config, settings
+    from jarvis.core import hub
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "s.json")
+    import jarvis.ollama_brain as ob
+    monkeypatch.setattr(ob, "ollama_ready", lambda: (True, ""))
+    monkeypatch.setattr(brain, "make_brain", lambda name=None, speak=None: type("B", (), {"speak": None})())
+    host = brain.BrainHost()
+    monkeypatch.setattr(host, "label", lambda: "local-model")
+    mode, label, line = host.switch("local", persist=False)
+    assert mode == "local" and settings.get("brain") == ""
+    assert hub.provider == "local"
+    host.switch("cloud", persist=False)
+    assert hub.provider == "cloud"
+    host.switch("local")                      # a switch the user asks for IS remembered
+    assert settings.get("brain") == "local"
+    host.switch("cloud")
