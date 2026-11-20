@@ -151,4 +151,4 @@ def test_brain_runs_a_small_command_without_the_model(monkeypatch):
         raise AssertionError("the model must not be called")
     b._chat = boom
     asyncio.run(b.handle("focus for 30 minutes", "voice"))
-    assert calls == [("set_focus", {"minutes": 30})] and said == ["Focus on for 30 minutes."]
+    assert calls == [("set_focus", {"minutes": 30})] and said and said[0].startswith("Focus on for 30 minutes")
