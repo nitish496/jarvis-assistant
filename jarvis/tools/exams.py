@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from jarvis import reminders
+from jarvis import reminders, tasks
 from jarvis.tools.registry import Tool, ToolError, register, schema
 
 S = {"type": "string"}
@@ -60,3 +60,39 @@ register(Tool("add_exam", "Note an exam date: Jarvis reminds him a week, three d
               "the morning of the exam, on the Mac and on his phone. date like '19 November' or '2026-11-19'.",
               schema({"subject": S, "date": S}, ["subject", "date"]), "Tasks", 1, add_exam,
               lambda i: f"Noting exam {i.get('subject', '')}"))
+
+
+def plan_titles(subject: str, topics: list[str], days: int) -> list[str]:
+    """One revision task per day: the topics spread over the days, the last day a full run-through."""
+    days = max(1, min(days, 7))
+    if days == 1:
+        return [f"Revise {subject}: everything, then one past paper"]
+    topics = [t for t in topics if t] or [f"{subject} part {i + 1}" for i in range(days - 1)]
+    out = []
+    for i in range(days - 1):
+        chunk = topics[i * len(topics) // (days - 1):(i + 1) * len(topics) // (days - 1)] or [topics[-1]]
+        out.append(f"Revise {subject}: {', '.join(chunk)}")
+    out.append(f"Revise {subject}: past paper and weak spots")
+    return out
+
+
+async def study_plan(subject: str, date: str, topics: str = "") -> str:
+    day = _day(date)
+    left = (day - dt.date.today()).days
+    if left < 1:
+        raise ToolError("The exam is too close for a plan. I can help you revise right now.")
+    titles = plan_titles(subject, [t.strip() for t in topics.split(",")], left)
+    have = {t["title"] for t in tasks.list_tasks() if not t.get("done")}
+    start = day - dt.timedelta(days=len(titles))
+    made = 0
+    for i, title in enumerate(titles):
+        if title in have:
+            continue
+        tasks.add_task(title, (start + dt.timedelta(days=i)).isoformat())
+        made += 1
+    return f"{made} revision task{'s' if made != 1 else ''} added for {subject}, one a day up to {day:%A %d %B}."
+
+
+register(Tool("study_plan", "Make a day-by-day revision plan before an exam: one task a day (max 7) with due dates, topics spread over the days, last day a past paper. topics is an optional comma list.",
+              schema({"subject": S, "date": S, "topics": S}, ["subject", "date"]), "Tasks", 1, study_plan,
+              lambda i: f"Planning revision for {i.get('subject', '')}"))
