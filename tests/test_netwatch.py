@@ -89,3 +89,23 @@ def test_temporary_switch_is_not_remembered(monkeypatch, tmp_path):
     host.switch("local")                      # a switch the user asks for IS remembered
     assert settings.get("brain") == "local"
     host.switch("cloud")
+
+
+def test_saved_local_choice_falls_back_to_cloud_for_this_run_when_ollama_is_off(monkeypatch):
+    from jarvis import brain, settings
+    from jarvis import ollama_brain
+    monkeypatch.setattr(settings, "get", lambda k, d="": "local" if k == "brain" else d)
+    monkeypatch.setattr(ollama_brain, "ollama_ready", lambda: (False, "Ollama is not running."))
+    saved = []
+    monkeypatch.setattr(settings, "put", lambda k, v: saved.append((k, v)))
+    host = brain.BrainHost()
+    assert host.mode == "cloud" and "not ready" in host.local_note and saved == []     # his choice is not overwritten
+
+
+def test_saved_local_choice_is_kept_when_ollama_is_ready(monkeypatch):
+    from jarvis import brain, settings
+    from jarvis import ollama_brain
+    monkeypatch.setattr(settings, "get", lambda k, d="": "local" if k == "brain" else d)
+    monkeypatch.setattr(ollama_brain, "ollama_ready", lambda: (True, ""))
+    host = brain.BrainHost()
+    assert host.mode == "local" and host.local_note == ""

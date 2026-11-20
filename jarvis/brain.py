@@ -751,6 +751,19 @@ class BrainHost:
         self._cool: dict[str, float] = {}
         self._turns: list[tuple[str, str]] = []
         self.mode = "local" if settings.get("brain") == "local" else "cloud"
+        self.local_note = ""
+        if self.mode == "local":
+            # He chose the local model, but if it cannot answer (Ollama off and not startable) every request would
+            # fail. Use the cloud for this run; his choice stays saved, so the next start tries local again.
+            from .ollama_brain import ollama_ready
+            ok, why = ollama_ready()
+            if not ok:
+                self.mode = "cloud"
+                self.local_note = f"You chose the local model, but it is not ready ({why}) so I am using the cloud this time."
+                try:
+                    hub.activity(self.local_note, "warn")
+                except Exception:  # noqa: BLE001
+                    pass
         self.active = self._chain()[0]
         self.brain = self._get(self.active)
 
