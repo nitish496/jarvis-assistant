@@ -97,13 +97,13 @@ def _click(x: float, y: float, double: bool = False, right: bool = False) -> Non
                      (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft))
     move = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, y), btn)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, move)
-    time.sleep(0.08)
+    time.sleep(0.02)        # the pointer must land before the press; 20 ms was enough in measurement
     for n in range(2 if double else 1):
         for kind in (down, up):
             ev = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), btn)
             Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, n + 1)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
-            time.sleep(0.05)
+            time.sleep(0.02)
 
 
 _ASK = ('Detect this on the screen: "{t}". Reply with ONLY JSON: {{"found": true or false, "box_2d": '
@@ -260,6 +260,15 @@ def _label_guess(target: str) -> str:
 
 
 async def click_target(target: str, double: bool = False, right: bool = False, exact_text: str = "") -> str:
+    # Fastest first: macOS's own accessibility tree, in process, press without moving the mouse.
+    if not right:
+        name = exact_text or (re.search(r'["\u201c]([^"\u201d]{1,60})["\u201d]', target) or [None, ""])[1] \
+            or _label_guess(target)
+        if name and not double:
+            from jarvis.tools import ax
+            el = await asyncio.to_thread(ax.find_control, name)
+            if el is not None and await asyncio.to_thread(ax.press, el):
+                return name
     if not exact_text:                                   # a label quoted in the description: try it as the name
         q = re.search(r'["\u201c]([^"\u201d]{1,40})["\u201d]', target)
         exact_text = q.group(1) if q else ""
@@ -281,6 +290,20 @@ async def click_target(target: str, double: bool = False, right: bool = False, e
         x, y, label = await locate(target)
     await asyncio.to_thread(_click, x, y, bool(double), bool(right))
     return label or target
+
+
+async def click_menu(path: str) -> str:
+    """Click a menu item by its path, e.g. 'File > Save As...', in the app in front. One step, no screen read."""
+    from jarvis.tools import ax
+    el = await asyncio.to_thread(ax.find_menu_item, path)
+    if el is None:
+        raise ToolError(f"I could not find the menu item {path} in the app in front.")
+    if not await asyncio.to_thread(ax.press, el):
+        pos = await asyncio.to_thread(ax.center, el)
+        if pos is None:
+            raise ToolError(f"Found {path} but could not press it.")
+        await asyncio.to_thread(_click, pos[0], pos[1])
+    return f"Clicked {path}."
 
 
 async def click_on_screen(target: str, double: bool = False, right: bool = False, exact_text: str = "") -> str:
@@ -357,6 +380,9 @@ register(Tool("look_at_screen", "Look at the user's screen and answer a question
               "to SEE something, including the content of a web page that is open.",
               schema({"question": S}), "Screen", 1, look_at_screen,
               lambda i: f"Looked at the screen: {str(i.get('question', ''))[:60]}".rstrip(": ")))
+register(Tool("click_menu", "Click a menu item in the app in front by its path, e.g. 'File > Save As...' or "
+              "'Edit > Select All'. One step, no screenshot.", schema({"path": S}, ["path"]), "Screen", 2, click_menu,
+              lambda i: f"Clicking menu {i.get('path', '')}"))
 register(Tool("click_on_screen", "Click something visible on the screen, described in words (a button, link, "
               "tab, field, menu item, account name). Look first if unsure it is there. Clicking something that "
               "sends, pays or deletes asks the user first.",

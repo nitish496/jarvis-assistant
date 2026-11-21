@@ -22,7 +22,22 @@ ALIASES = {
 }
 
 
+_APP_CACHE: tuple[float, dict[str, str]] = (0.0, {})
+APP_CACHE_SECONDS = 120
+
+
 def _installed_apps() -> dict[str, str]:
+    """The app folders are scanned at most every two minutes, not on every request."""
+    import time
+    global _APP_CACHE
+    if time.time() - _APP_CACHE[0] < APP_CACHE_SECONDS and _APP_CACHE[1]:
+        return _APP_CACHE[1]
+    apps = _scan_apps()
+    _APP_CACHE = (time.time(), apps)
+    return apps
+
+
+def _scan_apps() -> dict[str, str]:
     apps: dict[str, str] = {}
     for d in APP_DIRS:
         try:
