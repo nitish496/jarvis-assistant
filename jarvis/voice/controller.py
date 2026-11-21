@@ -43,8 +43,9 @@ from .wake import WakeWord, drop_trailing_wake, strip_wake, wake_anywhere
 #   The real gate is "transcript starts with the wake word".
 PREFILTER = 0.002           # wake peak needed before Whisper runs (quiet room)  - 5x above non-wake max
 PREFILTER_BUSY = 0.005      # same, while media plays / Jarvis speaks (live speaker->mic: wake 0.009, non-wake 0.001)
-BARGE_THRESHOLD = 0.15      # stop speech immediately on a wake-model hit while speaking
-SILENCE_FRAMES = 12         # 12 x 80 ms ~ 1 s of silence ends a short command
+BARGE_THRESHOLD = 0.15      # stop speech on a wake-model hit while speaking
+BARGE_FRAMES = 4            # ... and only when the hit lasts 4 frames (320 ms): a single "zzz" burst cut Jarvis mid-sentence
+SILENCE_FRAMES = 12         # 12 x 80 ms ~ 1 s of silence ends a short command (15 broke the wake-then-command tests)
 SILENCE_FRAMES_LONG = 20    # ~1.6 s once he has talked for a while: people pause mid-instruction
 LONG_UTT_FRAMES = 30        # ~2.4 s of talk counts as a longer instruction
 MAX_FRAMES = 375            # 30 s
@@ -56,9 +57,9 @@ FOLLOWUP_SECONDS = 6.0
 ACK_EXTRA = 4.0             # more time to start talking when Jarvis answered the call aloud first
 DICTATE_ON = {"start typing", "start dictation", "type for me", "typing mode on", "start typing mode"}
 DICTATE_OFF = {"stop typing", "stop dictation", "typing mode off", "stop typing mode", "end typing"}
-CONVO_SECONDS = 25.0         # after a reply, he can keep talking without the name for this long
+CONVO_SECONDS = 120.0        # after a reply, he can keep talking without the name for 2 minutes (was 25 s: the name every few sentences hurt)
 CONVO_COOLDOWN = 0.7        # ... starting a moment after Jarvis stops, so his own voice is not taken as an answer
-CONVO_MIN_LP = -1.0         # ... and only for speech Whisper is fairly sure of
+CONVO_MIN_LP = -1.0         # ... and only for speech Whisper is fairly sure of: unsure talk without the name is ignored (keeps false wakes out)
 GREET_AFTER = 1800.0        # a bare "Jarvis" after this long a gap gets a greeting, not just "Yes, sir?"
 ACKS = ("Yes, sir?", "I'm here, sir.", "Go ahead, sir.", "Listening, sir.")
 PROBE_FRAMES = 30           # 2.4 s window checked for the wake word while Jarvis talks
@@ -202,6 +203,7 @@ class VoiceController:
         # checked for the wake word. (Measured live: the wake MODEL scored only 0.009-0.08 on real
         # speaker-to-mic audio, far below BARGE_THRESHOLD, so it cannot be the only barge-in path.)
         self._probe_busy = False
+        self._said_words: tuple[float, set] = (0.0, set())  # (when, words) of Jarvis's last full reply
         self._barge: Optional[tuple] = None         # (frames, clock) set by the worker on a hit
         self.stats = {"utterances": 0, "transcribed": 0, "submitted": 0, "skipped_prefilter": 0}
 
@@ -263,6 +265,8 @@ class VoiceController:
                 pass
 
     def _on_event(self, ev: dict) -> None:           # runs on the hub loop
+        if ev.get("type") == "transcript" and ev.get("role") == "jarvis" and ev.get("final", True):
+            self._said_words = (time.time(), set(_words(str(ev.get("text", "")))))   # what Jarvis last said
         if ev.get("type") == "announce":                 # a timer or other unprompted line: say it aloud
             try:
                 self.speaker.speak(str(ev.get("text", "")))
@@ -426,7 +430,7 @@ class VoiceController:
         utt_barge = False
         probe: collections.deque = collections.deque(maxlen=PROBE_FRAMES)
         probe_n = 0
-        silence = speech_frames = loud_run = gap = 0
+        silence = speech_frames = loud_run = gap = hot_run = 0
         busy = speaking = utt_ptt = False
         t_start = 0.0
         for fr in self._frames():
@@ -480,7 +484,9 @@ class VoiceController:
             if loud_run >= LOUD_RUN_FRAMES:
                 self._acoustic_until = self._clock + ACOUSTIC_BUSY_SECONDS
             # barge-in: kill speech the moment the wake model fires, before any transcript exists
-            if spk and sc >= BARGE_THRESHOLD:
+            hot_run = hot_run + 1 if (spk and sc >= BARGE_THRESHOLD) else 0
+            if hot_run >= BARGE_FRAMES:
+                hot_run = 0
                 self.speaker.stop()
                 spk = True                      # this utterance still counts as "while speaking"
             # --- barge-in probe while Jarvis is talking
@@ -585,6 +591,33 @@ class VoiceController:
                 self._idle_if_listening()
         self.done.set()
 
+    def _is_own_echo(self, text: str, u) -> bool:
+        """True when this speech is Jarvis's own reply coming back through the speakers. Only checked for
+        speech heard while Jarvis talks, or in the couple of seconds after (so a real request made later,
+        even with the same words, is still answered), and only when most of the words are his."""
+        said_at, said = self._said_words
+        if not said or time.time() - said_at > 60:
+            return False
+        talking = u.speaking or self.speaker.is_speaking or time.time() < self.speaker.speaking_until + 2.0
+        if not talking:
+            return False
+        mine = set(_words(text))
+        if len(mine) < 2:                  # one word ("yes", "time") is too little to call it an echo
+            return False
+        return bool(mine) and len(mine & said) / len(mine) >= 0.6
+
+    def _own_words(self, text: str) -> bool:
+        """The mic heard Jarvis's own line coming back out of the speakers (the mic sound / echo while it talks).
+        Such a transcript is never a cut-in, even if Whisper wrote the name in it."""
+        try:
+            last = next((t for t in reversed(self.hub.transcript) if t.get("role") == "jarvis"), None)
+        except Exception:
+            last = None
+        if not last:
+            return False
+        mine, said = set(_words(text)), set(_words(str(last.get("text", ""))))
+        return bool(mine) and len(mine & said) / len(mine) >= 0.6
+
     def _probe(self, frames: list, clock: float) -> None:
         """Jarvis is talking. Did the user say the wake word over it? Jarvis never says its own
         name, so the word in the mic audio means the user wants to cut in: stop speech NOW."""
@@ -594,6 +627,10 @@ class VoiceController:
             text = self.stt.transcribe_fast(np.concatenate(frames))
             if DEBUG:
                 self.log(f"[voice] probe: {text!r}")
+            if text and self._own_words(text):
+                if DEBUG:
+                    self.log(f"[voice] probe ignored, Jarvis's own voice: {text!r}")
+                return
             if text and wake_anywhere(text)[0]:
                 self.speaker.stop()
                 self.hub.interrupt_threadsafe(False)    # also cancels the reply still being written
@@ -649,6 +686,9 @@ class VoiceController:
                  f"{', busy' if u.busy else ''}{', speaking' if u.speaking else ''})")
         if not text:
             self._decide("empty")
+            return
+        if not u.ptt and self._is_own_echo(text, u):
+            self._decide("ignored-own-echo", text)           # the mic caught Jarvis's own reply: not a command
             return
         _has, _rest = strip_wake(text)                     # "Jarvis, start typing" -> "start typing"
         phrase = " ".join(_words(_rest if _has else text))
