@@ -97,8 +97,24 @@ def _repeated(name: str, inp: dict) -> str:
     return ""
 
 
+# Tools that act on what is on screen or type into apps: the screen edge glows while they run.
+GLOW_TOOLS = {"look_at_screen", "click_on_screen", "click_menu", "status_item", "type_text", "press_keys",
+              "current_page", "whatsapp_read", "whatsapp_send", "whatsapp_delete_last"}
+
+
 async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
     """Run one tool through the gates. Returns (ok, text for Claude). Always logs."""
+    if name not in GLOW_TOOLS:
+        return await _execute(name, inp)
+    from jarvis import glow_control
+    glow_control.on()
+    try:
+        return await _execute(name, inp)
+    finally:
+        glow_control.off()
+
+
+async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
     inp = inp if isinstance(inp, dict) else {}
     t = REGISTRY.get(name)
     if t is None:

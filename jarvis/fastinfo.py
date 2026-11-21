@@ -163,4 +163,16 @@ def action_for(text: str) -> tuple[str, dict] | None:
     if m:
         mins = _minutes(m.group(1), m.group(2), False)
         return "snooze_reminder", {"minutes": mins or 10}
+    m = _OPEN.match(t)
+    if m and m.group(1).strip() and len(m.group(1).split()) <= 4:
+        return "open_app", {"name": m.group(1).strip()}     # not an app? the brain then asks the model instead
+    m = _WIFI.match(t)
+    if m:
+        word = m.group(1) or m.group(2) or m.group(3) or ""
+        if word in ("on", "off"):
+            return "status_item", {"name": "wifi", "action": word}
     return None
+
+
+_OPEN = re.compile(r"^(?:please )?(?:open|launch|start) (?:the )?(.+?)(?: app)?(?: please)?$")
+_WIFI = re.compile(r"^(?:please )?(?:turn |switch )?(on|off)? ?(?:the )?wi ?fi(?: (on|off))?$|^(?:please )?wi ?fi (on|off)$")
