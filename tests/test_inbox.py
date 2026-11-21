@@ -106,3 +106,32 @@ def test_away_send_asks_first():
     from jarvis.tools.registry import REGISTRY
     import jarvis.tools  # noqa: F401
     assert REGISTRY["send_draft"].level == 3 and REGISTRY["instagram_send"].level == 3
+
+
+def test_find_contact_by_name_in_whatsapp_file(tmp_path):
+    import pytest
+
+    from jarvis.tools import whatsapp
+    from jarvis.tools.registry import ToolError
+    db = tmp_path / "wa.sqlite"
+    _fake_whatsapp(db)
+    import sqlite3
+    con = sqlite3.connect(db)
+    con.executescript("""
+    INSERT INTO ZWACHATSESSION VALUES (10, 'Sam', 0, '919000000000@s.whatsapp.net', 800000700, 0, 0);
+    INSERT INTO ZWACHATSESSION VALUES (11, 'Sam Reddy', 0, '911111111111@s.whatsapp.net', 800000800, 0, 0);
+    INSERT INTO ZWACHATSESSION VALUES (12, 'Study group', 0, '5@g.us', 800000900, 0, 0);
+    """)
+    con.commit(); con.close()
+    assert whatsapp.find_contact("sam", db) == ("Sam", "919000000000")      # exact name beats the longer one
+    assert whatsapp.find_contact("Ravi", db)[1] == "91"
+    assert whatsapp.find_contact("Study group", db) is None                     # groups have no number
+    assert whatsapp.find_contact("nobody", db) is None
+    con = sqlite3.connect(db)
+    con.executescript("""
+    INSERT INTO ZWACHATSESSION VALUES (13, 'Sai Kumar', 0, '912@s.whatsapp.net', 800001000, 0, 0);
+    INSERT INTO ZWACHATSESSION VALUES (14, 'Sai Teja', 0, '913@s.whatsapp.net', 800001100, 0, 0);
+    """)
+    con.commit(); con.close()
+    with pytest.raises(ToolError):                                              # two different people: ask, do not guess
+        whatsapp.find_contact("sai", db)

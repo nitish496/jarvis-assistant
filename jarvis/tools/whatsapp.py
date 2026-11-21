@@ -79,11 +79,60 @@ async def _click_box() -> None:
     await asyncio.sleep(0.4)
 
 
+async def _windows() -> int:
+    code, out = await registry.osa('tell application "System Events" to tell process "WhatsApp" to get count of windows')
+    return int(out) if code == 0 and out.strip().isdigit() else 0
+
+
 async def _front() -> None:
+    """Bring WhatsApp up WITH a window. The app can be running with its window closed, and then plain
+    `open -a` does nothing visible: the app is asked to reopen its window, and we wait for it."""
     code, out = await registry.sh(["open", "-a", APP])
     if code != 0:
         raise ToolError("WhatsApp is not installed on this Mac.")
-    await asyncio.sleep(1.5)
+    for attempt in range(8):
+        if await _windows() > 0:
+            break
+        if attempt in (1, 4):
+            await registry.osa(f'tell application "{APP}" to reopen')
+            await registry.osa(f'tell application "{APP}" to activate')
+        await asyncio.sleep(1.0)
+    else:
+        raise ToolError("WhatsApp is running but will not show its window. Open it once and try again.")
+    await registry.osa('tell application "System Events" to tell process "WhatsApp" to set value of attribute '
+                       '"AXMinimized" of window 1 to false')           # a minimized window is not shown
+    await asyncio.sleep(1.0)
+
+
+def find_contact(name: str, db=None) -> tuple[str, str] | None:
+    """Look a person up in WhatsApp's own chat file. Returns (name as saved, phone digits), or None.
+
+    A one-to-one chat is opened by its phone number (whatsapp://send?phone=...), which goes straight
+    to the right chat. Searching the sidebar and reading the screen was the unreliable part.
+    Two different people matching (Sam and Sam Reddy) is an error, not a guess; an exact name wins.
+    """
+    import sqlite3
+
+    from jarvis.tools import inbox
+    db = db or inbox.WA_DB
+    want = re.sub(r"\s+", " ", name.lower()).strip()
+    if not want:
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+        rows = con.execute("SELECT ZPARTNERNAME, ZCONTACTJID FROM ZWACHATSESSION WHERE ZCONTACTJID LIKE '%@s.whatsapp.net' "
+                           "AND ZPARTNERNAME IS NOT NULL AND IFNULL(ZREMOVED, 0) = 0 ORDER BY ZLASTMESSAGEDATE DESC").fetchall()
+        con.close()
+    except sqlite3.Error:
+        return None                      # no Full Disk Access or no file: fall back to searching
+    hits = [(n.strip(), j.split("@")[0]) for n, j in rows if want in n.lower()]
+    exact = [h for h in hits if h[0].lower() == want]
+    if exact:
+        return exact[0]
+    if len({h[1] for h in hits}) > 1:
+        names = ", ".join(sorted({h[0] for h in hits})[:4])
+        raise ToolError(f"More than one chat matches {name}: {names}. Which one did you mean?")
+    return hits[0] if hits else None
 
 
 def _same(want: str, seen: str) -> bool:
@@ -95,7 +144,11 @@ async def _open_chat(to: str) -> str:
     """Open the chat for a name or phone number. Returns the chat name as read from the screen."""
     await _front()
     digits = re.sub(r"[^\d]", "", to)
-    if len(digits) >= 8 and not re.search(r"[A-Za-z]", to):
+    known = None if (to.lower().strip(" ()") in SELF or (len(digits) >= 8 and not re.search(r"[A-Za-z]", to))) \
+        else await asyncio.to_thread(find_contact, to)
+    if known:
+        to, digits = known[0], known[1]          # the name as saved, and the number that opens exactly that chat
+    if known or (len(digits) >= 8 and not re.search(r"[A-Za-z]", to)):
         await registry.sh(["open", f"whatsapp://send?phone={digits}"])
         await asyncio.sleep(2.5)
     else:
@@ -129,7 +182,15 @@ async def _open_chat(to: str) -> str:
     want = "(You)" if to == "(You)" else to
     if re.search(r"[A-Za-z]", to) or to == "(You)":
         # The open chat's name is in the header strip at the top of the right-hand pane.
-        head = await screen.find_text(want, region=(x + w * 0.4, y, w * 0.6, 70))
+        # The name sits at the left of the right-hand pane, about a third of the way across a wide
+        # window. (It was once looked for from 40% across, which cut it off: that was the bug.)
+        # The search box, which can still hold the old name, is further left and stays out of the strip.
+        head = None
+        for _ in range(3):
+            head = await screen.find_text(want, region=(x + w * 0.27, y, w * 0.6, 75))
+            if head:
+                break
+            await asyncio.sleep(1.0)
         if not head:
             raise ToolError(f"The chat for {to} did not open, so I stopped. Nothing was sent.")
     return to
