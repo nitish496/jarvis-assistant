@@ -104,9 +104,9 @@ def test_level_assignments():
     lv = {n: t.level for n, t in registry.REGISTRY.items()}
     for n in ("play_song", "pause_music", "list_tasks", "add_task", "system_stats", "list_folder", "get_time"):
         assert lv[n] == 1
-    for n in ("open_app", "quit_app", "open_website", "set_volume", "create_folder", "write_text_file"):
+    for n in ("open_app", "open_website", "set_volume", "create_folder", "write_text_file"):
         assert lv[n] == 2
-    for n in ("move_to_trash", "run_command", "send_mail", "press_keys"):
+    for n in ("move_to_trash", "run_command", "send_mail", "press_keys", "quit_app"):
         assert lv[n] == 3
     assert lv["move_or_rename"] == 2 and lv["check_mail"] == 1 and lv["draft_mail"] == 2
     assert registry.REGISTRY["move_to_trash"].ask is None and registry.REGISTRY["send_mail"].ask is None

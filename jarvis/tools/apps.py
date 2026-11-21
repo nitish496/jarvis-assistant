@@ -240,8 +240,9 @@ register(Tool("press_keys", "Press one key or shortcut in the app in front, e.g.
 register(Tool("open_app", "Open a Mac app by name (fuzzy match, e.g. 'chrome').",
               schema({"name": {"type": "string"}}, ["name"]), "Apps", 2, open_app,
               lambda i: f"Opening {i.get('name', 'an app')}"))
-register(Tool("quit_app", "Quit a running Mac app by name.", schema({"name": {"type": "string"}}, ["name"]),
-              "Apps", 2, quit_app, lambda i: f"Quitting {i.get('name', 'an app')}"))
+register(Tool("quit_app", "Quit a whole running Mac app by name (every window and tab in it closes, unsaved work is lost). "
+              "Never use this to close one tab or window: use close_tabs or press_keys. Asks the user first.",
+              schema({"name": {"type": "string"}}, ["name"]), "Apps", 3, quit_app, lambda i: f"Quitting {i.get('name', 'an app')}"))
 register(Tool("list_running_apps", "List the apps that are open right now.", schema(), "Apps", 1,
               list_running_apps, lambda i: "Listed running apps"))
 register(Tool("open_website", "Open a website in the default browser.", schema({"url": {"type": "string"}}, ["url"]),

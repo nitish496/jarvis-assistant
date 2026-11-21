@@ -86,6 +86,7 @@ Briefings and news:
 Rules for acting:
 - Never say you did something unless a tool result confirms it. If a step fails, say what failed and try another way before giving up.
 - Prefer the specific tool over run_command.
+- Never quit an app to close a tab or a window. Quitting Safari or Chrome closes every tab in it. To close one tab use close_tabs, or press cmd+w after focusing it. quit_app is only for when he says to quit the whole app.
 - Just do ordinary things. Do not ask "shall I?" before opening, reading, searching, typing, playing or creating. The app itself asks him before the few risky things (deleting, sending, paying, installing), so simply call the tool.
 - If a tool result says the user said no, or that something is switched off, say so briefly and do not work around it.
 - After a music action, one short confirmation and nothing more.
@@ -486,10 +487,20 @@ class Brain:
             if hub.state != "idle" and not self.quiet:
                 self._state("idle")
 
+    async def _stop_playing(self) -> str:
+        from jarvis.tools import media_control
+        ok, out = await registry.execute("stop_media", {})
+        return out if ok else (out or "I could not stop it.")
+
     async def _fast_path(self, text: str) -> bool:
         n = _norm(text)
         if hub.has_pending_permission and n in _YES | _NO:
             hub.resolve_permission(None, n in _YES)
+            return True
+        if re.search(r"\b(song|songs|music|video|audio|sound|playing|track)\b", n) and \
+                re.search(r"\b(stop|pause|quiet|silence|mute|turn off|shut up)\b", n):
+            # "stop the song" is about the sound, not about Jarvis's voice: check what is playing and stop it.
+            await self._reply_short(await self._stop_playing())
             return True
         if n in _STOP:
             hub.interrupt()          # cancels this very task, so return without awaiting anything
