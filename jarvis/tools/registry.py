@@ -98,7 +98,7 @@ def _repeated(name: str, inp: dict) -> str:
 
 
 # Tools that act on what is on screen or type into apps: the screen edge glows while they run.
-GLOW_TOOLS = {"look_at_screen", "click_on_screen", "click_menu", "status_item", "type_text", "press_keys",
+GLOW_TOOLS = {"look_at_screen", "click_on_screen", "click_menu", "status_item", "type_text", "type_into_box", "press_keys",
               "current_page", "whatsapp_read", "whatsapp_send", "whatsapp_delete_last"}
 
 

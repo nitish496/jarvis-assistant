@@ -141,3 +141,69 @@ def timed(fn, *a, **kw):
     t = time.perf_counter()
     r = fn(*a, **kw)
     return r, time.perf_counter() - t
+
+
+EDITABLE_ROLES = ("AXTextArea", "AXTextField", "AXComboBox")
+
+
+def find_editable(hint: str = "", pid: Optional[int] = None) -> Optional[object]:
+    """A text box in the front window. With a hint (e.g. 'ChatGPT', 'search', 'message'), the box whose name,
+    description or placeholder contains the hint. Without one, the lowest visible text box (where chat
+    and message boxes usually are). None if nothing editable is found."""
+    pid = pid or frontmost_pid()
+    if not pid:
+        return None
+    app = _app_element(pid)
+    win = _attr(app, "AXFocusedWindow") or _attr(app, "AXMainWindow")
+    if win is None:
+        return None
+    boxes, queue, seen = [], [win], 0
+    while queue and seen < 6000:
+        el = queue.pop(0)
+        seen += 1
+        if _attr(el, "AXRole") in EDITABLE_ROLES and _attr(el, "AXEnabled") is not False:
+            boxes.append(el)
+        queue.extend(_children(el))
+    if not boxes:
+        return None
+    want = _norm(hint)
+    words = [w for w in re.findall(r"[a-z0-9]+", want) if w not in ("box", "field", "the", "text", "input", "bar", "message")]
+    if words:
+        def score(el) -> int:
+            blob = " ".join(_norm(_attr(el, k)) for k in ("AXDescription", "AXPlaceholderValue", "AXTitle", "AXHelp"))
+            return sum(1 for w in words if w in blob)
+        best = max(boxes, key=score)
+        if score(best) > 0:
+            return best
+        if len(words) and not hint.strip():
+            return None
+    def bottom(el) -> float:
+        c = center(el)
+        return c[1] if c else -1.0
+    return max(boxes, key=bottom)
+
+
+def focus(el) -> bool:
+    import ApplicationServices as AS
+    try:
+        AS.AXUIElementSetAttributeValue(el, "AXFocused", True)
+        return True
+    except Exception:
+        return False
+
+
+def type_unicode(text: str, chunk: int = 20) -> bool:
+    """Type text as key events that carry the characters themselves: fast, and works for any language
+    (Telugu, Hindi, emoji) because no keyboard layout is involved. Returns False if it could not post."""
+    import Quartz
+    try:
+        for i in range(0, len(text), chunk):
+            part = text[i:i + chunk]
+            for down in (True, False):
+                ev = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+                Quartz.CGEventKeyboardSetUnicodeString(ev, len(part), part)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+            time.sleep(0.004)
+        return True
+    except Exception:
+        return False

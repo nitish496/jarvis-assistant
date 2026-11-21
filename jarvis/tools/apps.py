@@ -188,6 +188,24 @@ async def type_text(text: str) -> str:
     return f"Typed it{where}. Not sent yet."
 
 
+async def type_into_box(box: str, text: str, send: bool = False) -> str:
+    """Type into a text box in the app in front, e.g. the ChatGPT box in the browser. box is a hint
+    (ChatGPT, search, message...) or empty for the lowest box. send=True also presses Return (asks first)."""
+    from jarvis.tools import ax
+    el = await asyncio.to_thread(ax.find_editable, box)
+    if el is None:
+        raise ToolError(f"I could not find a text box{' for ' + box if box else ''} in the app in front.")
+    await asyncio.to_thread(ax.focus, el)
+    await asyncio.sleep(0.15)
+    if not await asyncio.to_thread(ax.type_unicode, text):
+        raise ToolError("Could not type into the box.")
+    if send:
+        await asyncio.sleep(0.1)
+        await asyncio.to_thread(ax.type_unicode, "\n")
+        return f"Typed and sent it in {box or 'the box'}."
+    return f"Typed it in {box or 'the box'}. Not sent yet."
+
+
 async def press_keys(keys: str) -> str:
     parts = [p for p in str(keys).lower().replace(" ", "").split("+") if p]
     if not parts:
@@ -210,6 +228,11 @@ async def press_keys(keys: str) -> str:
 register(Tool("type_text", "Type text with the keyboard into whatever app is in front (open or focus the app "
               "first). Does not press Return.", schema({"text": {"type": "string"}}, ["text"]), "Apps", 2,
               type_text, lambda i: f"Typing: {str(i.get('text', ''))[:60]}"))
+register(Tool("type_into_box", "Type into a text box inside the app in front: a website's box (e.g. box='ChatGPT'), a search "
+              "box, a message box. Leave box empty for the main box at the bottom. Does not send unless send is true "
+              "(sending asks the user first).", schema({"box": {"type": "string"}, "text": {"type": "string"}, "send": {"type": "boolean"}}, ["text"]),
+              "Apps", 2, type_into_box, lambda i: f"Typing into {i.get('box') or 'the box'}",
+              ask=lambda i: bool(i.get("send"))))
 register(Tool("press_keys", "Press one key or shortcut in the app in front, e.g. 'return', 'cmd+t', 'cmd+shift+n', "
               "'tab', 'escape', 'down'. Return inside a chat or mail app asks the user first.",
               schema({"keys": {"type": "string"}}, ["keys"]), "Apps", 3, press_keys,
