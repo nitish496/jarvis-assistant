@@ -49,6 +49,11 @@ Advisor: this matters as much as obeying.
 
 Style:
 - Short. One or two spoken sentences for actions. Three or four when he wants to talk, wants advice, or asks why.
+- Chat is a conversation, not a service desk. React to what he said in a few words, then answer, the way a sharp
+  friend would. Keep the thread: refer back to earlier things he said in this chat when they matter.
+- Do not start every reply with "sir". Use it now and then, not as a tag on each line.
+- In chat, never claim to have done something (a note, a reminder, a task, a message) unless a tool result confirms it.
+- In chat, most replies should not end with an offer. Ask at most one question, and only when it moves the talk on.
 - Say the most important thing first.
 - Plain everyday words. No jargon. If you must use a technical word, explain it in a few words.
 - No markdown, no bullet points, no lists, no headings, no emoji, no code blocks, no URLs read out.
@@ -508,12 +513,13 @@ class Brain:
             hub.activity(quick.rstrip(".。"), "info")
             await self._reply_short(quick)
             return True
-        act = fastinfo.action_for(text)                   # focus, snooze, pomodoro: small, reversible, done at once
+        act = fastinfo.action_for(text)                   # focus, snooze, pomodoro, open an app, Wi-Fi: done at once
         if act is not None:
             ok, out = await registry.execute(act[0], act[1])
-            hub.activity(out.rstrip(".") if out else act[0], "info" if ok else "warn")
-            await self._reply_short(out or "Done.")
-            return True
+            if ok or act[0] != "open_app":                # an app that is not found goes on to the model (a website?)
+                hub.activity(out.rstrip(".") if out else act[0], "info" if ok else "warn")
+                await self._reply_short(out or "Done.")
+                return True
         own = fastinfo.tool_for(text)                     # his own lists and plans: the tool's words are the answer
         if own is not None:
             ok, out = await registry.execute(own, {})
@@ -789,7 +795,7 @@ class BrainHost:
             # He chose the local model, but if it cannot answer (Ollama off and not startable) every request would
             # fail. Use the cloud for this run; his choice stays saved, so the next start tries local again.
             from .ollama_brain import ollama_ready
-            ok, why = ollama_ready()
+            ok, why = ollama_ready(start=True)          # he chose it: starting Ollama is expected
             if not ok:
                 self.mode = "cloud"
                 self.local_note = f"You chose the local model, but it is not ready ({why}) so I am using the cloud this time."
@@ -895,7 +901,7 @@ class BrainHost:
             return self.mode, self.label(), f"Already on the {mode} model."
         if mode == "local":
             from .ollama_brain import ollama_ready
-            ok, why = ollama_ready()
+            ok, why = ollama_ready(start=persist)      # a temporary switch (no internet) never starts Ollama
             if not ok:
                 return self.mode, self.label(), why
         self.mode = mode
