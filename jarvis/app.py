@@ -111,6 +111,12 @@ class JarvisApp:
                 except Exception:
                     pass
 
+        try:
+            from jarvis import glow_control
+            glow_control.warm()                  # the screen-edge glow process, ready before first use
+        except Exception as e:
+            log.info("glow not started: %r", e)
+
         await self._report_permissions(hub)
 
     async def _report_permissions(self, hub) -> None:

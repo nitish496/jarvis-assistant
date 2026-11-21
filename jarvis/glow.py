@@ -40,21 +40,29 @@ def _run() -> None:
         def initWithWindow_view_(self, w, v):          # noqa: N802
             self = objc.super(Ticker, self).init()
             self.w, self.v, self.shown, self.t0 = w, v, False, time.time()
+            self.level, self.idle_since = 0.0, time.time()
             return self
 
         def tick_(self, _timer):                       # noqa: N802
+            # Fade in over 0.35 s and out over 0.6 s, so the border never pops on or off.
+            now = time.time()
             want = FLAG.exists()
-            if want and not self.shown:
+            step = 0.08 / (0.35 if want else 0.6)
+            self.level = min(1.0, self.level + step) if want else max(0.0, self.level - step)
+            if self.level > 0 and not self.shown:
                 self.w.orderFrontRegardless()
-                                self.shown = True
-            elif not want and self.shown:
+                self.shown = True
+            if self.shown:
+                self.w.setAlphaValue_(self.level)
+                self.v._alpha = 0.75 + 0.25 * (0.5 + 0.5 * math.sin((now - self.t0) * 2 * math.pi / 1.6))
+                self.v.setNeedsDisplay_(True)
+            if self.level <= 0 and self.shown:
                 self.w.orderOut_(None)
                 self.shown = False
-            if self.shown:                              # gentle pulse, about 1.2 seconds per breath
-                self.v._alpha = 0.6 + 0.4 * (0.5 + 0.5 * math.sin((time.time() - self.t0) * 2 * math.pi / 1.2))
-                self.v.setNeedsDisplay_(True)
-            if not FLAG.exists() and time.time() - self.t0 > 3600:
-                os._exit(0)                             # idle for an hour: let go of the process
+            if want:
+                self.idle_since = now
+            elif now - self.idle_since > 3600:
+                os._exit(0)                             # unused for an hour: let go of the process
 
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
