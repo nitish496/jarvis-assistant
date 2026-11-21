@@ -249,10 +249,28 @@ end tell'''
     return (float(nums[0]), float(nums[1])) if len(nums) >= 2 else None
 
 
+_FILLER = {"the", "a", "an", "button", "link", "icon", "menu", "item", "tab", "field", "box", "on", "in", "at",
+           "of", "to", "screen", "top", "bottom", "left", "right", "this", "that", "my", "your"}
+
+
+def _label_guess(target: str) -> str:
+    """A short label the target probably shows on screen: 'the Send button' -> 'Send'. '' if unsure."""
+    words = [w for w in re.findall(r"[A-Za-z0-9'&]+", target) if w.lower() not in _FILLER]
+    return " ".join(words) if 1 <= len(words) <= 2 else ""
+
+
 async def click_target(target: str, double: bool = False, right: bool = False, exact_text: str = "") -> str:
     if not exact_text:                                   # a label quoted in the description: try it as the name
         q = re.search(r'["\u201c]([^"\u201d]{1,40})["\u201d]', target)
         exact_text = q.group(1) if q else ""
+    if not exact_text:
+        # A plain label ("Send", "Search bar") is found by reading the words on screen, about 1 s, instead of
+        # two vision looks (about 5 s). Only taken when a whole line on screen reads exactly as that label.
+        guess = _label_guess(target)
+        if guess:
+            seen = await find_text(guess)
+            if seen and seen[2].strip().lower() == guess.lower():
+                exact_text = guess
     hit = await _ax_find(exact_text) if exact_text else None
     if not hit and exact_text:                           # not a control macOS knows: read the screen for the words
         seen = await find_text(exact_text)
