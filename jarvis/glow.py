@@ -15,6 +15,7 @@ from jarvis import config
 FLAG = config.DATA_DIR / "glow.on"
 PID = config.DATA_DIR / "glow.pid"
 ACCENT = (0.25, 0.75, 1.0)
+LEASE_SECONDS = 3.0      # the flag must be refreshed this often to stay visible
 
 
 def _run() -> None:
@@ -46,7 +47,12 @@ def _run() -> None:
         def tick_(self, _timer):                       # noqa: N802
             # Fade in over 0.35 s and out over 0.6 s, so the border never pops on or off.
             now = time.time()
-            want = FLAG.exists()
+            # The flag is a lease: it counts only while it was touched in the last few seconds. A flag left
+            # behind by a crash or restart therefore fades out by itself instead of staying on.
+            try:
+                want = FLAG.exists() and now - FLAG.stat().st_mtime < LEASE_SECONDS
+            except OSError:
+                want = False
             step = 0.08 / (0.35 if want else 0.6)
             self.level = min(1.0, self.level + step) if want else max(0.0, self.level - step)
             if self.level > 0 and not self.shown:

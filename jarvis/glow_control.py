@@ -1,8 +1,10 @@
-"""Turn the screen-edge glow on or off.
+"""Turn the screen-edge glow on while Jarvis works on the screen, and off when it stops.
 
-The glow process is started once (at Jarvis start, or on first use) and stays running. Turning it off
-does not hide it at once: it waits a short grace period, so several screen steps in a row keep one
-continuous glow instead of flashing between them. The window itself fades in and out.
+The glow is shown only while a heartbeat keeps refreshing its flag file. This thread touches the flag
+every second while at least one screen-using tool is running, and stops when none is. The glow process
+hides the border when the flag is not refreshed for a few seconds, so a crash or restart can never leave
+the border stuck on. The glow process itself is started at Jarvis launch and stays running (idle, nothing
+shown).
 """
 from __future__ import annotations
 
@@ -14,10 +16,11 @@ import threading
 from jarvis import config
 from jarvis.glow import FLAG, PID
 
-GRACE_SECONDS = 2.0          # keep glowing this long after the last screen step
+HEARTBEAT_SECONDS = 1.0
 _proc: subprocess.Popen | None = None
-_off_timer: threading.Timer | None = None
 _lock = threading.Lock()
+_active = 0                      # screen tools running right now
+_beat: threading.Event | None = None
 
 
 def _alive() -> bool:
@@ -29,8 +32,12 @@ def _alive() -> bool:
 
 
 def warm() -> None:
-    """Start the glow process now (no glow shown), so the first screen step has no start-up wait."""
+    """Start the glow process (shows nothing). Also clears any flag a previous run left behind."""
     global _proc
+    try:
+        FLAG.unlink(missing_ok=True)
+    except OSError:
+        pass
     with _lock:
         if _alive() or (_proc is not None and _proc.poll() is None):
             return
@@ -41,32 +48,38 @@ def warm() -> None:
             _proc = None
 
 
+def _beat_loop(stop: threading.Event) -> None:
+    while not stop.wait(HEARTBEAT_SECONDS):
+        try:
+            FLAG.touch()
+        except OSError:
+            pass
+
+
 def on() -> None:
-    global _off_timer
+    """A screen-using tool started. The glow goes on and stays on until every such tool has finished."""
+    global _active, _beat
     with _lock:
-        if _off_timer is not None:
-            _off_timer.cancel()
-            _off_timer = None
+        _active += 1
+        if _beat is None:
+            _beat = threading.Event()
+            threading.Thread(target=_beat_loop, args=(_beat,), daemon=True, name="glow-heartbeat").start()
     try:
         FLAG.touch()
-    except Exception:
+    except OSError:
         return
     warm()
 
 
 def off() -> None:
-    """Start fading out after the grace period (cancelled if the glow is turned on again)."""
-    global _off_timer
-
-    def hide() -> None:
-        try:
-            FLAG.unlink(missing_ok=True)
-        except Exception:
-            pass
-
+    """A screen-using tool finished. When none is left, the heartbeat stops and the glow fades out."""
+    global _active, _beat
     with _lock:
-        if _off_timer is not None:
-            _off_timer.cancel()
-        _off_timer = threading.Timer(GRACE_SECONDS, hide)
-        _off_timer.daemon = True
-        _off_timer.start()
+        _active = max(0, _active - 1)
+        if _active == 0 and _beat is not None:
+            _beat.set()
+            _beat = None
+            try:
+                FLAG.unlink(missing_ok=True)      # nothing working now: remove the flag so it cannot linger
+            except OSError:
+                pass
