@@ -339,13 +339,14 @@ def test_wake_command_still_works_while_media_plays(rig, wake, stt):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("voice", ["samantha", "daniel"])
-def test_ordinary_speech_ignored_while_speaking(rig, wake, stt, voice):
+def test_person_talking_over_jarvis_cuts_in(rig, wake, stt, voice):
+    """Natural cut-in: a clear voice over Jarvis's own speech stops him, with no name needed."""
     sp = Speaker(hub=rig.hub, say_cmd=SLEEPER)
     sp.speak("A long reply that is still being spoken right now, with a second part to it.")
     time.sleep(0.3)
     assert sp.is_speaking
     vc = run(rig, wake, stt, [clip(voice, "safari_nowake"), 1.0, clip(voice, "ord1")], speaker=sp)
-    assert rig.submitted == [] and rig.interrupts == 0, (vc.events, rig.submitted)
+    assert rig.interrupts >= 1, (vc.events, rig.submitted)
     sp.stop()
 
 

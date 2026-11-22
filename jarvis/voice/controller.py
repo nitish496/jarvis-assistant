@@ -66,6 +66,12 @@ PROBE_FRAMES = 30           # 2.4 s window checked for the wake word while Jarvi
 PROBE_EVERY = 5             # ... every ~0.4 s (quicker stop when he talks over Jarvis; each check is small)
 PROBE_MIN = 10
 MIN_SPEECH_FRAMES = 3
+# Natural cut-in: while Jarvis talks, a clear voice that is clearly louder than the speaker's own echo
+# stops him at once, with no name needed (like cutting in on a person mid-sentence).
+CUT_FRAMES = 3              # 3 x 80 ms = 240 ms of sustained voice before he stops
+CUT_RATIO = 2.2             # the voice must be this many times louder than the echo of his own speech
+ECHO_ALPHA = 0.1            # how fast the echo level follows his own voice
+CUT_IN = os.getenv("JARVIS_CUTIN", "1").strip().lower() not in ("0", "off", "false", "no")   # JARVIS_CUTIN=0 turns it off
 MIN_RMS = 150.0             # absolute energy floor for "speech"
 LOUD_RUN_FRAMES = 125       # 10 s of unbroken sound = music/TV, even if pmset did not notice
 ACOUSTIC_BUSY_SECONDS = 30.0
@@ -158,6 +164,7 @@ class Utterance:
     t_start: float              # stream clock (seconds of audio seen)
     t_end: float
     barge: bool = False         # cut in while Jarvis was talking: wake word may be mid-transcript
+    cut: bool = False           # a natural cut-in (no name needed): answer it as a correction or new request
 
 
 class VoiceController:
@@ -431,6 +438,9 @@ class VoiceController:
         probe: collections.deque = collections.deque(maxlen=PROBE_FRAMES)
         probe_n = 0
         silence = speech_frames = loud_run = gap = hot_run = 0
+        echo_ref = 0.0                      # level of Jarvis's own voice as the mic hears it
+        cut_run = 0
+        utt_cut = False
         busy = speaking = utt_ptt = False
         t_start = 0.0
         for fr in self._frames():
@@ -489,6 +499,32 @@ class VoiceController:
                 hot_run = 0
                 self.speaker.stop()
                 spk = True                      # this utterance still counts as "while speaking"
+            # natural cut-in: the user's voice over Jarvis, louder than his own echo, for a moment.
+            # The echo level learns only from frames that are NOT a cut-in candidate (so the user's voice
+            # never raises the bar it has to clear).
+            if CUT_IN and spk and not self._ptt_active and not utt_cut:
+                voice_over = rms > max(thr, echo_ref * CUT_RATIO)
+                if not voice_over:
+                    echo_ref = (1 - ECHO_ALPHA) * echo_ref + ECHO_ALPHA * rms
+                cut_run = cut_run + 1 if voice_over else 0
+                if cut_run >= CUT_FRAMES:
+                    cut_run = 0
+                    self.speaker.stop()
+                    self.hub.interrupt_threadsafe(False)
+                    self._set_listening()
+                    self.log("[voice] cut-in: he spoke over Jarvis")
+                    utt_barge = utt_cut = True
+                    busy = speaking = True
+                    utt_ptt = False
+                    if not in_utt:                       # start the utterance from a little before this frame
+                        pre = [f for f, _ in preroll][-4:]
+                        cur = pre + [fr]
+                        scores = [0.0] * len(cur)
+                        preroll.clear()
+                        in_utt, anchored = True, False
+                        silence, speech_frames = 0, CUT_FRAMES
+                        t_start = self._clock - len(cur) * FRAME_SECONDS
+                        continue
             # --- barge-in probe while Jarvis is talking
             if spk and not self._ptt_active:
                 probe.append(fr)
@@ -560,13 +596,13 @@ class VoiceController:
             if silence >= need or len(cur) >= most:
                 if speech_frames >= MIN_SPEECH_FRAMES:
                     self._uq.put(Utterance(cur, scores, utt_ptt, busy, speaking, t_start, self._clock,
-                                           utt_barge))
+                                           utt_barge, utt_cut))
                 in_utt, cur, scores = False, [], []
-                utt_barge = False
+                utt_barge = utt_cut = False
                 if utt_ptt and not self._ptt_down:
                     self._ptt_active = False
         if in_utt and speech_frames >= MIN_SPEECH_FRAMES:
-            self._uq.put(Utterance(cur, scores, utt_ptt, busy, speaking, t_start, self._clock, utt_barge))
+            self._uq.put(Utterance(cur, scores, utt_ptt, busy, speaking, t_start, self._clock, utt_barge, utt_cut))
 
     # ------------------------------------------------------------ STT worker (the decision)
     def _stt_worker(self) -> None:
@@ -663,7 +699,7 @@ class VoiceController:
         # conversation) gets the full transcription. Background noise and Jarvis's own voice stop here,
         # so they no longer keep the GPU busy.
         quick = None
-        if not (u.ptt or followup or convo or self.dictating):
+        if not (u.ptt or followup or convo or self.dictating or u.cut):
             quick = self.stt.transcribe_fast(audio)
             if not quick or not strip_wake(quick)[0] and not wake_anywhere(quick)[0]:
                 self.stats["transcribed"] += 1
@@ -713,6 +749,14 @@ class VoiceController:
             has_wake, rest = wake_anywhere(text)
         else:
             has_wake, rest = strip_wake(text, strict=u.busy and not u.ptt)
+        if u.cut and not has_wake and not u.ptt:
+            # He cut in on Jarvis mid-sentence: whatever he said is for Jarvis, correction or new idea alike.
+            if is_stop(text):
+                self._decide("cut-stop", text)
+                return
+            self._decide("cut-in", text)
+            self._act(text, via="cut")
+            return
         if u.ptt:
             self._followup_t = 0.0
             self._act(rest if has_wake else text, via="ptt")
@@ -817,7 +861,7 @@ class VoiceController:
             except Exception:
                 pass
             return
-        if via in ("voice", "wake", "followup", "convo", "ptt"):
+        if via in ("voice", "wake", "followup", "convo", "ptt", "cut"):
             self._convo_turn = True
         if hub.has_pending_permission and hub.loop:
             if _answer(text, YES):
