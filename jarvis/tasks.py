@@ -103,7 +103,7 @@ def find_task(ref: str, open_only: bool = True) -> Optional[dict]:
         if t["id"].lower() == ref or t["title"].lower() == ref:
             return t
     hits = [t for t in pool if ref and ref in t["title"].lower()]
-    return hits[0] if len(hits) == 1 else (hits[0] if hits else None)
+    return hits[0] if len(hits) == 1 else None      # ambiguous partial match: do not guess
 
 
 # ---------------------------------------------------------------- due-date parsing

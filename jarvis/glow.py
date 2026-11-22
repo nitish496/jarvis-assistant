@@ -68,6 +68,10 @@ def _run() -> None:
             if want:
                 self.idle_since = now
             elif now - self.idle_since > 3600:
+                try:
+                    PID.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 os._exit(0)                             # unused for an hour: let go of the process
 
     app = NSApplication.sharedApplication()

@@ -289,11 +289,11 @@ class CharonSpeaker(Speaker):
 
     # ------------------------------------------------------------ API overrides
     def stop(self) -> None:
+        was = self.is_speaking
+        super().stop()                      # bumps the generation first, so no late chunk is appended
         with self._buf_lock:
             had = len(self._buf) > 0
             self._buf.clear()               # silence within one audio callback
-        was = self.is_speaking
-        super().stop()                      # bumps the generation, drops the queue, kills any `say`
         if had or was:
             self._submit(self._reset_session())
 
@@ -376,6 +376,8 @@ class CharonSpeaker(Speaker):
             except Exception as e:  # noqa: BLE001
                 print(f"[voice] charon failed: {e!r}")
             if not ok and gen == self._gen:
+                with self._buf_lock:
+                    self._buf.clear()           # audio of this sentence that never played must not play later
                 if not mac_only:
                     self.fallbacks += 1
                     print("[voice] Charon voice not available for this sentence - using the Mac voice")
@@ -388,6 +390,7 @@ class CharonSpeaker(Speaker):
                         self._idle.set()
                         self.speaking_until = time.time() + 0.4
                         drained = True
+            if drained or gen != self._gen:
+                self._close_out()               # also after an interrupt: no idle stream, no level events
             if drained:
-                self._close_out()
                 self._to_idle()

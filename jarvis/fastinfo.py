@@ -3,6 +3,7 @@ No model call, so the answer is spoken at once (the model path takes 2 to 3 seco
 from __future__ import annotations
 
 import datetime as dt
+import functools
 
 from jarvis import config, textnorm
 
@@ -38,11 +39,17 @@ def _hi_period(h: int) -> str:
     return "रात" if h < 4 else "सुबह" if h < 12 else "दोपहर" if h < 16 else "शाम" if h < 19 else "रात"
 
 
+@functools.lru_cache(maxsize=64)
+def _normed(phrases: frozenset) -> frozenset:
+    """The phrases in the same form as a normalised request, worked out once."""
+    return frozenset(textnorm.clean(p, "'").replace("'", "") for p in phrases)
+
+
 def _kind(text: str) -> tuple[str, str] | None:
     t = textnorm.clean(text, "'").replace("'", "")
     for words, kind, lang in ((_BAT_EN, "battery", "en"), (_BAT_TE, "battery", "te"), (_BAT_HI, "battery", "hi"), (_TIME_EN, "time", "en"), (_DATE_EN, "date", "en"), (_TIME_TE, "time", "te"),
                               (_DATE_TE, "date", "te"), (_TIME_HI, "time", "hi"), (_DATE_HI, "date", "hi")):
-        if t in {textnorm.clean(w, "'").replace("'", "") for w in words}:
+        if t in _normed(frozenset(words)):
             return kind, lang
     return None
 
@@ -122,7 +129,7 @@ def tool_for(text: str) -> str | None:
     """The name of the tool that answers this plain request by itself, or None."""
     t = textnorm.clean(text, "'").replace("'", "")
     for tool, phrases in TOOL_PHRASES.items():
-        if t in {textnorm.clean(p, "'").replace("'", "") for p in phrases}:
+        if t in _normed(frozenset(phrases)):
             return tool
     return None
 

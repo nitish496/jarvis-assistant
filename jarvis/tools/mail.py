@@ -37,12 +37,18 @@ tell application "Mail"
     set n to 0
     set total to count of messages of inbox
     if total > {SCAN} then set total to {SCAN}
+    if total > 0 then
+        set rds to read status of messages 1 thru total of inbox
+        set snd to sender of messages 1 thru total of inbox
+        set subs to subject of messages 1 thru total of inbox
+        set dts to date received of messages 1 thru total of inbox
+        set accs to name of account of mailbox of messages 1 thru total of inbox
+    end if
     repeat with i from 1 to total
-        set m to message i of inbox
-        set acc to name of account of mailbox of m
-        if ({'true' if not unread_only else 'read status of m is false'}) and ({aq(account)} is "" or acc contains {aq(account)}) then
+        set acc to item i of accs
+        if ({'true' if not unread_only else '(item i of rds) is false'}) and ({aq(account)} is "" or acc contains {aq(account)}) then
             set n to n + 1
-            set out to out & i & ". " & my clean(extract name from sender of m) & " | " & my clean(subject of m) & " | " & (date received of m as string) & " | " & acc & linefeed
+            set out to out & i & ". " & my clean(extract name from (item i of snd)) & " | " & my clean(item i of subs) & " | " & ((item i of dts) as string) & " | " & acc & linefeed
             if n ≥ {limit} then exit repeat
         end if
     end repeat
@@ -77,10 +83,12 @@ async def read_mail(number=None, search: str = "") -> str:
         pick = f'''set m to missing value
     set total to count of messages of inbox
     if total > {SCAN} then set total to {SCAN}
+    if total is 0 then return "NOTFOUND"
+    set subs to subject of messages 1 thru total of inbox
+    set snd to sender of messages 1 thru total of inbox
     repeat with i from 1 to total
-        set c to message i of inbox
-        if (subject of c contains {aq(search)}) or (sender of c contains {aq(search)}) then
-            set m to c
+        if ((item i of subs) contains {aq(search)}) or ((item i of snd) contains {aq(search)}) then
+            set m to message i of inbox
             exit repeat
         end if
     end repeat
@@ -108,15 +116,21 @@ end tell'''
 def _compose(to: str, subject: str, body: str, send: bool) -> str:
     return f'''
 tell application "Mail"
-    set msg to make new outgoing message with properties {{subject:{aq(subject)}, content:{aq(body)}, visible:{'false' if send else 'true'}}}
+    set msg to make new outgoing message with properties {{subject:{aq(subject)}, content:{_aqml(body)}, visible:{'false' if send else 'true'}}}
     tell msg to make new to recipient at end of to recipients with properties {{address:{aq(to)}}}
     {'send msg' if send else 'activate'}
-end tell'''.replace("\\n", "\n")
+end tell'''
+
+
+def _aqml(text: str) -> str:
+    """Quote text for AppleScript and keep its line breaks: aq() turns a newline into a space, so each
+    line is quoted on its own and the lines are joined with linefeed."""
+    lines = str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "(" + " & linefeed & ".join(aq(x) for x in lines) + ")"
 
 
 def _body(text: str) -> str:
-    # aq() flattens newlines; keep paragraph breaks readable instead.
-    return str(text).replace("\r", "").replace("\n", "  ")
+    return str(text).replace("\r\n", "\n").replace("\r", "\n")
 
 
 async def draft_mail(to: str, subject: str, body: str) -> str:
@@ -476,10 +490,11 @@ def attention_text(rows: list[dict]) -> str:
     lines = [f"Unread: {len(rows)}. Needing attention: {len(need) or 'none'}. From the university: {len(from_uni) or 'none'}."]
     for r in need[:8]:
         lines.append(f"{r['n']}. {r['sender']} | {r['subject'][:150]} | {r['date']} | why: {r['why'] or 'looks important'}")
-    rest = [r for r in inbox if r not in need][:4]
+    rest = [r for r in inbox if r not in need]
     if rest:
-        lines.append("Also in the university inbox, not pressing:")
-        lines += [f"{r['n']}. {r['sender']} | {r['subject'][:90]}" for r in rest]
+        # Not important: counted, never read out. Nobody wants the newsletters and promotions read to them.
+        lines.append(f"{len(rest)} more unread from the university are not important (newsletters, promotions, "
+                     "spam-like). Say so briefly; do not read them out.")
     if uni_total:
         lines.append(f"(The university inbox has {uni_total} unread in all; the newest {len(inbox)} were looked at.)")
     if uni_note:
@@ -515,7 +530,7 @@ tell application "Mail"
     if (count of hits) is 0 then return "NONE"
     set m to item 1 of hits
     set r to reply m opening window false
-    set content of r to {aq(_body(body))} & linefeed & linefeed & (content of r)
+    set content of r to {_aqml(_body(body))} & linefeed & linefeed & (content of r)
     {"send r" if send else ""}
     return (subject of m) & "{MARK}" & (sender of m)
 end tell'''

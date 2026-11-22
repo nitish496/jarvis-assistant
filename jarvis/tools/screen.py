@@ -7,6 +7,7 @@ import json
 import os
 import re
 import tempfile
+import uuid
 
 from jarvis import config
 from jarvis.tools import registry
@@ -23,7 +24,7 @@ BROWSERS = ("Safari", "Brave Browser", "Google Chrome", "Arc", "Microsoft Edge")
 
 async def _capture() -> str:
     """Full-resolution screenshot on disk. The caller removes it."""
-    path = os.path.join(tempfile.gettempdir(), f"jarvis_screen_{os.getpid()}_{id(object())}.jpg")
+    path = os.path.join(tempfile.gettempdir(), f"jarvis_screen_{os.getpid()}_{uuid.uuid4().hex}.jpg")
     code, out = await registry.sh(["screencapture", "-x", "-t", "jpg", path], timeout=10)
     if code != 0 or not os.path.exists(path):
         raise ToolError(NO_SCREEN)
@@ -133,13 +134,19 @@ async def locate(target: str) -> tuple[float, float, str]:
     full = await _capture()
     small, crop = full + ".s.jpg", full + ".c.jpg"
     try:
-        await registry.sh(["sips", "-Z", "1600", full, "--out", small], timeout=10)
+        code, _ = await registry.sh(["sips", "-Z", "1600", full, "--out", small], timeout=10)
+        if code != 0 or not os.path.exists(small):
+            small = full                                 # resize failed: read the full-size shot instead
         first = _box(await _vision(_read(small), _ASK.format(t=target), sharp=True))
         if first is None:
             raise ToolError(f"I cannot see {target} on the screen.")
         fx, fy, label = first
         code, dims = await registry.sh(["sips", "-g", "pixelWidth", "-g", "pixelHeight", full])
-        pw, ph = (int(v) for v in re.findall(r"pixel(?:Width|Height): (\d+)", dims))
+        sizes = re.findall(r"pixel(?:Width|Height): (\d+)", dims) if code == 0 else []
+        if len(sizes) != 2:                              # cannot size the close-up: keep the first look
+            w, h = _screen_size()
+            return fx * w, fy * h, label
+        pw, ph = (int(v) for v in sizes)
         cw, ch = int(pw * ZOOM), int(ph * ZOOM)
         ox = min(max(0, int(fx * pw - cw / 2)), pw - cw)
         oy = min(max(0, int(fy * ph - ch / 2)), ph - ch)
@@ -199,7 +206,7 @@ async def find_text(text: str, region: tuple[float, float, float, float] | None 
                     last: bool = False, below: float = 0.0) -> tuple[float, float, str] | None:
     """Exact screen position (in points) of some visible words. region = (x, y, w, h) in points
     limits the search to one window. last=True takes the lowest match instead of the best one."""
-    path = os.path.join(tempfile.gettempdir(), f"jarvis_ocr_{os.getpid()}_{id(object())}.png")
+    path = os.path.join(tempfile.gettempdir(), f"jarvis_ocr_{os.getpid()}_{uuid.uuid4().hex}.png")
     cmd = ["screencapture", "-x", "-t", "png"]
     if region:
         cmd += ["-R", ",".join(str(int(v)) for v in region)]
@@ -350,7 +357,7 @@ async def view_file(path: str, question: str = "") -> str:
     q = (question or "Describe this in detail: what it is and what it says or shows.") + \
         "\nAnswer in plain sentences. Quote exact text when asked for it."
     if os.path.getsize(p) <= INLINE_MAX:
-        part = types.Part.from_bytes(data=_read(p), mime_type=mime)
+        part = types.Part.from_bytes(data=await asyncio.to_thread(_read, p), mime_type=mime)
     else:                                           # big files (long videos) go up first, then are read
         f = await client.aio.files.upload(file=p, config=types.UploadFileConfig(mime_type=mime))
         for _ in range(60):
@@ -358,6 +365,10 @@ async def view_file(path: str, question: str = "") -> str:
                 break
             await asyncio.sleep(2)
             f = await client.aio.files.get(name=f.name)
+        state = getattr(f.state, "name", str(f.state))
+        if state != "ACTIVE":
+            raise ToolError("The file could not be prepared for viewing "
+                            f"({'it was still processing after two minutes' if state == 'PROCESSING' else state.lower()}).")
         part = types.Part.from_uri(file_uri=f.uri, mime_type=mime)
     last: Exception | None = None
     for model in config.VISION_MODELS:
@@ -389,6 +400,7 @@ register(Tool("click_on_screen", "Click something visible on the screen, describ
               schema({"target": S, "double": {"type": "boolean"}, "right": {"type": "boolean"},
                       "exact_text": {"type": "string", "description": "If the thing has a visible label, its exact text (e.g. Send, File, Sign in). Makes the click exact."}}, ["target"]), "Screen", 3,
               click_on_screen,
-              lambda i: f"Click {i.get('target', '')}", ask=lambda i: bool(_RISKY_TARGET.search(str(i.get("target", ""))))))
+              lambda i: f"Click {i.get('target', '')}" + (f" (\"{i['exact_text']}\")" if i.get("exact_text") else ""),
+              ask=lambda i: bool(_RISKY_TARGET.search(f"{i.get('target', '')} {i.get('exact_text', '')}"))))
 register(Tool("current_page", "The address and title of the web page open in the browser.", schema(), "Screen", 1,
               current_page, lambda i: "Checked the open page"))

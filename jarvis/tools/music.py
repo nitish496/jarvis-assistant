@@ -16,6 +16,11 @@ _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
 
 
 # ---------------------------------------------------------------- YouTube (ported from mac_control.py)
+def _unescape(title: str) -> str:
+    """Turn the \\uXXXX escapes of YouTube's embedded JSON into characters; other text stays as it is."""
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), title)
+
+
 def _yt_search(query: str) -> list:
     req = urllib.request.Request(
         "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query),
@@ -26,7 +31,7 @@ def _yt_search(query: str) -> list:
     for vid, title in hits:
         if vid not in seen:
             seen.add(vid)
-            out.append((vid, title.encode().decode("unicode_escape", "ignore") if "\\u" in title else title))
+            out.append((vid, _unescape(title)))
     return out[:10]
 
 

@@ -27,12 +27,13 @@ class Tool:
     level: int                                   # 1 automatic, 2 logged, 3 asks first
     handler: Callable[..., Awaitable[str]]
     summary: Callable[[dict], str] = field(default=lambda i: "")
-    # Level 3 only. None = always ask. Otherwise ask only when this says the call is risky;
-    # a call it clears runs as level 2 (logged, no question).
+    # Level 3: None = always ask. Otherwise ask only when this says the call is risky;
+    # a call it clears runs as level 2 (logged, no question). A level 1 or 2 tool with an ask
+    # asks only when this says the call is risky (it never asks otherwise).
     ask: Optional[Callable[[dict], bool]] = None
 
     def must_ask(self, inp: dict) -> bool:
-        if self.level < 3:
+        if self.level < 3 and self.ask is None:
             return False
         if self.ask is None:
             return True
@@ -130,7 +131,7 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         actionlog.log(name, inp, t.level, "off", OFF_MESSAGE)
         hub.activity(f"{t.group} is off: skipped {summary}", "warn", t.level)
         return False, OFF_MESSAGE
-    asks = t.must_ask(inp) or name in ALWAYS_ASK
+    asks = await asyncio.to_thread(t.must_ask, inp) or name in ALWAYS_ASK
     level = t.level if (asks or t.level < 3) else 2
     from jarvis import approvals
     if asks and name not in ALWAYS_ASK and t.level == 3 and not name.startswith("phone_") and approvals.can_skip(name):

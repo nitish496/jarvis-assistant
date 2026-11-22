@@ -146,6 +146,19 @@ def timed(fn, *a, **kw):
 EDITABLE_ROLES = ("AXTextArea", "AXTextField", "AXComboBox")
 
 
+def _hint_names_window(words: list, pid: int, win) -> bool:
+    """True if any hint word appears in the front window's title or the app's name."""
+    blob = _norm(_attr(win, "AXTitle"))
+    try:
+        from AppKit import NSRunningApplication
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app is not None:
+            blob += " " + _norm(app.localizedName())
+    except Exception:
+        pass
+    return any(w in blob for w in words)
+
+
 def find_editable(hint: str = "", pid: Optional[int] = None) -> Optional[object]:
     """A text box in the front window. With a hint (e.g. 'ChatGPT', 'search', 'message'), the box whose name,
     description or placeholder contains the hint. Without one, the lowest visible text box (where chat
@@ -175,7 +188,10 @@ def find_editable(hint: str = "", pid: Optional[int] = None) -> Optional[object]
         best = max(boxes, key=score)
         if score(best) > 0:
             return best
-        if len(words) and not hint.strip():
+        # Nothing matched the hint. Fall back to the lowest box only when the hint names this very window or
+        # app (e.g. 'ChatGPT' in a ChatGPT tab, whose box is called 'Ask anything'); otherwise it is the
+        # wrong page and typing there would go into the wrong box.
+        if not _hint_names_window(words, pid, win):
             return None
     def bottom(el) -> float:
         c = center(el)
@@ -192,16 +208,31 @@ def focus(el) -> bool:
         return False
 
 
+def _utf16_chunks(text: str, limit: int) -> list:
+    """Cut text into pieces of at most `limit` UTF-16 code units, never splitting a surrogate pair."""
+    out, cur, n = [], [], 0
+    for ch in text:
+        w = 2 if ord(ch) > 0xFFFF else 1
+        if cur and n + w > limit:
+            out.append("".join(cur))
+            cur, n = [], 0
+        cur.append(ch)
+        n += w
+    if cur:
+        out.append("".join(cur))
+    return out
+
+
 def type_unicode(text: str, chunk: int = 20) -> bool:
     """Type text as key events that carry the characters themselves: fast, and works for any language
     (Telugu, Hindi, emoji) because no keyboard layout is involved. Returns False if it could not post."""
     import Quartz
     try:
-        for i in range(0, len(text), chunk):
-            part = text[i:i + chunk]
+        for part in _utf16_chunks(text, chunk):
+            units = len(part.encode("utf-16-le")) // 2         # the API counts UTF-16 units, not characters
             for down in (True, False):
                 ev = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
-                Quartz.CGEventKeyboardSetUnicodeString(ev, len(part), part)
+                Quartz.CGEventKeyboardSetUnicodeString(ev, units, part)
                 Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
             time.sleep(0.004)
         return True

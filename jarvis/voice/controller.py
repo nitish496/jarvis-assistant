@@ -757,6 +757,7 @@ class VoiceController:
             fut.result(timeout=8)
             self._decide("dictated", text)
         except Exception as e:  # noqa: BLE001
+            fut.cancel()                    # do not let it paste later, after we said it failed
             self.log(f"[voice] could not type: {e}")
             self._decide("dictate-failed", str(e)[:80])
             self._say_line("I could not type that, sir.")

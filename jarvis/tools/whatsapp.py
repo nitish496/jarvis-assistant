@@ -135,6 +135,24 @@ def find_contact(name: str, db=None) -> tuple[str, str] | None:
     return hits[0] if hits else None
 
 
+def name_for_number(digits: str, db=None) -> str | None:
+    """The name a phone number is saved under in WhatsApp's chat file (what the chat header will show)."""
+    import sqlite3
+
+    from jarvis.tools import inbox
+    db = db or inbox.WA_DB
+    if not digits:
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+        row = con.execute("SELECT ZPARTNERNAME FROM ZWACHATSESSION WHERE ZCONTACTJID = ? AND ZPARTNERNAME IS NOT NULL "
+                          "AND IFNULL(ZREMOVED, 0) = 0", (digits + "@s.whatsapp.net",)).fetchone()
+        con.close()
+    except sqlite3.Error:
+        return None
+    return row[0].strip() if row and row[0] and row[0].strip() else None
+
+
 def _same(want: str, seen: str) -> bool:
     a, b = (re.sub(r"[^\w]+", "", s.lower()) for s in (want, seen))
     return bool(a) and (a in b or b in a)
@@ -180,19 +198,26 @@ async def _open_chat(to: str) -> str:
             to = "(You)"
     x, y, w, h = await _window()
     want = "(You)" if to == "(You)" else to
-    if re.search(r"[A-Za-z]", to) or to == "(You)":
-        # The open chat's name is in the header strip at the top of the right-hand pane.
-        # The name sits at the left of the right-hand pane, about a third of the way across a wide
-        # window. (It was once looked for from 40% across, which cut it off: that was the bug.)
-        # The search box, which can still hold the old name, is further left and stays out of the strip.
-        head = None
-        for _ in range(3):
-            head = await screen.find_text(want, region=(x + w * 0.27, y, w * 0.6, 75))
+    # The open chat's name is in the header strip at the top of the right-hand pane.
+    # The name sits at the left of the right-hand pane, about a third of the way across a wide
+    # window. (It was once looked for from 40% across, which cut it off: that was the bug.)
+    # The search box, which can still hold the old name, is further left and stays out of the strip.
+    # A chat opened by phone number shows the saved name, or else the number: either must be in the strip.
+    wants = [want]
+    if not re.search(r"[A-Za-z]", to) and to != "(You)":
+        saved = await asyncio.to_thread(name_for_number, digits)
+        wants = ([saved] if saved else []) + ([digits[-4:]] if len(digits) >= 4 else [want])
+    head = None
+    for _ in range(3):
+        for cand in wants:
+            head = await screen.find_text(cand, region=(x + w * 0.27, y, w * 0.6, 75))
             if head:
                 break
-            await asyncio.sleep(1.0)
-        if not head:
-            raise ToolError(f"The chat for {to} did not open, so I stopped. Nothing was sent.")
+        if head:
+            break
+        await asyncio.sleep(1.0)
+    if not head:
+        raise ToolError(f"The chat for {to} did not open, so I stopped. Nothing was sent.")
     return to
 
 

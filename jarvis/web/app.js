@@ -226,7 +226,7 @@
   }
   function setTasks(list) {
     tasks = list; const ul = $("tasks"); ul.innerHTML = "";
-    const today = new Date().toISOString().slice(0, 10);
+    const _d = new Date(), today = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, "0")}-${String(_d.getDate()).padStart(2, "0")}`;
     const open = list.filter((t) => !t.done).length;
     $("taskcount").textContent = open ? open : "";
     if (!list.length) { ul.innerHTML = '<li class="empty" style="display:block">No tasks. Say "Jarvis, add task ..."</li>'; return; }

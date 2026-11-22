@@ -29,13 +29,22 @@ TYPE_SITES = {"gemini": "https://gemini.google.com/app", "copilot": "https://cop
               "grok": "https://grok.com/", "deepseek": "https://chat.deepseek.com/"}
 
 
+_MAX_BODY = 2_000_000
+
+
 async def _get(url: str, timeout: float = 12.0, headers: dict | None = None) -> str:
     import aiohttp
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), headers=headers or UA) as s:
         async with s.get(url) as r:
             if r.status >= 400:
                 raise ToolError(f"The site answered with error {r.status}.")
-            return await r.text(errors="replace")
+            raw = b""                                     # a page's text is in its first MB: never buffer a huge file
+            while len(raw) < _MAX_BODY:
+                chunk = await r.content.read(_MAX_BODY - len(raw))
+                if not chunk:
+                    break
+                raw += chunk
+            return raw.decode(r.charset or "utf-8", errors="replace")
 
 
 def _text(page: str) -> str:

@@ -140,6 +140,25 @@ end tell'''
     return out
 
 
+def _ig_unread(th: dict, items: list, me: str) -> int:
+    """Messages from others newer than what the viewer last saw. Without a last-seen time the thread
+    is known to be unread but not by how many, so it counts as 1."""
+    try:
+        seen = int(((th.get("last_seen_at") or {}).get(me) or {}).get("timestamp") or 0)
+    except (TypeError, ValueError):
+        seen = 0
+    if not seen:
+        return 1
+    n = 0
+    for it in items:
+        try:
+            if int(it.get("timestamp") or 0) > seen:
+                n += 1
+        except (TypeError, ValueError):
+            pass
+    return max(1, n)
+
+
 def parse_ig_inbox(raw: str, chats: int = 8) -> list[dict]:
     """The inbox answer from instagram.com, as rows like the WhatsApp ones (unread threads only)."""
     status, _, body = raw.partition(" ")
@@ -165,7 +184,7 @@ def parse_ig_inbox(raw: str, chats: int = 8) -> list[dict]:
             if t:
                 texts.append(" ".join(str(t).split())[:200])
         who = th.get("thread_title") or ", ".join(u.get("username", "") for u in th.get("users") or []) or "Someone"
-        rows.append({"source": "instagram", "who": who, "unread": max(1, len(items[:3])) if items else 1,
+        rows.append({"source": "instagram", "who": who, "unread": _ig_unread(th, items, me),
                      "texts": texts, "group": bool(th.get("is_group")), "thread": str(th.get("thread_id", ""))})
         if len(rows) >= chats:
             break
@@ -189,7 +208,10 @@ async def instagram_send(to: str, text: str) -> str:
     status, _, body = raw.partition(" ")
     if status != "200":
         parse_ig_inbox(raw)                              # raises the right reason
-    threads = (json.loads(body).get("inbox") or {}).get("threads") or []
+    try:
+        threads = (json.loads(body).get("inbox") or {}).get("threads") or []
+    except json.JSONDecodeError as e:
+        raise ToolError("Instagram's answer could not be read.") from e
     want = to.strip().lower().lstrip("@")
     hit = next((t for t in threads if want and (want in str(t.get("thread_title", "")).lower() or any(
         want in str(u.get("username", "")).lower() or want in str(u.get("full_name", "")).lower()

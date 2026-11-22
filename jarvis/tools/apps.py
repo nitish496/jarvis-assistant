@@ -54,6 +54,8 @@ def _match_app(name: str) -> Optional[str]:
     apps = _installed_apps()
     low = {a.lower(): a for a in apps}
     want = name.strip().lower().removesuffix(".app")
+    if not want:
+        return None
     want = ALIASES.get(want, want)
     if want in low:
         return low[want]
@@ -144,10 +146,10 @@ def is_self(app: str, url: str = "") -> bool:
     return any(app.startswith(a) for a in SELF_APPS) or any(h in url for h in ("127.0.0.1:8765", "localhost:8765"))
 
 
-def _guard_front() -> str:
+async def _guard_front() -> str:
     """The app in front, by name. Refuses when it is Jarvis's own window."""
-    app = _front_app()
-    if is_self(app, _front_url(app)):
+    app = await asyncio.to_thread(_front_app)
+    if is_self(app, await asyncio.to_thread(_front_url, app)):
         raise ToolError("The window in front is my own dashboard, so I did not type or press anything there. "
                         "Open or click the app he meant first (open_app, then click_on_screen), then try once more.")
     return app
@@ -161,23 +163,34 @@ def _keys_send(inp: dict) -> bool:
     return not front or any(a in front for a in SENDING_APPS)
 
 
+async def _clip_get() -> bytes:
+    p = await asyncio.create_subprocess_exec("pbpaste", stdout=asyncio.subprocess.PIPE,
+                                             stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await p.communicate()
+    return out or b""
+
+
+async def _clip_set(data: bytes) -> None:
+    p = await asyncio.create_subprocess_exec("pbcopy", stdin=asyncio.subprocess.PIPE)
+    await p.communicate(data)
+
+
 async def paste_text(text: str) -> None:
     """Put text into the field in front through the clipboard (works for every language and is
     instant), then give the user's clipboard back."""
-    import asyncio
-    code, old = await registry.sh(["pbpaste"])
-    p = await asyncio.create_subprocess_exec("pbcopy", stdin=asyncio.subprocess.PIPE)
-    await p.communicate(str(text).encode())
-    code, out = await registry.osa('tell application "System Events" to keystroke "v" using {command down}')
-    await asyncio.sleep(0.35)
-    p = await asyncio.create_subprocess_exec("pbcopy", stdin=asyncio.subprocess.PIPE)
-    await p.communicate(old.encode())
+    old = await _clip_get()                              # raw bytes, nothing stripped
+    try:
+        await _clip_set(str(text).encode())
+        code, out = await registry.osa('tell application "System Events" to keystroke "v" using {command down}')
+        await asyncio.sleep(0.35)
+    finally:                                             # the user's text comes back even on cancel or error
+        await _clip_set(old)
     if code != 0:
         raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])
 
 
 async def type_text(text: str) -> str:
-    app = _guard_front()
+    app = await _guard_front()
     where = f" into {app.title()}" if app else ""
     if len(text) > 60 or not text.isascii() or "\n" in text:
         await paste_text(text)
@@ -210,8 +223,11 @@ async def press_keys(keys: str) -> str:
     parts = [p for p in str(keys).lower().replace(" ", "").split("+") if p]
     if not parts:
         raise ToolError("No key given.")
-    app = _guard_front()
-    key, mods = parts[-1], [MODS[m] for m in parts[:-1] if m in MODS]
+    unknown = [m for m in parts[:-1] if m not in MODS]
+    if unknown:
+        raise ToolError(f"I do not know the modifier {unknown[0]}. Use cmd, shift, alt or ctrl.")
+    app = await _guard_front()
+    key, mods = parts[-1], [MODS[m] for m in parts[:-1]]
     using = f" using {{{', '.join(mods)}}}" if mods else ""
     if key in KEY_CODES:
         cmd = f"key code {KEY_CODES[key]}{using}"
@@ -272,7 +288,7 @@ async def _claude_reply_state(sent_probe: str) -> str:
 
 async def dictate_text(text: str) -> None:
     """Type what he said into the app in front (typing mode). Never into Jarvis's own window."""
-    _guard_front()
+    await _guard_front()
     t = " ".join(str(text).split())
     if t:
         await paste_text(t + " ")
@@ -286,7 +302,7 @@ async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bo
         raise ToolError("What should I send to Claude?")
     await open_app("Claude")
     await asyncio.sleep(1.5)
-    if "claude" not in _front_app():
+    if "claude" not in await asyncio.to_thread(_front_app):
         raise ToolError("The Claude app did not come to the front, so I typed nothing.")
     if code:                                              # Claude Code sessions sit under the Code tab
         try:
@@ -312,7 +328,7 @@ async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bo
                             "I typed nothing. Ask him to open it, or give the exact name.")
     else:
         title = await _claude_chat_title()
-    if "claude" not in _front_app():
+    if "claude" not in await asyncio.to_thread(_front_app):
         raise ToolError("Claude lost the front before I could type, so I typed nothing.")
     await paste_text(text)
     await asyncio.sleep(0.4)

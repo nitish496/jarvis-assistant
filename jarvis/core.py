@@ -184,12 +184,15 @@ class Hub:
                 return
         if self._command_handler is None:
             return
+        old = self._current
         self.interrupt(announce=False)
         self.stop_event.clear()
         self.say("user", text, source)
 
         async def _run() -> None:
             try:
+                if old is not None and not old.done():      # let the cancelled turn finish unwinding: they share one Brain
+                    await asyncio.wait({old}, timeout=3)
                 await self._command_handler(text, source)
             except asyncio.CancelledError:
                 pass

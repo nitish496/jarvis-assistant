@@ -168,7 +168,7 @@ class Honest:
         self._said += " "
 
     async def _stream_once(self, *a, **kw) -> tuple[str, list]:
-        if self._tool_ran() or getattr(self, "_talk_only", False):
+        if self._tool_ran() or getattr(self, "_talk_only", False) or not getattr(self, "_act", True):
             self._hold = False                       # nothing to check: no action was asked for
             return await self._raw_stream()
         self._hold = True
@@ -242,8 +242,9 @@ def model_name() -> str:
     return _model or "ollama"
 
 
-def ollama_ready() -> tuple[bool, str]:
-    """Is Ollama answering with a usable model? Starts the Ollama app once if it is not."""
+def ollama_ready(start: bool = False) -> tuple[bool, str]:
+    """Is Ollama answering with a usable model? Only starts the Ollama app when start=True, which is
+    only ever passed when he himself picked the local model. Otherwise the local model stays off."""
     global _model
     for attempt in range(2):
         try:
@@ -252,7 +253,7 @@ def ollama_ready() -> tuple[bool, str]:
             _model = None
             return (True, "") if model_name() not in ("", "ollama") else (False, NO_MODEL)
         except Exception:
-            if attempt:
+            if attempt or not start:
                 break
             subprocess.Popen(["open", "-ga", "Ollama"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             end = time.time() + 5

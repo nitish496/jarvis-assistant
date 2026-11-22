@@ -390,12 +390,16 @@ class Brain:
         note = ("\nThis is a remark about a feeling, so you have no tools this turn: answer in your own words, and never say "
                 "or imply that you looked at, opened, read or did anything. You may offer to do something next."
                 if self._chat_only else "")
-        return system_prompt() + self.role_note + self._lang_note + note
+        if self._sys_base is None:               # once per turn: reading the files and bumping memory use counts
+            self._sys_base = system_prompt()
+        return self._sys_base + self.role_note + self._lang_note + note
+
+    _sys_base: "str | None" = None
 
     _chat_only = False                  # True for a feeling or a bit of chat: answered without any tool
 
     def _params(self) -> list[dict]:
-        if self._chat_only:
+        if self._chat_only or self._talk_only:
             return []
         return [t for t in registry.tool_params() if t["name"] not in self.skip_tools]
 
@@ -499,7 +503,8 @@ class Brain:
             hub.resolve_permission(None, n in _YES)
             return True
         if re.search(r"\b(song|songs|music|video|audio|sound|playing|track)\b", n) and \
-                re.search(r"\b(stop|pause|quiet|silence|mute|turn off|shut up)\b", n):
+                re.search(r"\b(stop|pause|quiet|silence|mute|turn off|shut up)\b", n) and \
+                not re.search(r"\b(play|plays|put on|queue|listen|start)\b", n):
             # "stop the song" is about the sound, not about Jarvis's voice: check what is playing and stop it.
             await self._reply_short(await self._stop_playing())
             return True
@@ -508,6 +513,12 @@ class Brain:
             return True
         want = "local" if _TO_LOCAL.match(n) else "cloud" if _TO_CLOUD.match(n) else None
         if want:
+            if want == "local" and hub.provider != "local":
+                from .ollama_brain import ollama_ready       # may start Ollama and wait: not on the event loop
+                ok, why = await asyncio.to_thread(ollama_ready, True)
+                if not ok:
+                    await self._reply_short(why)
+                    return True
             await self._reply_short(hub.set_provider(want))
             return True
         ears = "multi" if _EARS_MULTI.match(n) else "en" if _EARS_EN.match(n) else None
@@ -629,6 +640,7 @@ class Brain:
         self._lang_note = textnorm.reply_language_note(text)
         from jarvis import chatguard
         self._chat_only = chatguard.is_chat(text)
+        self._sys_base = None
         start = len(self.history)
         self._safe_len = start
         self._parts, self._said = [], ""
@@ -801,6 +813,7 @@ class BrainHost:
         self._brains: dict[str, Brain] = {}
         self._cool: dict[str, float] = {}
         self._turns: list[tuple[str, str]] = []
+        self._last_by = None                # the brain that gave the last recorded reply
         self.mode = "local" if settings.get("brain") == "local" else "cloud"
         self.local_note = ""
         if self.mode == "local":
@@ -885,7 +898,8 @@ class BrainHost:
             b = self._get(name)
             b.failover = i < len(order) - 1
             b._parts = []
-            if not b.history and self._turns:       # a server joining mid-conversation gets the gist
+            if self._turns and (not b.history or self._last_by is not b):
+                # A server joining mid-conversation, or coming back after another one answered, gets the gist
                 b.history = [m for u, a in self._turns for m in
                              ({"role": "user", "content": u}, {"role": "assistant", "content": a})]
             self.brain = b
@@ -898,6 +912,7 @@ class BrainHost:
             reply = " ".join(p.strip() for p in b._parts if p.strip())
             if reply:
                 self._turns = (self._turns + [(text, reply)])[-KEEP_TURNS:]
+                self._last_by = b
             if name != self.active:
                 self.active = name
                 hub.provider_model = self.label()

@@ -142,6 +142,10 @@ class Speaker:
                     continue
                 self._proc = proc
             self._to_speaking()
+            with self._lock:
+                stale = gen != self._gen
+            if stale:                   # stop() landed before the state flip: undo it
+                self._to_idle()
             proc.wait()
             drained = False
             with self._lock:

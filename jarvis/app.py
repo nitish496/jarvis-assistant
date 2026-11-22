@@ -180,6 +180,7 @@ class JarvisApp:
         if self.voice is None:
             return
         try:
+            from jarvis.core import hub
             from jarvis.voice.controller import make_speaker
             old = self.voice.speaker
             new = make_speaker(hub)

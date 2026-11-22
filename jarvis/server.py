@@ -10,6 +10,7 @@ import os
 import asyncio
 import json
 import time
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -234,26 +235,39 @@ def _make_app() -> web.Application:
     app.router.add_get("/api/health", health)
     async def upload(request: web.Request) -> web.Response:
         """Files dropped or pasted onto the chat: saved on this Mac, the paths go back to the page."""
+        if not _local_only(request):
+            return web.json_response({"ok": False, "error": "bad origin"}, status=403)
         folder = config.DATA_DIR / "uploads"
         folder.mkdir(exist_ok=True)
+        loop = asyncio.get_running_loop()
         paths = []
         async for part in (await request.multipart()):
             if not part.filename:
                 continue
             name = os.path.basename(part.filename).replace("/", "_") or "file"
-            dest = folder / f"{int(time.time())}_{name}"
+            dest = folder / f"{int(time.time())}_{uuid.uuid4().hex[:6]}_{name}"
             size = 0
+            too_big = False
             with open(dest, "wb") as f:
                 while chunk := await part.read_chunk(1 << 20):
                     size += len(chunk)
                     if size > 500 * 1024 * 1024:
+                        too_big = True
                         break
-                    f.write(chunk)
+                    await loop.run_in_executor(None, f.write, chunk)
+            if too_big:
+                try:
+                    dest.unlink()
+                except OSError:
+                    pass
+                return web.json_response({"ok": False, "error": "file too large (500 MB max)"}, status=413)
             paths.append(str(dest))
         return web.json_response({"paths": paths})
 
     async def feedback(request: web.Request) -> web.Response:
         """A note from the dashboard, saved on this Mac (feedback.jsonl). Nothing is sent anywhere."""
+        if not _local_only(request):
+            return web.json_response({"ok": False, "error": "bad origin"}, status=403)
         try:
             d = await request.json()
             text = " ".join(str(d.get("text", "")).split())[:2000]
@@ -269,15 +283,27 @@ def _make_app() -> web.Application:
     async def diagnostics(request: web.Request) -> web.Response:
         """What is working right now, for the dashboard's diagnostics panel (D). Nothing private."""
         import json as _j
-        recent_errors = 0
-        try:
-            cutoff = time.time() - 3600
-            for line in (config.DATA_DIR / "actions.jsonl").read_text().splitlines()[-400:]:
-                d = _j.loads(line)
-                if d.get("outcome") == "error" and d.get("ts", 0) > cutoff:
-                    recent_errors += 1
-        except Exception:
-            pass
+
+        def _count_errors() -> int:
+            n = 0
+            try:
+                cutoff = time.time() - 3600
+                with open(config.ACTION_LOG, "rb") as f:        # only the tail: ~400 lines
+                    f.seek(0, 2)
+                    f.seek(max(0, f.tell() - 400 * 600))
+                    lines = f.read().decode("utf-8", "ignore").splitlines()[-400:]
+                for line in lines:
+                    try:
+                        d = _j.loads(line)
+                    except ValueError:
+                        continue                                # a cut first line
+                    if d.get("outcome") == "error" and d.get("ts", 0) > cutoff:
+                        n += 1
+            except Exception:
+                pass
+            return n
+
+        recent_errors = await asyncio.get_running_loop().run_in_executor(None, _count_errors)
         return web.json_response({
             "stats": st.last_stats,
             "listening": not hub.listening_paused,

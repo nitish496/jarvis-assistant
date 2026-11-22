@@ -74,7 +74,15 @@ def _load() -> list[dict]:
 
 
 def _write(notes: list[dict]) -> None:
-    config.save_text(config.MEMORY_FILE, json.dumps({"version": 2, "notes": notes[-MAX_NOTES:]}, indent=1))
+    if len(notes) > MAX_NOTES:
+        # Over the cap: pinned notes always stay; the rest are kept by rank (newest first on ties), in original order.
+        pinned = [n for n in notes if n.get("pinned")]
+        room = max(0, MAX_NOTES - len(pinned))
+        rest = [(i, n) for i, n in enumerate(notes) if not n.get("pinned")]
+        top = sorted(rest, key=lambda p: (_rank(p[1]), p[0]), reverse=True)[:room]
+        keep = {id(n) for n in pinned} | {id(n) for _, n in top}
+        notes = [n for n in notes if id(n) in keep]
+    config.save_text(config.MEMORY_FILE, json.dumps({"version": 2, "notes": notes}, indent=1))
 
 
 def _note(text: str, kind: str = "", now: float | None = None, source: str = "said") -> dict:

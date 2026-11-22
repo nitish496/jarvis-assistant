@@ -43,8 +43,10 @@ PAUSE_JS = "document.querySelectorAll('video,audio').forEach(function(m){m.pause
 async def pause_all_browser_media(app: str) -> int:
     """Pause every video and audio element in every tab of a browser. Pausing something that is already
     paused does nothing, so no detection is needed. Returns how many tabs were asked."""
+    # Safari: `do JavaScript "..." in tab`. Chrome and other Chromium browsers: `execute tab javascript "..."`.
+    run_js = f'execute t javascript "{PAUSE_JS}"' if app != "Safari" else f'do JavaScript "{PAUSE_JS}" in t'
     script = (f'tell application "{app}"\n set n to 0\n repeat with w in windows\n  repeat with t in tabs of w\n'
-              f'   try\n    do JavaScript "{PAUSE_JS}" in t\n    set n to n + 1\n   end try\n'
+              f'   try\n    {run_js}\n    set n to n + 1\n   end try\n'
               f'  end repeat\n end repeat\n return n\nend tell')
     code, out = await registry.osa(script, timeout=25)
     return int(out) if code == 0 and out.strip().isdigit() else 0
@@ -86,6 +88,11 @@ async def stop_media() -> str:
     await asyncio.to_thread(_press_play_pause)
     await asyncio.sleep(0.8)
     left = await playing_sources()
+    if await _music_app_state() == "playing":          # the toggle may have resumed Music, which pmset cannot see
+        await registry.osa('tell application "Music" to pause', timeout=5)
+        await asyncio.sleep(0.4)
+        if await _music_app_state() == "playing":
+            left = sorted(set(left) | {"Music"})
     if not left:
         return f"Stopped the sound from {', '.join(before) or 'Music'}."
     raise ToolError(f"I could not silence {', '.join(left)}. It may need a click on the page itself.")

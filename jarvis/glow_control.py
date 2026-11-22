@@ -39,7 +39,14 @@ def warm() -> None:
     except OSError:
         pass
     with _lock:
-        if _alive() or (_proc is not None and _proc.poll() is None):
+        # poll() first: it reaps a glow child that exited on its own (a zombie still passes os.kill(pid, 0))
+        if _proc is not None and _proc.poll() is not None:
+            _proc = None
+            try:
+                PID.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if _proc is not None or _alive():
             return
         try:
             _proc = subprocess.Popen([sys.executable, "-m", "jarvis.glow"], cwd=str(config.ROOT),

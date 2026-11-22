@@ -9,6 +9,23 @@ from jarvis import config
 
 _lock = threading.Lock()
 PREVIEW = 300
+MAX_BYTES = 8 * 1024 * 1024      # keep the log bounded: past this, only the newest half is kept
+
+
+def _rotate() -> None:
+    """Called under the lock. Trim the oldest lines when the file is too big."""
+    try:
+        if config.ACTION_LOG.stat().st_size <= MAX_BYTES:
+            return
+        with open(config.ACTION_LOG, "rb") as f:
+            f.seek(-MAX_BYTES // 2, 2)
+            f.readline()                         # drop the partial first line
+            tail = f.read()
+        tmp = config.ACTION_LOG.with_name(config.ACTION_LOG.name + ".tmp")
+        tmp.write_bytes(tail)
+        tmp.replace(config.ACTION_LOG)
+    except OSError:
+        pass
 
 
 def log(tool: str, input: dict, level: int, outcome: str, result: str = "") -> dict:
@@ -16,8 +33,10 @@ def log(tool: str, input: dict, level: int, outcome: str, result: str = "") -> d
     entry = {"ts": time.time(), "tool": tool, "input": _safe(input), "level": level,
              "outcome": outcome, "result": (result or "")[:PREVIEW]}
     try:
-        with _lock, open(config.ACTION_LOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with _lock:
+            _rotate()
+            with open(config.ACTION_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception as e:  # logging must never break an action
         print(f"[actionlog] could not write: {e!r}")
     return entry

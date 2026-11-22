@@ -66,6 +66,7 @@ _timers: set = set()
 
 async def set_timer(minutes: float, message: str = "") -> str:
     secs = max(5.0, min(24 * 3600.0, float(minutes) * 60))
+    shown = secs / 60
     say = message.strip() or "Your timer is up."
 
     async def ring() -> None:
@@ -78,7 +79,7 @@ async def set_timer(minutes: float, message: str = "") -> str:
     task = asyncio.ensure_future(ring())
     _timers.add(task)
     task.add_done_callback(_timers.discard)
-    return f"Timer set for {minutes:g} minutes."
+    return f"Timer set for {shown:g} minutes."
 
 
 A = {"type": "array", "items": {"type": "string"}}

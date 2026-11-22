@@ -25,23 +25,48 @@ SYSTEM_PANES = {
 }
 
 
+_FILLER = {"the", "a", "my", "icon", "menu", "bar", "status", "item", "button", "please"}
+_KINDS = {
+    "battery": {"battery", "batteries", "power", "charge", "charging"},
+    "sound": {"sound", "volume", "speaker", "speakers", "audio"},
+    "clock": {"clock", "time", "date"},
+}
+
+
 def _which(name: str) -> Optional[str]:
     n = name.lower()
     if re.search(r"wi-?fi|airport|wireless", n):
         return "wifi"
     if re.search(r"blue ?tooth", n):
         return "bluetooth"
-    if re.search(r"batter|power|charg", n):
-        return "battery"
-    if re.search(r"sound|volume|speaker|audio", n):
-        return "sound"
-    if re.search(r"clock|time|date", n):
-        return "clock"
+    # Battery, sound and clock only when the whole name is a plain system name, so other apps' icons
+    # ("Time Machine", "Software Update", "Audio Hijack") are pressed instead of answered with the time.
+    tokens = [t for t in re.findall(r"[a-z0-9]+", n) if t not in _FILLER and t != "and"]
+    if tokens:
+        for kind, words in _KINDS.items():
+            if all(t in words for t in tokens):
+                return kind
     return None
 
 
+_WIFI_DEV: list = []
+
+
+async def _wifi_device() -> str:
+    """The Wi-Fi network device (en0 on most laptops, en1 on desktops with built-in Ethernet), cached."""
+    if _WIFI_DEV:
+        return _WIFI_DEV[0]
+    code, out = await registry.sh(["networksetup", "-listallhardwareports"], timeout=4)
+    if code == 0:
+        m = re.search(r"Hardware Port:\s*(?:Wi-Fi|AirPort)\s*\n\s*Device:\s*(\S+)", out)
+        if m:
+            _WIFI_DEV.append(m.group(1))
+            return m.group(1)
+    return "en0"
+
+
 async def _wifi_on() -> Optional[bool]:
-    code, out = await registry.sh(["networksetup", "-getairportpower", "en0"], timeout=4)
+    code, out = await registry.sh(["networksetup", "-getairportpower", await _wifi_device()], timeout=4)
     if code != 0:
         return None
     return out.strip().lower().endswith(": on")
@@ -53,7 +78,7 @@ async def wifi(on: Optional[bool] = None) -> str:
         if state is None:
             raise ToolError("I could not read the Wi-Fi state.")
         return "Wi-Fi is on." if state else "Wi-Fi is off."
-    code, out = await registry.sh(["networksetup", "-setairportpower", "en0", "on" if on else "off"], timeout=8)
+    code, out = await registry.sh(["networksetup", "-setairportpower", await _wifi_device(), "on" if on else "off"], timeout=8)
     if code != 0:
         raise ToolError(f"Could not change Wi-Fi: {out[:160]}")
     return "Wi-Fi is on now." if on else "Wi-Fi is off now."
@@ -84,7 +109,7 @@ _EXTRAS: tuple[float, list] = (0.0, [])        # (time, [(app name, pid, item)])
 EXTRAS_SECONDS = 60
 
 
-_HELPER = re.compile(r"web content|networking|graphics and media|renderer|helper|xpc|\\(cached\\)", re.I)
+_HELPER = re.compile(r"web content|networking|graphics and media|renderer|helper|xpc|\(cached\)", re.I)
 
 
 def _scan_extras() -> list:
@@ -122,13 +147,23 @@ async def press_extra(name: str) -> bool:
         want = ax._norm(name)
         if not want:
             return False
+        fresh = False
         if _t.time() - _EXTRAS[0] > EXTRAS_SECONDS or not _EXTRAS[1]:
             _EXTRAS = (_t.time(), _scan_extras())
-        for app_name, _pid, item in _EXTRAS[1]:
-            names = _item_names(app_name, item)
-            if any(want == n or (len(want) >= 3 and want in n) for n in names):
-                if ax.press(item):
-                    return True
+            fresh = True
+        def search() -> bool:
+            for app_name, _pid, item in _EXTRAS[1]:
+                names = _item_names(app_name, item)
+                if any(want == n or (len(want) >= 3 and want in n) for n in names):
+                    if ax.press(item):
+                        return True
+            return False
+        if search():
+            return True
+        # A miss on a cached list may only mean the app started after the last scan: rescan once and retry.
+        if not fresh:
+            _EXTRAS = (_t.time(), _scan_extras())
+            return search()
         return False
     return await asyncio.to_thread(run)
 

@@ -23,6 +23,8 @@ ASKS = {
     "calendar", "task", "tasks", "timer", "alarm", "note", "notes", "file", "files", "whatsapp", "instagram", "battery", "volume",
     "mute", "lock", "screen", "brightness", "start", "stop", "turn", "switch", "create", "delete", "remove", "cancel", "make",
     "give", "help", "explain", "write", "draft", "summarise", "summarize", "list", "read",
+    # a go-ahead to something just offered: "great, do it" must keep its tools
+    "do", "go", "ahead", "yes", "yeah", "yep", "ok", "okay", "sure", "continue", "proceed",
     "గుర్తు", "చెప్పు", "చూడు", "పెట్టు", "తెరువు", "పంపు", "చెయ్యి", "చేయి",
     "बताओ", "दिखाओ", "खोलो", "भेजो", "लगाओ", "याद",
 }

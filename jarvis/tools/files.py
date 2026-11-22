@@ -1,6 +1,7 @@
 """File tools. Deleting always asks first. Shell commands ask only when they look risky."""
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shutil
@@ -90,8 +91,11 @@ async def read_text_file(path: str) -> str:
     p = _p(path)
     if not p.is_file():
         raise ToolError(f"{path} is not a file.")
+    def _head() -> bytes:
+        with open(p, "rb") as f:
+            return f.read(20000)
     try:
-        data = p.read_bytes()[:20000]
+        data = await asyncio.to_thread(_head)
     except OSError as e:
         raise ToolError(str(e))
     if b"\0" in data:

@@ -165,7 +165,10 @@ class GeminiBrain(Brain):
         from google import genai
         from google.genai import types
         n = (getattr(self, "_key_n", 0) + offset) % len(keys)
-        return genai.Client(api_key=keys[n], http_options=types.HttpOptions(timeout=12000))
+        cache = self.__dict__.setdefault("_other_clients", {})       # one client per key, kept: no new HTTP pool per step
+        if cache.get(keys[n]) is None:
+            cache[keys[n]] = genai.Client(api_key=keys[n], http_options=types.HttpOptions(timeout=12000))
+        return cache[keys[n]]
 
     async def _hedged(self):
         """Open a stream on the main model. If it has not started by HEDGE_AFTER, ask the same model again on another

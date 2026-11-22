@@ -23,7 +23,7 @@ async def add_task(title: str, due: str = "") -> str:
 async def complete_task(task: str) -> str:
     t = tasks.find_task(task)
     if not t:
-        raise ToolError(f"No open task matches {task}.")
+        raise ToolError(f"No single open task matches {task}: it is missing or it matches more than one. Use more of the title or its id.")
     tasks.set_done(t["id"], True)
     return f"Marked {t['title']} as done."
 

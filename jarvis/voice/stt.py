@@ -114,10 +114,33 @@ class STT:
         self.ready = False
         self._big = None if not model else False   # is the big model on disk? (checked on first use)
         self.mode = "en"                    # "en" or "multi" (set by the voice controller)
+        self._models: dict = {}             # repo -> loaded model; mlx_whisper itself keeps only one
+
+    def _use_model(self, repo: str):
+        """Load `repo` once per thread and keep it. mlx_whisper's own cache holds a single model, so before
+        every call point it at the right one instead of letting it reload the weights from disk on each switch.
+        (MLX streams belong to the thread that loaded the weights, so the cache is per thread.)"""
+        import importlib
+
+        import mlx.core as mx
+        holder = importlib.import_module("mlx_whisper.transcribe").ModelHolder
+        key = (threading.get_ident(), repo)
+        m = self._models.get(key)
+        if m is None:
+            load = importlib.import_module("mlx_whisper.transcribe").load_model
+            m = load(repo, dtype=mx.float16)
+            self._models[key] = m
+        holder.model, holder.model_path = m, repo
+        return m
 
     def warm_up(self) -> None:
         t = time.time()
         self.transcribe(np.zeros(16000, dtype=np.int16))
+        try:
+            with self._lock:
+                self._use_model(config.WHISPER_MODEL)       # the quick model too, not only the big one
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] quick model warm failed: {e!r}")
         self.ready = True
         print(f"[voice] whisper warm ({self.model}) in {time.time() - t:.1f}s")
 
@@ -127,6 +150,7 @@ class STT:
         a = audio_i16.astype(np.float32) / 32768.0
         with self._lock:
             import mlx_whisper
+            self._use_model(config.WHISPER_MODEL)
             r = mlx_whisper.transcribe(a, path_or_hf_repo=config.WHISPER_MODEL, language="en",
                                        condition_on_previous_text=False, temperature=0.0, no_speech_threshold=0.6,
                                        verbose=None, fp16=True, initial_prompt=PROMPT)
@@ -143,6 +167,7 @@ class STT:
 
     def _run(self, a, repo: str, language, prompt: str):
         import mlx_whisper
+        self._use_model(repo)
         r = mlx_whisper.transcribe(a, path_or_hf_repo=repo, language=language, condition_on_previous_text=False,
                                    temperature=(0.0, 0.2, 0.4), compression_ratio_threshold=2.4,
                                    no_speech_threshold=0.6, verbose=None, fp16=True, initial_prompt=prompt)
@@ -152,11 +177,9 @@ class STT:
 
     def _encode(self, a, repo: str):
         """The audio through Whisper's encoder ONCE; detection and every decode reuse the result."""
-        import importlib
-
         import mlx.core as mx
         from mlx_whisper import audio
-        model = importlib.import_module("mlx_whisper.transcribe").ModelHolder.get_model(repo, mx.float16)
+        model = self._use_model(repo)
         mel = audio.log_mel_spectrogram(a, n_mels=model.dims.n_mels, padding=audio.N_SAMPLES)
         seg = audio.pad_or_trim(mel, audio.N_FRAMES, axis=-2).astype(mx.float16)
         return model, model.encoder(seg[None])
