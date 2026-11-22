@@ -104,26 +104,49 @@ def spoken_line(title: str) -> str:
     return f"Sir, a reminder: {title}."
 
 
+async def notify_mac(line: str) -> bool:
+    """A macOS notification with a sound. It shows even if the speech never reaches the user (wrong output
+    device, speech engine down, Jarvis busy), so a reminder is never only inside the chat window."""
+    import asyncio as _a
+    safe = " ".join(line.split()).replace("\\", "").replace('"', "'")[:200]
+    try:
+        proc = await _a.create_subprocess_exec(
+            "osascript", "-e",
+            f'display notification "{safe}" with title "Jarvis reminder" sound name "Glass"',
+            stdout=_a.subprocess.DEVNULL, stderr=_a.subprocess.DEVNULL)
+        return (await _a.wait_for(proc.wait(), 8)) == 0
+    except Exception:
+        return False
+
+
+async def fire_due(hub) -> int:
+    """Deliver every reminder that is due now (once each). Returns how many were delivered."""
+    ready = due()
+    if not ready or hub.busy or hub.state != "idle":
+        return 0                                           # busy: stays due, and is tried again next round
+    for x in ready:
+        line = spoken_line(x["title"])
+        hub.activity(line, "ask")
+        hub.say("jarvis", line)
+        hub.emit("announce", text=line)
+        await notify_mac(line)                             # visible and audible even if the voice is not heard
+        try:
+            from . import phone
+            if phone.configured():
+                await phone.notify(line, title="Reminder")
+        except Exception:
+            pass
+    mark_done([x["id"] for x in ready])
+    return len(ready)
+
+
 async def run(hub=None) -> None:
     """Background: speak each reminder when its time comes, once."""
     hub = hub or _hub
     await asyncio.sleep(20)
     while True:
         try:
-            ready = due()
-            if ready and not (hub.busy or hub.state != "idle"):
-                for x in ready:
-                    line = spoken_line(x["title"])
-                    hub.activity(line, "ask")
-                    hub.say("jarvis", line)
-                    hub.emit("announce", text=line)
-                    try:
-                        from . import phone
-                        if phone.configured():
-                            await phone.notify(line, title="Reminder")
-                    except Exception:
-                        pass
-                mark_done([x["id"] for x in ready])
+            await fire_due(hub)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001

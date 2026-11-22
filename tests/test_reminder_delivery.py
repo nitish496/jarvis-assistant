@@ -1,0 +1,63 @@
+"""A due reminder is shown as a Mac notification as well as spoken, and is not lost."""
+import asyncio
+import time
+
+from jarvis import reminders
+
+
+def test_notify_mac_runs_osascript_with_the_text(monkeypatch):
+    calls = []
+
+    class FakeProc:
+        async def wait(self):
+            return 0
+
+    async def fake_exec(*args, **kw):
+        calls.append(args)
+        return FakeProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    ok = asyncio.run(reminders.notify_mac('Sir, a reminder: Call "family".'))
+    assert ok and calls and calls[0][0] == "osascript"
+    script = calls[0][2]
+    assert "Jarvis reminder" in script and "Call 'family'." in script or "Call 'family'" in script
+
+
+def test_due_reminder_is_notified_and_marked_done(monkeypatch):
+    monkeypatch.setattr(reminders, "due", lambda now=None: [{"id": "r1", "title": "Call family", "at": time.time() - 1}])
+    shown, marked = [], []
+
+    async def fake_notify(line):
+        shown.append(line)
+        return True
+
+    monkeypatch.setattr(reminders, "notify_mac", fake_notify)
+    monkeypatch.setattr(reminders, "mark_done", lambda ids: marked.extend(ids))
+
+    class Hub:
+        busy = False
+        state = "idle"
+
+        def __init__(self):
+            self.said = []
+
+        def activity(self, *a, **k): pass
+        def say(self, *a, **k): pass
+        def emit(self, type, **d): self.said.append(type)
+
+    hub = Hub()
+    assert asyncio.run(reminders.fire_due(hub)) == 1
+    assert shown and "Call family" in shown[0]
+    assert marked == ["r1"] and "announce" in hub.said
+
+
+def test_busy_jarvis_keeps_the_reminder_due(monkeypatch):
+    monkeypatch.setattr(reminders, "due", lambda now=None: [{"id": "r2", "title": "x", "at": 0}])
+    marked = []
+    monkeypatch.setattr(reminders, "mark_done", lambda ids: marked.extend(ids))
+
+    class Hub:
+        busy = True
+        state = "thinking"
+    assert asyncio.run(reminders.fire_due(Hub())) == 0
+    assert marked == []

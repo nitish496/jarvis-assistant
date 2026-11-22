@@ -270,8 +270,8 @@ class VoiceController:
         if ev.get("type") == "announce":                 # a timer or other unprompted line: say it aloud
             try:
                 self.speaker.speak(str(ev.get("text", "")))
-            except Exception:
-                pass
+            except Exception as e:                       # logged, not swallowed: a reminder must not vanish silently
+                self.log(f"[voice] could not say the announcement: {e!r}")
             return
         if ev.get("type") == "ptt":
             self.ptt_down() if ev.get("down") else self.ptt_up()
