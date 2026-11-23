@@ -55,7 +55,7 @@ def test_last_server_explains_instead_of_failing_over(monkeypatch):
 
 
 def test_chain_uses_only_servers_with_keys(monkeypatch):
-    for k in ("GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"):
+    for k in ("GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "NVIDIA_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     assert config.cloud_chain() == ["gemini"]
