@@ -5,7 +5,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const native = (m) => { try { window.webkit.messageHandlers.notch.postMessage(m); } catch (e) { /* plain browser */ } };
-  const WORD = { idle: "ONLINE", listening: "LISTENING", thinking: "WORKING", speaking: "SPEAKING", waiting_permission: "YOUR OK?" };
+  const WORD = { idle: "Online", listening: "Listening", thinking: "Working", speaking: "Speaking", waiting_permission: "Your OK?" };
   let ws = null, retry = 500, live = null, asks = new Map(), open = false;
 
   const big = window.JarvisCore($("big"), { lite: true });
@@ -42,7 +42,7 @@
     ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onopen = () => { retry = 500; document.body.classList.remove("offline"); };
     ws.onclose = () => {
-      document.body.classList.add("offline"); $("word").textContent = "OFFLINE";
+      document.body.classList.add("offline"); $("word").textContent = "Offline";
       setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
     };
     ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
@@ -106,17 +106,17 @@
   let shown = "idle", micAsleep = false, micOff = false, nextRem = null, mailNeed = 0, netOn = true, focusOn = false;
   // Glance line: the next reminder's countdown shows under the core while idle, so it's seen without opening anything.
   function idleWord() {
-    if (micOff) return "MIC OFF";
-    if (micAsleep) return "MIC ASLEEP";
+    if (micOff) return "Mic off";
+    if (micAsleep) return "Mic asleep";
     if (!netOn) return "NO NET · LOCAL";
-    if (focusOn) return "FOCUS";                            // focus mode: news is held                   // internet gone: Jarvis is thinking on this Mac
+    if (focusOn) return "Focus";                            // focus mode: news is held                   // internet gone: Jarvis is thinking on this Mac
     if (nextRem) {
       const m = nextRem.minutes;
       const t = m >= 2880 ? `IN ${Math.round(m / 1440)}D` : m >= 60 ? `IN ${Math.round(m / 60)}H` : `IN ${m}M`;   // minutes, hours, then days (an exam in 3 days reads "IN 3D")
       return `${t} · ${String(nextRem.title).slice(0, 10).toUpperCase()}`;
     }
     if (mailNeed > 0) return `${mailNeed} MAIL`;          // mail that needs him, when no reminder is due
-    return "JARVIS";
+    return "Jarvis";
   }
   function setState(s) {
     if (s === "speaking" && shown !== "speaking") native({ speaking: true });       // show while Jarvis talks
@@ -135,7 +135,7 @@
     } else {
       const d = document.createElement("div");
       d.className = `msg ${mine ? "you" : "jarvis"}${final ? "" : " live"}`;
-      d.innerHTML = `<span class="body"></span><button class="copy" type="button" title="Copy">COPY</button>`;
+      d.innerHTML = `<span class="body"></span><button class="copy" type="button" title="Copy">Copy</button>`;
       d.querySelector(".body").textContent = text;
       d.querySelector(".copy").onclick = (e) => copyText(d.querySelector(".body").textContent, e.target);
       log.appendChild(d); if (!mine && !final) live = d;
@@ -199,7 +199,7 @@
 
   // copy a reply: the button shows on hover, copies the words only
   function copyText(text, el) {
-    const done = () => { if (el) { el.textContent = "COPIED"; setTimeout(() => (el.textContent = "COPY"), 1200); } };
+    const done = () => { if (el) { el.textContent = "Copied"; setTimeout(() => (el.textContent = "Copy"), 1200); } };
     navigator.clipboard?.writeText(text).then(done, () => {});
   }
 

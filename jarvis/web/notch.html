@@ -32,7 +32,7 @@
   .msg.you { align-self: flex-end; color: var(--dim); text-align: right; }
   .msg.jarvis { align-self: flex-start; color: var(--ink); }
   .msg.live { opacity: .6; }
-  .msg .copy { display: none; margin-left: 6px; background: none; border: 0; color: var(--dim); font: 600 11px var(--mono); letter-spacing: .1em; cursor: pointer; padding: 0; }
+  .msg .copy { display: none; margin-left: 6px; background: none; border: 0; color: var(--dim); font: 600 11px var(--mono); letter-spacing: .02em; cursor: pointer; padding: 0; }
   .msg:hover .copy { display: inline; }
   .empty { color: var(--dim); margin: auto 0 4px; }
   .act { margin: 0; font-size: 11px; color: var(--dim); font-family: ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -61,7 +61,7 @@
   .side { width: 104px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
   #big { width: 104px; height: 60px; margin-top: 14px; }
   #eq { width: 96px; height: 14px; margin-top: 2px; opacity: .9; }
-  .word { font: 600 11px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
+  .word { font: 600 11px/1 var(--mono); letter-spacing: .04em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
   body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
   body.offline .word { color: #ff5b5b; }
   .corner { position: absolute; top: 0; left: -4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .15s; }
@@ -80,12 +80,12 @@
 </head>
 <body data-state="idle" class="offline">
 <div class="shell" id="shell">
-  <div class="drop-veil">DROP TO ATTACH</div>
+  <div class="drop-veil">Drop to attach</div>
   <div class="panel">
     <div class="chat">
       <div class="log" id="log"><p class="empty">Say "Jarvis", or type.</p></div>
       <div class="chips" id="chips"></div>
-      <div class="ask" id="ask"><span id="ask-t"></span><button id="yes">ALLOW</button><button id="no">DENY</button></div>
+      <div class="ask" id="ask"><span id="ask-t"></span><button id="yes">Allow</button><button id="no">Deny</button></div>
       <form id="say" autocomplete="off">
         <input id="text" placeholder="Ask Jarvis" aria-label="Message">
         <button class="ic" type="button" id="talk" title="Hold to talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
@@ -96,7 +96,7 @@
       <div class="bat" id="bat" hidden title="Battery"><svg viewBox="0 0 22 10"><rect class="shell-b" x=".6" y=".6" width="17.4" height="8.8" rx="2.2"/><rect class="fill" id="batfill" x="2" y="2" width="14.6" height="6" rx="1"/><rect class="fill" x="19" y="3.4" width="2" height="3.2" rx=".8"/></svg><span id="batp">--</span><span id="batbolt" hidden>⚡</span></div>
       <canvas id="big" aria-hidden="true"></canvas>
       <canvas id="eq" width="192" height="28" aria-hidden="true"></canvas>
-      <div class="word" id="word">JARVIS</div>
+      <div class="word" id="word">Jarvis</div>
       <div class="corner">
         <button class="ic" id="mic" title="Microphone on / off" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16" style="display:none"/></svg></button>
         <button class="ic" id="stop" title="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
