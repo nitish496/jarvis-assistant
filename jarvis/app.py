@@ -71,6 +71,13 @@ class JarvisApp:
         from jarvis import config
         from jarvis.core import hub
 
+        from jarvis import jobs
+        try:
+            if jobs.recover():
+                log.info("jobs: marked unfinished jobs from before the restart as interrupted")
+        except Exception as e:
+            log.warning("jobs: could not recover: %r", e)
+
         try:
             from jarvis.server import start_server
             self.runner = await start_server()

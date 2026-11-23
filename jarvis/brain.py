@@ -502,6 +502,16 @@ class Brain:
         if hub.has_pending_permission and n in _YES | _NO:
             hub.resolve_permission(None, n in _YES)
             return True
+        if re.fullmatch(r"(stop|halt|kill) (everything|all( jobs| tasks| agents)?)( now)?|emergency stop", n):
+            from jarvis import jobs
+            count = jobs.stop_all()
+            await self._reply_short(f"Everything is stopped, sir. I ended {count} job{'s' if count != 1 else ''}.")
+            return True
+        if re.fullmatch(r"resume (everything|all)|start (everything|all) again", n):
+            from jarvis import jobs
+            jobs.resume_all()
+            await self._reply_short("I can work again, sir.")
+            return True
         if re.search(r"\b(song|songs|music|video|audio|sound|playing|track)\b", n) and \
                 re.search(r"\b(stop|pause|quiet|silence|mute|turn off|shut up)\b", n) and \
                 not re.search(r"\b(play|plays|put on|queue|listen|start)\b", n):

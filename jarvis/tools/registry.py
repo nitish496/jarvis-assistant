@@ -122,6 +122,16 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         actionlog.log(name, inp, 0, "unknown", "no such tool")
         return False, f"Unknown tool: {name}"
     summary = t.describe(inp)
+    from jarvis import jobs
+    job = jobs.current_job()
+    if job:
+        try:
+            jobs.check_step(job)
+        except jobs.JobStopped as e:
+            return False, str(e)
+        if name in ALWAYS_ASK or await asyncio.to_thread(t.must_ask, inp):
+            jobs.request_approval(job, name, inp, summary)
+            return False, "That step needs your OK. I have asked you, and the job is waiting."
     again = _repeated(name, inp)
     if again:
         actionlog.log(name, inp, t.level, "blocked", again)

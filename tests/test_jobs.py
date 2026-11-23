@@ -1,0 +1,164 @@
+"""Agent jobs: storage, budgets, the kill switch, approvals and restart recovery."""
+import pytest
+
+from jarvis import jobs
+
+
+@pytest.fixture(autouse=True)
+def _own_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "JOBS_FILE", tmp_path / "jobs.json")
+    jobs.resume_all()
+    yield
+    jobs.resume_all()
+
+
+def test_job_is_saved_and_listed():
+    j = jobs.create("summarise my inbox")
+    assert jobs.get_job(j["id"])["goal"] == "summarise my inbox"
+    assert [x["id"] for x in jobs.list_jobs(jobs.RUNNING)] == [j["id"]]
+
+
+def test_empty_goal_is_refused():
+    with pytest.raises(ValueError):
+        jobs.create("   ")
+
+
+def test_step_budget_stops_the_job():
+    j = jobs.create("loop", max_steps=2)
+    jobs.check_step(j["id"])
+    jobs.check_step(j["id"])
+    with pytest.raises(jobs.JobStopped):
+        jobs.check_step(j["id"])
+    assert jobs.get_job(j["id"])["status"] == jobs.FAILED
+
+
+def test_time_budget_stops_the_job(monkeypatch):
+    j = jobs.create("slow", max_seconds=5)
+    monkeypatch.setattr(jobs.time, "time", lambda: jobs.get_job(j["id"])["started_at"] + 60)
+    with pytest.raises(jobs.JobStopped):
+        jobs.check_step(j["id"])
+    assert jobs.get_job(j["id"])["status"] == jobs.FAILED
+
+
+def test_kill_switch_stops_running_jobs_and_refuses_new_steps():
+    a, b = jobs.create("one"), jobs.create("two")
+    assert jobs.stop_all() == 2
+    assert jobs.get_job(a["id"])["status"] == jobs.STOPPED
+    with pytest.raises(jobs.JobStopped):
+        jobs.check_step(b["id"])
+    jobs.resume_all()
+    c = jobs.create("three")
+    jobs.check_step(c["id"])                      # runs again after resume
+    assert jobs.get_job(c["id"])["steps"] == 1
+
+
+def test_finished_job_is_not_reopened():
+    j = jobs.create("done soon")
+    jobs.finish(j["id"], jobs.DONE, "Summary sent.")
+    jobs.finish(j["id"], jobs.FAILED, "late error")
+    got = jobs.get_job(j["id"])
+    assert got["status"] == jobs.DONE and got["log"][-1]["text"] == "Summary sent."
+
+
+def test_risky_step_waits_for_approval_then_resumes():
+    j = jobs.create("send the reply")
+    aid = jobs.request_approval(j["id"], "send_message", {"to": "Sam"}, "sends a message")
+    assert jobs.get_job(j["id"])["status"] == jobs.WAITING
+    with pytest.raises(jobs.JobStopped):
+        jobs.check_step(j["id"])                  # no steps while it waits
+    jobs.answer_approval(j["id"], aid, allow=True)
+    got = jobs.get_job(j["id"])
+    assert got["status"] == jobs.RUNNING and got["approvals"][0]["state"] == "allowed"
+
+
+def test_refused_approval_keeps_the_record():
+    j = jobs.create("risky")
+    aid = jobs.request_approval(j["id"], "press_keys", {"keys": "cmd+q"})
+    jobs.answer_approval(j["id"], aid, allow=False)
+    got = jobs.get_job(j["id"])
+    assert got["approvals"][0]["state"] == "refused" and got["status"] == jobs.RUNNING
+
+
+def test_restart_marks_unfinished_jobs_interrupted():
+    j = jobs.create("long task")
+    f = jobs.create("finished task")
+    jobs.finish(f["id"], jobs.DONE)
+    assert jobs.recover() == 1
+    assert jobs.get_job(j["id"])["status"] == jobs.INTERRUPTED
+    assert jobs.get_job(f["id"])["status"] == jobs.DONE
+
+
+def test_registry_gate_counts_steps_and_queues_risky_ones(monkeypatch):
+    import asyncio
+
+    from jarvis.tools import registry
+    calls = []
+
+    async def handler(**kw):
+        calls.append(kw)
+        return "did it"
+    t = registry.Tool("job_test_safe", "x", registry.schema({}, []), "Apps", 2, handler, lambda i: "safe")
+    monkeypatch.setitem(registry.REGISTRY, "job_test_safe", t)
+    j = jobs.create("do safe things", max_steps=5)
+    tok = jobs.set_current(j["id"])
+    try:
+        ok, out = asyncio.run(registry._execute("job_test_safe", {}))
+    finally:
+        jobs.reset_current(tok)
+    assert ok and out == "did it" and calls and jobs.get_job(j["id"])["steps"] == 1
+
+
+def test_registry_gate_stops_after_kill_switch(monkeypatch):
+    import asyncio
+
+    from jarvis.tools import registry
+
+    async def handler(**kw):
+        return "did it"
+    monkeypatch.setitem(registry.REGISTRY, "job_test_kill", registry.Tool(
+        "job_test_kill", "x", registry.schema({}, []), "Apps", 2, handler, lambda i: "k"))
+    j = jobs.create("stopped soon")
+    jobs.stop_all()
+    tok = jobs.set_current(j["id"])
+    try:
+        ok, out = asyncio.run(registry._execute("job_test_kill", {}))
+    finally:
+        jobs.reset_current(tok)
+    assert not ok and "stopped" in out.lower()
+
+
+def test_registry_gate_queues_a_risky_step_for_approval(monkeypatch):
+    import asyncio
+
+    from jarvis.tools import registry
+    ran = []
+
+    async def handler(**kw):
+        ran.append(1)
+        return "sent"
+    monkeypatch.setitem(registry.REGISTRY, "job_test_risky", registry.Tool(
+        "job_test_risky", "x", registry.schema({}, []), "Apps", 3, handler, lambda i: "risky", ask=lambda i: True))
+    j = jobs.create("send it")
+    tok = jobs.set_current(j["id"])
+    try:
+        ok, out = asyncio.run(registry._execute("job_test_risky", {}))
+    finally:
+        jobs.reset_current(tok)
+    got = jobs.get_job(j["id"])
+    assert not ok and not ran and got["status"] == jobs.WAITING and got["approvals"][0]["tool"] == "job_test_risky"
+
+
+def test_stop_everything_phrase_is_fast_and_resumable(monkeypatch):
+    import asyncio
+
+    from jarvis import brain as B
+    spoken = []
+    h = B.BrainHost.__new__(B.BrainHost)
+
+    async def reply(text):
+        spoken.append(text)
+    h._reply_short = reply
+    j = jobs.create("long job")
+    assert asyncio.run(B.Brain._fast_path(h, "stop everything")) is True
+    assert jobs.get_job(j["id"])["status"] == jobs.STOPPED and "Everything is stopped" in spoken[-1]
+    assert asyncio.run(B.Brain._fast_path(h, "resume everything")) is True and not jobs.is_stopped()
