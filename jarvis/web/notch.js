@@ -47,6 +47,12 @@
     };
     ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
   }
+  function showStatus(st) {
+    const b = $("statusline"); if (!b || !st) return;
+    b.hidden = !st.headline; b.textContent = st.headline || "";
+    b.title = "Open the Jobs tab";
+    b.onclick = () => native({ dashboard: true, tab: "jobs" });
+  }
   function handle(ev) {
     switch (ev.type) {
       case "snapshot":
@@ -57,8 +63,10 @@
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         if (ev.stats) setBattery({ ...ev.stats, __server: true });
         micAsleep = !!ev.mic_sleeping; setMicOff(!!ev.listening_paused);
+        if (ev.status) showStatus(ev.status);
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
+      case "status": showStatus(ev.status); break;
       case "accent": window.JarvisAccent.apply(ev.hex, cores); break;
       case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; netOn = ev.online !== false; focusOn = !!ev.focus; setState(shown); break;
       case "net": netOn = !!ev.online; setState(shown); break;

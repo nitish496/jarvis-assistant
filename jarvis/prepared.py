@@ -49,6 +49,8 @@ def _publish() -> None:
         hub.emit_threadsafe("prepared", items=open_items())
     except Exception:
         pass
+    from jarvis import status
+    status.publish()
 
 
 def open_items() -> list[dict]:

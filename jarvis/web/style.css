@@ -286,3 +286,9 @@ h2 { margin: 0 0 11px; font: 400 11px/1 var(--mono); letter-spacing: .28em; colo
 
 /* Tab labels stay on one line (the counts used to wrap) */
 .tab { white-space: nowrap; }
+
+/* Status line: the one answer to "what is Jarvis doing for me" (also on the notch) */
+.statusline { background: none; border: 0; padding: 0; font: 11px var(--mono); color: var(--acc); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+.statusline:hover { text-decoration: underline; }
+.statusline[hidden] { display: none; }
+.bar-status { margin-left: 8px; }

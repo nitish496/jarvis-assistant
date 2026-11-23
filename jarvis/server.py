@@ -209,7 +209,7 @@ def _make_app() -> web.Application:
         await ws.prepare(request)
         loop = asyncio.get_running_loop()
         from jarvis import theme
-        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "prepared": _list_prepared(), "accent": theme.current(),
+        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "prepared": _list_prepared(), "status": _status(), "accent": theme.current(),
                 "stats": st.last_stats or await loop.run_in_executor(None, _get_stats)}
         await _send(ws, snap)
         st.clients.add(ws)
@@ -431,6 +431,11 @@ def _make_app() -> web.Application:
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name:.+}", static)
     return app
+
+
+def _status() -> dict:
+    from jarvis import status
+    return status.summary()
 
 
 def _list_prepared() -> list:

@@ -74,6 +74,8 @@ def _publish(jobs: list[dict]) -> None:
         hub.emit_threadsafe("jobs", jobs=jobs[-30:])
     except Exception:
         pass
+    from jarvis import status
+    status.publish()
 
 
 def _now() -> str:

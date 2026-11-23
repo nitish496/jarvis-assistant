@@ -34,6 +34,13 @@
     };
     ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
   }
+  function showStatus(st) {
+    const b = document.getElementById("statusline"); if (!b || !st) return;
+    b.hidden = !st.headline; b.textContent = st.headline || "";
+  }
+  const statusBtn = document.getElementById("statusline");
+  if (statusBtn) statusBtn.onclick = () => document.querySelector('.tab[data-tab="jobs"]').click();
+  if (location.hash === "#jobs") setTimeout(() => document.querySelector('.tab[data-tab="jobs"]').click(), 300);
   function handle(ev) {
     switch (ev.type) {
       case "snapshot":
@@ -47,6 +54,7 @@
         setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {}); setEars(ev.ears || "en");
         setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
         if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []);
+        if (ev.status) showStatus(ev.status);
         if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.prepared || []);
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         setState(ev.state || "idle", ev.detail || "");
@@ -60,6 +68,7 @@
         showAsk(); break;
       case "tasks": setTasks(ev.tasks || []); break;
       case "jobs": if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []); break;
+      case "status": showStatus(ev.status); break;
       case "prepared": if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.items || []); break;
       case "briefing": showBriefing(ev.rows || []); break;
       case "capabilities": setCaps(ev.groups || {}); break;

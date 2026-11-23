@@ -232,7 +232,8 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
         if d["close"] as? Bool == true { typing = false; hovering = false; setOpen(false) }
         if d["dashboard"] as? Bool == true {
-            NSWorkspace.shared.open(URL(string: "http://127.0.0.1:\(PORT)/")!)
+            let tab = d["tab"] as? String ?? ""
+            NSWorkspace.shared.open(URL(string: "http://127.0.0.1:\(PORT)/" + (tab.isEmpty ? "" : "#\(tab)"))!)
         }
     }
 
