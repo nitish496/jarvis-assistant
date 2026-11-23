@@ -209,7 +209,7 @@ def _make_app() -> web.Application:
         await ws.prepare(request)
         loop = asyncio.get_running_loop()
         from jarvis import theme
-        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "accent": theme.current(),
+        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "accent": theme.current(),
                 "stats": st.last_stats or await loop.run_in_executor(None, _get_stats)}
         await _send(ws, snap)
         st.clients.add(ws)
@@ -433,8 +433,30 @@ def _make_app() -> web.Application:
     return app
 
 
+def _list_jobs() -> list:
+    from jarvis import jobs
+    return jobs.list_jobs()[-30:]
+
+
 def _handle(d: dict) -> None:
     t = d.get("type")
+    if t == "job_start":
+        from jarvis import agents
+        goal = str(d.get("goal", "")).strip()
+        if goal:
+            try:
+                agents.start(goal)
+            except RuntimeError as e:
+                hub.activity(str(e), "warn")
+        return
+    if t == "job_answer":
+        from jarvis import jobs
+        jobs.answer_approval(str(d.get("job", "")), str(d.get("approval", "")), bool(d.get("allow")))
+        return
+    if t == "job_stop":
+        from jarvis import agents
+        agents.stop(str(d.get("job", "")))
+        return
     if t == "command":
         text = str(d.get("text", "")).strip()
         files = [str(p) for p in (d.get("attachments") or []) if os.path.exists(os.path.expanduser(str(p)))][:20]

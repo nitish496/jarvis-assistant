@@ -62,6 +62,18 @@ def _save(jobs: list[dict]) -> None:
     tmp = JOBS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(jobs, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(JOBS_FILE)
+    _publish(jobs)
+
+
+def _publish(jobs: list[dict]) -> None:
+    """Tell the dashboard the jobs changed. Never raises: a display problem must not stop a job."""
+    try:
+        from jarvis.core import hub
+        if hub.loop is None or hub.loop.is_closed():
+            return
+        hub.emit_threadsafe("jobs", jobs=jobs[-30:])
+    except Exception:
+        pass
 
 
 def _now() -> str:
@@ -212,3 +224,16 @@ def answer_approval(job_id: str, aid: str, allow: bool) -> Optional[dict]:
                 if j["status"] == WAITING and not any(x["state"] == "pending" for x in j["approvals"]):
                     j["status"] = RUNNING
     return _update(job_id, fn)
+
+
+def stop_one(job_id: str) -> bool:
+    """Stop one job (the user pressed Stop on it). Returns False if it was not running."""
+    with _lock:
+        jobs = _load()
+        job = _find(jobs, job_id)
+        if job is None or job["status"] in FINISHED:
+            return False
+        job["status"], job["ended"] = STOPPED, _now()
+        job["log"].append({"at": _now(), "text": "Stopped by you."})
+        _save(jobs)
+    return True

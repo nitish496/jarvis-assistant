@@ -127,25 +127,102 @@ def test_registry_gate_stops_after_kill_switch(monkeypatch):
     assert not ok and "stopped" in out.lower()
 
 
-def test_registry_gate_queues_a_risky_step_for_approval(monkeypatch):
-    import asyncio
-
-    from jarvis.tools import registry
-    ran = []
-
+def _risky_tool(registry, monkeypatch, ran):
     async def handler(**kw):
         ran.append(1)
         return "sent"
     monkeypatch.setitem(registry.REGISTRY, "job_test_risky", registry.Tool(
         "job_test_risky", "x", registry.schema({}, []), "Apps", 3, handler, lambda i: "risky", ask=lambda i: True))
+
+
+def test_risky_step_waits_for_the_users_answer(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+    from jarvis.tools import registry
+    ran, asked = [], []
+
+    async def refuse(job_id, tool, args, summary):
+        asked.append(tool)
+        return False
+    monkeypatch.setattr(agents, "await_approval", refuse)
+    _risky_tool(registry, monkeypatch, ran)
     j = jobs.create("send it")
     tok = jobs.set_current(j["id"])
     try:
         ok, out = asyncio.run(registry._execute("job_test_risky", {}))
     finally:
         jobs.reset_current(tok)
-    got = jobs.get_job(j["id"])
-    assert not ok and not ran and got["status"] == jobs.WAITING and got["approvals"][0]["tool"] == "job_test_risky"
+    assert not ok and not ran and asked == ["job_test_risky"] and "did not allow" in out
+
+
+def test_allowed_risky_step_runs_once_without_a_second_question(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+    from jarvis.tools import registry
+    ran = []
+
+    async def allow(job_id, tool, args, summary):
+        return True
+    monkeypatch.setattr(agents, "await_approval", allow)
+    _risky_tool(registry, monkeypatch, ran)
+    j = jobs.create("send it")
+    tok = jobs.set_current(j["id"])
+    try:
+        ok, out = asyncio.run(registry._execute("job_test_risky", {}))
+    finally:
+        jobs.reset_current(tok)
+    assert ok and ran == [1] and out == "sent"
+
+
+def test_background_job_runs_its_goal_and_reports(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+
+    class Agent:
+        _parts = []
+
+        async def _chat(self, goal):
+            self._parts = [f"Done: {goal}."]
+            jobs.check_step(jobs.current_job())
+
+    monkeypatch.setattr(agents, "_spawn_brain", lambda: Agent())
+    monkeypatch.setattr(agents, "_announce", lambda text: None)
+
+    async def go():
+        j = agents.start("tidy the notes")
+        await agents._tasks[j["id"]]
+        return j["id"]
+    jid = asyncio.run(go())
+    got = jobs.get_job(jid)
+    assert got["status"] == jobs.DONE and got["steps"] == 1 and "Done: tidy the notes." in got["log"][-1]["text"]
+
+
+def test_stop_cancels_a_running_job(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+
+    class Slow:
+        _parts = []
+
+        async def _chat(self, goal):
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr(agents, "_spawn_brain", lambda: Slow())
+    monkeypatch.setattr(agents, "_announce", lambda text: None)
+
+    async def go():
+        j = agents.start("long one")
+        await asyncio.sleep(0.05)
+        agents.stop(j["id"])
+        await asyncio.sleep(0.05)
+        return j["id"]
+    jid = asyncio.run(go())
+    assert jobs.get_job(jid)["status"] == jobs.STOPPED
+
 
 
 def test_stop_everything_phrase_is_fast_and_resumable(monkeypatch):
@@ -162,3 +239,27 @@ def test_stop_everything_phrase_is_fast_and_resumable(monkeypatch):
     assert asyncio.run(B.Brain._fast_path(h, "stop everything")) is True
     assert jobs.get_job(j["id"])["status"] == jobs.STOPPED and "Everything is stopped" in spoken[-1]
     assert asyncio.run(B.Brain._fast_path(h, "resume everything")) is True and not jobs.is_stopped()
+
+
+def test_voice_starts_a_job_and_yes_answers_its_approval(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+    from jarvis import brain as B
+    started, spoken = [], []
+    monkeypatch.setattr(agents, "start", lambda goal, **kw: started.append(goal) or {"goal": goal, "id": "x"})
+
+    class H:
+        async def _reply(self, text):
+            spoken.append(text)
+        _reply_short = _reply
+
+    h = H()
+    assert asyncio.run(B.Brain._fast_path(h, "start a background job to find my exam dates")) is True
+    assert started == ["find my exam dates"]
+
+    j = jobs.create("send the reply")
+    aid = jobs.request_approval(j["id"], "send_message", {}, "send a message")
+    assert asyncio.run(B.Brain._fast_path(h, "yes")) is True
+    got = jobs.get_job(j["id"])
+    assert got["approvals"][0]["state"] == "allowed" and got["status"] == jobs.RUNNING

@@ -502,6 +502,33 @@ class Brain:
         if hub.has_pending_permission and n in _YES | _NO:
             hub.resolve_permission(None, n in _YES)
             return True
+        if n in _YES | _NO:
+            from jarvis import jobs
+            waiting = [j for j in jobs.list_jobs(jobs.WAITING) if any(a["state"] == "pending" for a in j["approvals"])]
+            if waiting:
+                j = waiting[-1]
+                a = next(x for x in j["approvals"] if x["state"] == "pending")
+                jobs.answer_approval(j["id"], a["id"], n in _YES)
+                await self._reply_short("Allowed, sir." if n in _YES else "Refused, sir. The job will go around that step.")
+                return True
+        mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
+                        r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
+        if mjob:
+            from jarvis import agents
+            try:
+                job = agents.start(mjob.group(1).strip())
+                await self._reply_short(f"Started a background job, sir: {job['goal'][:90]}. I will tell you when it is done.")
+            except RuntimeError as e:
+                await self._reply_short(str(e))
+            return True
+        if re.fullmatch(r"(what are|what's|show|list|how are) (my |the |your )?(jobs|agents|background jobs|background tasks)( doing| running)?", n):
+            from jarvis import jobs
+            live = jobs.list_jobs(jobs.RUNNING) + jobs.list_jobs(jobs.WAITING)
+            if not live:
+                await self._reply_short("No jobs are running, sir.")
+            else:
+                await self._reply_short(f"{len(live)} job{'s' if len(live) != 1 else ''} running: " + "; ".join(j['goal'][:60] for j in live[:4]) + ".")
+            return True
         if re.fullmatch(r"(stop|halt|kill) (everything|all( jobs| tasks| agents)?)( now)?|emergency stop", n):
             from jarvis import jobs
             count = jobs.stop_all()

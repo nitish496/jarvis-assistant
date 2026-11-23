@@ -124,14 +124,17 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
     summary = t.describe(inp)
     from jarvis import jobs
     job = jobs.current_job()
+    job_ok = False
     if job:
         try:
             jobs.check_step(job)
         except jobs.JobStopped as e:
             return False, str(e)
         if name in ALWAYS_ASK or await asyncio.to_thread(t.must_ask, inp):
-            jobs.request_approval(job, name, inp, summary)
-            return False, "That step needs your OK. I have asked you, and the job is waiting."
+            from jarvis import agents
+            if not await agents.await_approval(job, name, inp, summary):
+                return False, "The user did not allow that step, so it was skipped. Carry on without it."
+            job_ok = True                                  # allowed by the user for this job: no second question
     again = _repeated(name, inp)
     if again:
         actionlog.log(name, inp, t.level, "blocked", again)
@@ -141,7 +144,7 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         actionlog.log(name, inp, t.level, "off", OFF_MESSAGE)
         hub.activity(f"{t.group} is off: skipped {summary}", "warn", t.level)
         return False, OFF_MESSAGE
-    asks = await asyncio.to_thread(t.must_ask, inp) or name in ALWAYS_ASK
+    asks = (await asyncio.to_thread(t.must_ask, inp) or name in ALWAYS_ASK) and not job_ok
     level = t.level if (asks or t.level < 3) else 2
     from jarvis import approvals
     if asks and name not in ALWAYS_ASK and t.level == 3 and not name.startswith("phone_") and approvals.can_skip(name):

@@ -24,6 +24,7 @@
 
   // ---------------------------------------------------------------- link
   const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  window.JarvisSend = send;
   function connect() {
     ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onopen = () => { retry = 500; $("link").classList.add("on"); $("link").lastElementChild.textContent = "LINKED"; };
@@ -43,6 +44,7 @@
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Nothing said yet. Type below, or just talk.</p>';
         setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {}); setEars(ev.ears || "en");
         setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
+        if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []);
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         setState(ev.state || "idle", ev.detail || "");
         break;
@@ -54,6 +56,7 @@
         if (ev.status === "pending") asks.set(ev.id, ev); else asks.delete(ev.id);
         showAsk(); break;
       case "tasks": setTasks(ev.tasks || []); break;
+      case "jobs": if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []); break;
       case "briefing": showBriefing(ev.rows || []); break;
       case "capabilities": setCaps(ev.groups || {}); break;
       case "provider": setBrain(ev); break;
@@ -255,6 +258,7 @@
     document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
     $("pane-chat").hidden = t.dataset.tab !== "chat"; $("pane-tasks").hidden = t.dataset.tab !== "tasks";
     $("pane-memory").hidden = t.dataset.tab !== "memory";
+    $("pane-jobs").hidden = t.dataset.tab !== "jobs";
     if (window.JarvisMemory) window.JarvisMemory.show(t.dataset.tab === "memory");
   }));
   let held = false;

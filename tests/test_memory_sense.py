@@ -93,3 +93,12 @@ def test_memory_tab_is_wired_into_the_page():
     assert 'data-tab="memory"' in page and 'id="pane-memory"' in page and 'src="memory.js"' in page
     assert "JarvisMemory" in (web / "app.js").read_text()
     assert "getElementById(\"memcanvas\")" in (web / "memory.js").read_text() or "memcanvas" in (web / "memory.js").read_text()
+
+
+def test_memory_graph_controls_are_in_the_page():
+    from pathlib import Path
+    web = Path(__file__).resolve().parent.parent / "jarvis" / "web"
+    page, js = (web / "index.html").read_text(), (web / "memory.js").read_text()
+    assert 'id="memSearch"' in page and 'id="memLegend"' in page and 'id="memInfo"' in page
+    for needle in ("wheel", "neighbourhood", "/api/memory-graph", "JarvisMemory"):
+        assert needle in js, needle
