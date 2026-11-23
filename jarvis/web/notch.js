@@ -73,6 +73,17 @@
       case "listening": setMicOff(!!ev.paused); break;
       case "mic_sleep": micAsleep = !!ev.sleeping; setState(shown); break;
       case "stop": cores.forEach((c) => c.push(0, "voice")); levels.fill(0); drawEq(); break;
+      case "activity": {                                    // what Jarvis is doing: opening, drafting, checking
+        const log = $("log");
+        if (log.querySelector(".empty")) log.innerHTML = "";
+        const p = document.createElement("p");
+        p.className = "act " + (ev.kind || "info");
+        p.textContent = "› " + (ev.text || "");
+        log.appendChild(p);
+        while (log.querySelectorAll(".act").length > 6) log.querySelector(".act").remove();
+        log.scrollTop = log.scrollHeight;
+        break;
+      }
     }
   }
 

@@ -55,6 +55,7 @@ def test_last_server_explains_instead_of_failing_over(monkeypatch):
 
 
 def test_chain_uses_only_servers_with_keys(monkeypatch):
+    monkeypatch.delenv("JARVIS_CHAIN", raising=False)      # the user's saved server order must not change this test
     for k in ("GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "NVIDIA_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "x")
@@ -301,7 +302,7 @@ def test_university_inbox_feed(monkeypatch):
     assert rows[1]["score"] < 2                       # a job site in the university inbox is not pressing
     assert rows[2]["score"] < 2                       # university mail, but months old
     text = mail.attention_text(rows)
-    assert "Needing attention: 1. From the university: 1." in text and "Also in the university inbox" in text
+    assert "Needing attention: 1. From the university: 1." in text and "not important" in text and "Internshala" not in text
 
 
 def test_mail_app_inbox_read_in_bulk(monkeypatch):

@@ -84,6 +84,7 @@
       </form>
     </section>
     <section class="panel grow pane" id="pane-jobs" hidden>
+      <ul id="preparedlist" class="joblist"></ul>
       <ul id="joblist" class="joblist"><li class="empty">No jobs yet. Start one below, or say "start a job to ..."</li></ul>
       <form id="jobform" class="entry" autocomplete="off">
         <span class="prompt">+</span>
@@ -94,6 +95,8 @@
     <section class="panel grow pane mem-pane" id="pane-memory" hidden>
       <div class="mem-top">
         <input id="memSearch" type="search" placeholder="Search your memory" aria-label="Search memory">
+        <button type="button" class="btn" id="memMode" title="Flatten the picture">2D</button>
+        <button type="button" class="btn" id="memReset" title="Back to the normal view (or double-click the empty graph)">RESET VIEW</button>
         <div class="mem-legend" id="memLegend"></div>
       </div>
       <canvas id="memcanvas" aria-label="Memory graph"></canvas>

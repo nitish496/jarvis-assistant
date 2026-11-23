@@ -135,6 +135,8 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
             if not await agents.await_approval(job, name, inp, summary):
                 return False, "The user did not allow that step, so it was skipped. Carry on without it."
             job_ok = True                                  # allowed by the user for this job: no second question
+    if job:
+        jobs.log(job, f"Doing: {summary}")
     again = _repeated(name, inp)
     if again:
         actionlog.log(name, inp, t.level, "blocked", again)
@@ -165,14 +167,20 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         raise
     except ToolError as e:
         actionlog.log(name, inp, level, "error", str(e))
+        if job:
+            jobs.log(job, f"Could not: {summary}. {str(e)[:140]}")
         hub.activity(f"Could not: {summary}", "warn", level)
         return False, str(e)
     except Exception as e:  # noqa: BLE001
         msg = f"{type(e).__name__}: {e}"
         actionlog.log(name, inp, level, "error", msg)
+        if job:
+            jobs.log(job, f"Failed: {summary}. {msg[:140]}")
         hub.activity(f"Failed: {summary}", "error", level)
         return False, f"Error: {msg}"
     actionlog.log(name, inp, level, "ok", result)
+    if job:
+        jobs.log(job, f"Done: {summary}. {result[:140]}")
     hub.activity(summary, "tool", level)
     return True, result[:MAX_RESULT]
 

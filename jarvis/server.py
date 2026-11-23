@@ -209,7 +209,7 @@ def _make_app() -> web.Application:
         await ws.prepare(request)
         loop = asyncio.get_running_loop()
         from jarvis import theme
-        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "accent": theme.current(),
+        snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "prepared": _list_prepared(), "accent": theme.current(),
                 "stats": st.last_stats or await loop.run_in_executor(None, _get_stats)}
         await _send(ws, snap)
         st.clients.add(ws)
@@ -433,6 +433,11 @@ def _make_app() -> web.Application:
     return app
 
 
+def _list_prepared() -> list:
+    from jarvis import prepared
+    return prepared.open_items()
+
+
 def _list_jobs() -> list:
     from jarvis import jobs
     return jobs.list_jobs()[-30:]
@@ -452,6 +457,14 @@ def _handle(d: dict) -> None:
     if t == "job_answer":
         from jarvis import jobs
         jobs.answer_approval(str(d.get("job", "")), str(d.get("approval", "")), bool(d.get("allow")))
+        return
+    if t == "prepared_answer":
+        from jarvis import prepared
+        item = str(d.get("id", ""))
+        if d.get("allow"):
+            asyncio.ensure_future(prepared.approve(item))
+        else:
+            prepared.dismiss(item)
         return
     if t == "job_stop":
         from jarvis import agents

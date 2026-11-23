@@ -19,10 +19,28 @@ NOTE = ("\n\nYou are a background agent working on one job for the user. Work on
         "found, in plain sentences. If a step is refused, go around it or say what you could not do.")
 
 
-def _spawn_brain():
+async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = False, on_brain=None) -> str:
+    """Run one silent sub-agent on the first server that answers: the one in use first, then the other working
+    cloud servers in order. A server that fails is skipped. If every server fails this raises, so the caller marks
+    the work as failed instead of reporting an error as a result."""
+    from jarvis import config
     if hub.spawn_agent is None:
         raise RuntimeError("Background agents are not available right now.")
-    return hub.spawn_agent(NOTE)
+    last: Exception | None = None
+    for name in [None] + [n for n in config.cloud_chain() if n != "local"]:
+        try:
+            b = hub.spawn_agent(NOTE + note) if name is None else hub.spawn_agent(NOTE + note, name)
+            b._talk_only = talk_only
+            if on_brain:
+                on_brain(b)
+            await asyncio.wait_for(b._chat(goal), seconds)
+            return " ".join(p.strip() for p in b._parts if p.strip())
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            raise                                  # out of time or stopped: not a server problem
+        except Exception as e:  # noqa: BLE001
+            last = e
+            hub.activity(f"{name or 'server'} could not do the job ({type(e).__name__}); trying the next one", "warn")
+    raise RuntimeError(f"no server could do the job: {str(last)[:160]}")
 
 
 async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bool:
@@ -45,17 +63,31 @@ async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bo
     return False
 
 
+async def _watch(job_id: str, holder: dict) -> None:
+    """Every two seconds, copy what the agent is writing into the job, so you can see what it is thinking."""
+    last = ""
+    while True:
+        await asyncio.sleep(2)
+        b = holder.get("b")
+        text = " ".join(p.strip() for p in (getattr(b, "_parts", None) or []) if p.strip()) if b else ""
+        if text and text != last:
+            last = text
+            jobs.set_live(job_id, text)
+
+
 async def _run(job_id: str, goal: str) -> None:
     max_s = (jobs.get_job(job_id) or {}).get("max_seconds", jobs.DEFAULT_MAX_SECONDS)
-    b = _spawn_brain()
     token = jobs.set_current(job_id)
+    holder: dict = {}
+    watcher = asyncio.ensure_future(_watch(job_id, holder))
     try:
-        await asyncio.wait_for(b._chat(goal), max_s + 30)
-        report = " ".join(p.strip() for p in b._parts if p.strip())
+        report = await run_on_any("", goal, max_s + 30, on_brain=lambda b: holder.__setitem__("b", b))
         j = jobs.get_job(job_id)
         if j and j["status"] == jobs.RUNNING:
             jobs.finish(job_id, jobs.DONE, "Report: " + (report or "(no report)")[:1500])
             _announce(f"Sir, a job is finished: {goal[:80]}.")
+            from jarvis import standing
+            standing.report_to_queue(job_id)
     except asyncio.TimeoutError:
         jobs.finish(job_id, jobs.FAILED, "Stopped: ran out of time.")
         _announce(f"Sir, a job ran out of time: {goal[:80]}.")
@@ -66,6 +98,8 @@ async def _run(job_id: str, goal: str) -> None:
         jobs.finish(job_id, jobs.FAILED, f"Failed: {type(e).__name__}: {str(e)[:160]}")
         _announce(f"Sir, a job failed: {goal[:80]}.")
     finally:
+        watcher.cancel()
+        jobs.set_live(job_id, "")
         jobs.reset_current(token)
         _tasks.pop(job_id, None)
 

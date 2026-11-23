@@ -213,7 +213,9 @@ class JarvisApp:
         if not self.args.no_brief:
             self._brief_job = asyncio.create_task(self._morning_brief(hub))
         from jarvis import mailwatch
-        self._mailwatch = asyncio.create_task(mailwatch.run(hub))      # new mail that needs him is spoken
+        self._mailwatch = asyncio.create_task(mailwatch.run(hub))
+        from jarvis import standing
+        self._standing = asyncio.create_task(standing.loop(hub))      # new mail that needs him is spoken
         self._start_notch()
         from jarvis import chatlog
         try:

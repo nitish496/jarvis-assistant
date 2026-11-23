@@ -237,3 +237,10 @@ def stop_one(job_id: str) -> bool:
         job["log"].append({"at": _now(), "text": "Stopped by you."})
         _save(jobs)
     return True
+
+
+def set_live(job_id: str, text: str) -> None:
+    """What the job is saying right now (its latest thinking). Not logged: it changes as the job writes."""
+    def fn(j):
+        j["live"] = " ".join(str(text).split())[-500:]
+    _update(job_id, fn)

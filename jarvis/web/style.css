@@ -261,3 +261,15 @@ h2 { margin: 0 0 10px; font: 400 10px/1 var(--mono); letter-spacing: .28em; colo
 .mem-info .dim { color: var(--dim); }
 
 .mem-pane[hidden] { display: none; }
+
+/* Jobs: what a job is thinking and doing */
+.job-live { font: 12px var(--mono); color: var(--ink); background: rgba(87, 207, 255, .07); border-left: 2px solid var(--acc);
+  padding: 5px 7px; margin: 5px 0; border-radius: 4px; white-space: pre-wrap; max-height: 7em; overflow: hidden; }
+.job-live b { color: var(--acc); font-weight: 600; margin-right: 4px; }
+.job-log { margin-top: 4px; font: 11px var(--mono); color: var(--dim); }
+.job-log summary { cursor: pointer; color: var(--dim); }
+.job-log ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 14em; overflow-y: auto; }
+.job-log li { padding: 2px 0; border-bottom: 1px solid var(--line-2); overflow-wrap: anywhere; }
+.job-log .jt { color: var(--acc); margin-right: 6px; }
+
+.job-st { margin-left: 8px; color: var(--dim); }

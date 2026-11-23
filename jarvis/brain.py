@@ -502,6 +502,22 @@ class Brain:
         if hub.has_pending_permission and n in _YES | _NO:
             hub.resolve_permission(None, n in _YES)
             return True
+        if re.fullmatch(r"(send|approve|yes send|send it|go ahead and send) (the |that |my )?(draft|reply|it)( now)?", n):
+            from jarvis import prepared
+            item = prepared.latest_open()
+            if item is None:
+                await self._reply_short("I have no draft waiting, sir.")
+            else:
+                await self._reply_short(await prepared.approve(item["id"]))
+            return True
+        if re.fullmatch(r"(dismiss|discard|drop|cancel) (the |that |my )?(draft|reply)", n):
+            from jarvis import prepared
+            item = prepared.latest_open()
+            if item and prepared.dismiss(item["id"]):
+                await self._reply_short("Dismissed, sir. Nothing was sent.")
+            else:
+                await self._reply_short("I have no draft waiting, sir.")
+            return True
         if n in _YES | _NO:
             from jarvis import jobs
             waiting = [j for j in jobs.list_jobs(jobs.WAITING) if any(a["state"] == "pending" for a in j["approvals"])]
@@ -698,6 +714,8 @@ class Brain:
             return
         except Exception as e:  # noqa: BLE001
             del self.history[self._safe_len:]
+            if self.quiet:
+                raise                              # a silent sub-agent reports failure, it never speaks an apology
             # Nothing said and nothing done yet: let the next server answer instead of apologising.
             if self.failover and self._safe_len == start and not self._said.strip():
                 raise _Failover(f"{type(e).__name__}: {str(e)[:80]}") from e
@@ -890,9 +908,9 @@ class BrainHost:
         for b in self._brains.values():
             b.speak = fn
 
-    def spawn(self, note: str) -> "Brain":
-        """A silent sub-agent on the server in use now. It uses the stronger model where there is one."""
-        b = make_brain(self.active)
+    def spawn(self, note: str, name: str | None = None) -> "Brain":
+        """A silent sub-agent on the server in use now (or on the named server). It uses the stronger model where there is one."""
+        b = make_brain(name or self.active)
         b.quiet, b.role_note, b.skip_tools = True, note, ("delegate", "make_plan", "daily_briefing", "set_timer")
         b.smart = True
         return b

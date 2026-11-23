@@ -1,6 +1,7 @@
 """Agent jobs: storage, budgets, the kill switch, approvals and restart recovery."""
 import pytest
 
+from jarvis import config as _cfg
 from jarvis import jobs
 
 
@@ -188,7 +189,8 @@ def test_background_job_runs_its_goal_and_reports(monkeypatch):
             self._parts = [f"Done: {goal}."]
             jobs.check_step(jobs.current_job())
 
-    monkeypatch.setattr(agents, "_spawn_brain", lambda: Agent())
+    monkeypatch.setattr(agents.hub, "spawn_agent", lambda note, name=None: Agent())
+    monkeypatch.setattr(_cfg, "cloud_chain", lambda: [])
     monkeypatch.setattr(agents, "_announce", lambda text: None)
 
     async def go():
@@ -211,7 +213,8 @@ def test_stop_cancels_a_running_job(monkeypatch):
         async def _chat(self, goal):
             await asyncio.sleep(30)
 
-    monkeypatch.setattr(agents, "_spawn_brain", lambda: Slow())
+    monkeypatch.setattr(agents.hub, "spawn_agent", lambda note, name=None: Slow())
+    monkeypatch.setattr(_cfg, "cloud_chain", lambda: [])
     monkeypatch.setattr(agents, "_announce", lambda text: None)
 
     async def go():
@@ -263,3 +266,81 @@ def test_voice_starts_a_job_and_yes_answers_its_approval(monkeypatch):
     assert asyncio.run(B.Brain._fast_path(h, "yes")) is True
     got = jobs.get_job(j["id"])
     assert got["approvals"][0]["state"] == "allowed" and got["status"] == jobs.RUNNING
+
+
+def test_live_thinking_is_kept_and_action_is_logged(monkeypatch):
+    import asyncio
+
+    from jarvis.tools import registry
+
+    async def handler(**kw):
+        return "found 3 mails"
+    monkeypatch.setitem(registry.REGISTRY, "job_test_visible", registry.Tool(
+        "job_test_visible", "x", registry.schema({}, []), "Apps", 2, handler, lambda i: "check the inbox"))
+    j = jobs.create("see what it does")
+    jobs.set_live(j["id"], "I will check the inbox first.")
+    tok = jobs.set_current(j["id"])
+    try:
+        asyncio.run(registry._execute("job_test_visible", {}))
+    finally:
+        jobs.reset_current(tok)
+    got = jobs.get_job(j["id"])
+    assert got["live"] == "I will check the inbox first."
+    texts = [x["text"] for x in got["log"]]
+    assert any(t.startswith("Doing: check the inbox") for t in texts)
+    assert any(t.startswith("Done: check the inbox") and "found 3 mails" in t for t in texts)
+
+
+def test_a_failing_server_hands_the_job_to_the_next_one(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+
+    class Broken:
+        _parts = []
+
+        async def _chat(self, goal):
+            raise RuntimeError("410 model retired")
+
+    class Works:
+        _parts = []
+
+        async def _chat(self, goal):
+            self._parts = ["Done on the second server."]
+
+    def spawn(note, name=None):
+        return Broken() if name is None else Works()
+    monkeypatch.setattr(agents.hub, "spawn_agent", spawn)
+    monkeypatch.setattr(_cfg, "cloud_chain", lambda: ["gemini"])
+    monkeypatch.setattr(agents, "_announce", lambda text: None)
+
+    async def go():
+        j = agents.start("check something")
+        await agents._tasks[j["id"]]
+        return j["id"]
+    got = jobs.get_job(asyncio.run(go()))
+    assert got["status"] == jobs.DONE and "Done on the second server." in got["log"][-1]["text"]
+
+
+def test_a_job_whose_every_server_fails_is_failed_not_done(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+
+    class Broken:
+        _parts = []
+
+        async def _chat(self, goal):
+            raise RuntimeError("410 model retired")
+
+    monkeypatch.setattr(agents.hub, "spawn_agent", lambda note, name=None: Broken())
+    monkeypatch.setattr(_cfg, "cloud_chain", lambda: ["gemini"])
+    monkeypatch.setattr(agents, "_announce", lambda text: None)
+
+    async def go():
+        j = agents.start("check something")
+        await agents._tasks[j["id"]]
+        return j["id"]
+    got = jobs.get_job(asyncio.run(go()))
+    assert got["status"] == jobs.FAILED and "no server could do the job" in got["log"][-1]["text"]
+    assert "410 model retired" not in [x["text"] for x in got["log"] if x["text"].startswith("Report")]

@@ -45,6 +45,7 @@
         setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {}); setEars(ev.ears || "en");
         setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
         if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []);
+        if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.prepared || []);
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         setState(ev.state || "idle", ev.detail || "");
         break;
@@ -57,6 +58,7 @@
         showAsk(); break;
       case "tasks": setTasks(ev.tasks || []); break;
       case "jobs": if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []); break;
+      case "prepared": if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.items || []); break;
       case "briefing": showBriefing(ev.rows || []); break;
       case "capabilities": setCaps(ev.groups || {}); break;
       case "provider": setBrain(ev); break;

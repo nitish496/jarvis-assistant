@@ -1,0 +1,141 @@
+"""Prepared work: things Jarvis has already done and is holding for your approval.
+
+When important mail arrives that needs a reply, a silent sub-agent writes a draft reply in the background.
+The draft is stored here and shown on the dashboard, with Approve and Dismiss, and Jarvis says it is ready.
+Nothing is sent until you approve. Approving sends it through the mail send tool; dismissing throws it away.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+import uuid
+
+from jarvis import config
+from jarvis.core import hub
+
+FILE = config.DATA_DIR / "prepared.json"
+KEEP = 60
+NO_REPLY = re.compile(r"no-?reply|do-?not-?reply|donotreply|notification|newsletter|mailer-daemon|marketing", re.I)
+NOTE = ("\n\nYou are preparing a draft reply for the user to approve. Write only the body of the reply, in plain English, "
+        "as the user would write it: short, polite, specific. Sign off with the user's first name. Do not invent facts, dates, "
+        "amounts, progress, status or promises (for example never say a thing is 'on track' or 'done' unless the email says so); "
+        "use a short bracketed placeholder such as [date] or [status] where one is needed. Do not use any tools. "
+        "Output only the reply text.")
+_tasks: set = set()
+
+
+def _load() -> list[dict]:
+    try:
+        d = json.loads(FILE.read_text(encoding="utf-8"))
+        return [x for x in d if isinstance(x, dict) and "id" in x] if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def _save(items: list[dict]) -> None:
+    try:
+        config.save_text(FILE, json.dumps(items[-KEEP:], indent=1, ensure_ascii=False))
+    except Exception as e:  # noqa: BLE001
+        print(f"[prepared] could not save: {e!r}")
+    _publish()
+
+
+def _publish() -> None:
+    try:
+        if hub.loop is None or hub.loop.is_closed():
+            return
+        hub.emit_threadsafe("prepared", items=open_items())
+    except Exception:
+        pass
+
+
+def open_items() -> list[dict]:
+    return [x for x in _load() if x.get("state") == "awaiting"]
+
+
+def needs_reply(row: dict) -> bool:
+    """A person wrote to him, not a shop, a service or a no-reply address."""
+    return not NO_REPLY.search(f"{row.get('address', '')} {row.get('sender', '')}")
+
+
+def add(kind: str, title: str, body: str, **extra) -> dict:
+    item = {"id": uuid.uuid4().hex[:8], "kind": kind, "title": title, "body": body, "state": "awaiting",
+            "created": time.time(), **extra}
+    items = _load()
+    items.append(item)
+    _save(items)
+    return item
+
+
+def _set(item_id: str, **fields) -> dict | None:
+    items = _load()
+    hit = next((x for x in items if x["id"] == item_id), None)
+    if hit is None:
+        return None
+    hit.update(fields)
+    _save(items)
+    return hit
+
+
+def latest_open() -> dict | None:
+    items = open_items()
+    return items[-1] if items else None
+
+
+async def approve(item_id: str) -> str:
+    """The user said yes. Send it through the mail send tool, then mark it sent."""
+    items = _load()
+    item = next((x for x in items if x["id"] == item_id and x.get("state") == "awaiting"), None)
+    if item is None:
+        return "That draft is no longer waiting."
+    if item["kind"] == "mail_reply":
+        from jarvis.tools import mail
+        try:
+            out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"])
+        except Exception as e:  # noqa: BLE001 - keep it waiting so it can be tried again
+            _set(item_id, last_error=str(e)[:160])
+            return f"I could not send it, sir: {str(e)[:120]}"
+        _set(item_id, state="sent", sent_at=time.time())
+        hub.say("jarvis", f"Sent, sir. {out}")
+        return out
+    _set(item_id, state="read")
+    return "Marked as read."
+
+
+def dismiss(item_id: str) -> bool:
+    return _set(item_id, state="dismissed") is not None
+
+
+async def _draft_mail_reply(row: dict) -> None:
+    from jarvis import agents
+    goal = (f"Write the reply to this email.\nFrom: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\n"
+            f"Received: {row.get('date', '')}")
+    try:
+        body = await agents.run_on_any(NOTE, goal, 120, talk_only=True)
+    except Exception as e:  # noqa: BLE001 - every server failed: nothing is queued, nothing is sent
+        print(f"[prepared] draft failed: {e!r}")
+        return
+    body = (body or "").strip()
+    if not body:
+        return
+    item = add("mail_reply", f"Reply to {row.get('sender', 'them')}: {row.get('subject', '')}", body,
+               sender=row.get("sender", ""), subject=row.get("subject", ""), address=row.get("address", ""))
+    line = f"Sir, I have a draft reply to {row.get('sender', 'someone')} ready for your approval."
+    hub.activity(line, "ask")
+    hub.say("jarvis", line)
+    hub.emit("announce", text=line)
+
+
+def prepare_for(rows: list[dict]) -> None:
+    """Start drafting replies for the mail that needs one. Never sends anything."""
+    wanted = [r for r in rows if needs_reply(r)][:2]
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    for r in wanted:
+        t = loop.create_task(_draft_mail_reply(r))
+        _tasks.add(t)
+        t.add_done_callback(_tasks.discard)

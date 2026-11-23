@@ -23,16 +23,38 @@
       const asks = pending.map((a) => `<div class="job-ask"><span>Needs your OK: ${esc(a.reason || a.tool)}</span>
         <span class="job-ask-b"><button class="btn go" data-allow="1" data-job="${esc(j.id)}" data-aid="${esc(a.id)}">ALLOW</button>
         <button class="btn" data-allow="0" data-job="${esc(j.id)}" data-aid="${esc(a.id)}">DENY</button></span></div>`).join("");
-      const last = (j.log || []).slice(-1)[0];
       const live2 = j.status === "running" || j.status === "waiting";
       return `<li class="job job-${esc(j.status)}">
         <div class="job-h"><b>${esc(j.goal)}</b><span class="job-st">${esc(STATUS[j.status] || j.status)}</span></div>
-        <div class="job-meta">${j.steps || 0} of ${j.max_steps} steps${last ? " · " + esc(last.text) : ""}</div>
+        <div class="job-meta">${j.steps || 0} of ${j.max_steps} steps${live2 ? " · working" : ""}</div>
+        ${j.live && live2 ? `<div class="job-live"><b>thinking</b> ${esc(j.live)}</div>` : ""}
+        <details class="job-log"${live2 ? " open" : ""}><summary>what it did (${(j.log || []).length})</summary>
+          <ul>${(j.log || []).slice(-12).map((l) => `<li><span class="jt">${esc((l.at || "").slice(11, 16))}</span> ${esc(l.text)}</li>`).join("")}</ul>
+        </details>
         ${asks}
         ${live2 ? `<button class="btn job-stop" data-stop="${esc(j.id)}">STOP THIS JOB</button>` : ""}
       </li>`;
     }).join("");
   }
+
+  const prepared = document.getElementById("preparedlist");
+  function renderPrepared(items) {
+    if (!prepared) return;
+    if (count) { const n = items.length; count.textContent = n ? `${n} to OK` : count.textContent; }
+    if (!items.length) { prepared.innerHTML = ""; return; }
+    prepared.innerHTML = '<li class="empty">PREPARED FOR YOU · nothing is sent until you approve</li>' + items.map((it) =>
+      `<li class="job job-waiting">
+        <div class="job-h"><b>${esc(it.title)}</b><span class="job-st">draft</span></div>
+        <pre class="job-draft">${esc(it.body)}</pre>
+        <div class="job-ask"><span></span><span class="job-ask-b">
+          <button class="btn go" data-prep="1" data-id="${esc(it.id)}">${it.kind === "report" ? "MARK READ" : "APPROVE &amp; SEND"}</button>
+          <button class="btn" data-prep="0" data-id="${esc(it.id)}">DISMISS</button></span></div>
+      </li>`).join("");
+  }
+  prepared && prepared.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button");
+    if (b && b.dataset.id) send({ type: "prepared_answer", id: b.dataset.id, allow: b.dataset.prep === "1" });
+  });
 
   list.addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
@@ -48,5 +70,5 @@
     goal.value = "";
   });
 
-  window.JarvisJobs = { render };
+  window.JarvisJobs = { render, renderPrepared };
 })();

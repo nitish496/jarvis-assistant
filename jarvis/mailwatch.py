@@ -85,6 +85,11 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     except Exception:
         pass
     _save(seen + [r["id"] for r in new])
+    try:
+        from . import prepared
+        prepared.prepare_for(new)                    # draft the replies now; nothing is sent
+    except Exception as e:  # noqa: BLE001
+        print(f"[mail] could not prepare drafts: {e!r}")
     return new
 
 

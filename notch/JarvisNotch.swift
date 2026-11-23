@@ -161,6 +161,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if debug { NSLog("notch t=%.3f setOpen(%d)", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000), on ? 1 : 0) }
         isOpen = on
         // Closed, the window lets clicks through to the menu bar and apps under the notch.
+        if !on { typing = false; hold = false }      // a closed notch never stays out for a text box that lost focus
         panel.ignoresMouseEvents = !on
         web.evaluateJavaScript("window.notchOpen(\(on ? "true" : "false"))")
         if on {
@@ -203,7 +204,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         closeTimer?.invalidate()
         closeTimer = Timer.scheduledTimer(withTimeInterval: s, repeats: false) { [weak self] _ in
             guard let n = self else { return }
-            if n.hovering || n.typing || n.hold || n.speaking {
+            if n.hovering || (n.typing && n.panel.isKeyWindow) || n.hold || n.speaking {
                 if ProcessInfo.processInfo.environment["JARVIS_NOTCH_DEBUG"] != nil {
                     NSLog("notch stays open: hovering=%d typing=%d hold=%d speaking=%d", n.hovering, n.typing, n.hold, n.speaking)
                 }

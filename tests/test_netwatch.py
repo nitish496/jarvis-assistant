@@ -77,7 +77,7 @@ def test_temporary_switch_is_not_remembered(monkeypatch, tmp_path):
     from jarvis.core import hub
     monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "s.json")
     import jarvis.ollama_brain as ob
-    monkeypatch.setattr(ob, "ollama_ready", lambda: (True, ""))
+    monkeypatch.setattr(ob, "ollama_ready", lambda start=False: (True, ""))
     monkeypatch.setattr(brain, "make_brain", lambda name=None, speak=None: type("B", (), {"speak": None})())
     host = brain.BrainHost()
     monkeypatch.setattr(host, "label", lambda: "local-model")
@@ -95,7 +95,7 @@ def test_saved_local_choice_falls_back_to_cloud_for_this_run_when_ollama_is_off(
     from jarvis import brain, settings
     from jarvis import ollama_brain
     monkeypatch.setattr(settings, "get", lambda k, d="": "local" if k == "brain" else d)
-    monkeypatch.setattr(ollama_brain, "ollama_ready", lambda: (False, "Ollama is not running."))
+    monkeypatch.setattr(ollama_brain, "ollama_ready", lambda start=False: (False, "Ollama is not running."))
     saved = []
     monkeypatch.setattr(settings, "put", lambda k, v: saved.append((k, v)))
     host = brain.BrainHost()
@@ -106,6 +106,6 @@ def test_saved_local_choice_is_kept_when_ollama_is_ready(monkeypatch):
     from jarvis import brain, settings
     from jarvis import ollama_brain
     monkeypatch.setattr(settings, "get", lambda k, d="": "local" if k == "brain" else d)
-    monkeypatch.setattr(ollama_brain, "ollama_ready", lambda: (True, ""))
+    monkeypatch.setattr(ollama_brain, "ollama_ready", lambda start=False: (True, ""))
     host = brain.BrainHost()
     assert host.mode == "local" and host.local_note == ""
