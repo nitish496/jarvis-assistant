@@ -14,10 +14,10 @@
     Tasks: "Add, list and tick off tasks",
   };
   const STATE_TEXT = {
-    idle: ["ONLINE", 'Say "Jarvis", or hold Option+Space'],
-    listening: ["LISTENING", "Go ahead"],
+    idle: ["Online", 'Say "Jarvis", or hold Option+Space'],
+    listening: ["Listening", "Go ahead"],
     thinking: ["WORKING", ""],
-    speaking: ["SPEAKING", 'Say "Jarvis, stop" to cut in'],
+    speaking: ["Speaking", 'Say "Jarvis, stop" to cut in'],
     waiting_permission: ["WAITING FOR YOUR OK", ""],
   };
   let ws = null, retry = 500, state = "idle", tasks = [], asks = new Map(), liveMsg = null;
@@ -29,7 +29,7 @@
     ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onopen = () => { retry = 500; $("link").classList.add("on"); $("link").lastElementChild.textContent = "LINKED"; };
     ws.onclose = () => {
-      $("link").classList.remove("on"); $("link").lastElementChild.textContent = "OFFLINE";
+      $("link").classList.remove("on"); $("link").lastElementChild.textContent = "Offline";
       setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
     };
     ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
@@ -198,21 +198,21 @@
   let earsMode = "en";
   function setEars(m) {
     earsMode = m === "multi" ? "multi" : "en";
-    const b = $("ears"); b.textContent = earsMode === "multi" ? "EARS: ALL" : "EARS: EN+TE";
+    const b = $("ears"); b.textContent = earsMode === "multi" ? "Ears: all" : "Ears: EN+TE";
     b.classList.toggle("local", earsMode === "multi");
   }
   $("ears").onclick = () => send({ type: "ears", mode: earsMode === "multi" ? "en" : "multi" });
   let brainMode = "cloud";
   function setBrain(p) {
     brainMode = p.mode === "local" ? "local" : "cloud";
-    const b = $("brain"); b.textContent = brainMode === "local" ? "BRAIN: LOCAL" : "BRAIN: CLOUD";
+    const b = $("brain"); b.textContent = brainMode === "local" ? "Brain: local" : "Brain: cloud";
     b.classList.toggle("local", brainMode === "local");
     b.title = `Thinking with ${p.model || brainMode}. Click to switch to ${brainMode === "local" ? "the cloud model" : "the local model on this Mac"}`;
     $("provider").textContent = (p.model || "PERSONAL SYSTEM").toUpperCase();
   }
   $("brain").onclick = () => send({ type: "provider", mode: brainMode === "local" ? "cloud" : "local" });
   function setListening(paused) {
-    const b = $("listen"); b.setAttribute("aria-pressed", String(!paused)); b.textContent = paused ? "MIC PAUSED" : "MIC ON";
+    const b = $("listen"); b.setAttribute("aria-pressed", String(!paused)); b.textContent = paused ? "Mic paused" : "Mic on";
   }
   $("listen").onclick = () => send({ type: "listening", paused: $("listen").getAttribute("aria-pressed") === "true" });
   function meter(k, pct, text, hot) {
