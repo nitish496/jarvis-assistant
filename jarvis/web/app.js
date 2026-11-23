@@ -40,7 +40,9 @@
         if (ev.accent) window.JarvisAccent.apply(ev.accent, [core]);
         $("feed").innerHTML = ""; $("log").innerHTML = ""; asks.clear(); liveMsg = null;
         (ev.activity || []).forEach(addActivity);
+        replaying = true;                                   // a redraw of old talk: no entrance animation
         (ev.transcript || []).forEach((t) => addMessage(t.role, t.text, t.source, true));
+        replaying = false;
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Nothing said yet. Type below, or just talk.</p>';
         setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {}); setEars(ev.ears || "en");
         setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
@@ -106,6 +108,7 @@
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, old); else old();
   }
+  let replaying = false;
   function addMessage(role, text, source, final) {
     const log = $("log"); const empty = log.querySelector(".empty"); if (empty) empty.remove();
     const mine = role === "user";
@@ -114,7 +117,7 @@
       if (final) { liveMsg.classList.remove("live"); liveMsg = null; }
     } else {
       const d = document.createElement("div");
-      d.className = `msg ${mine ? "you" : "jarvis"}${final ? "" : " live"}`;
+      d.className = `msg ${mine ? "you" : "jarvis"}${final ? "" : " live"}${replaying ? "" : " fresh"}`;
       const via = mine && source && source !== "typed" ? ` · ${source === "hotkey" ? "PUSH TO TALK" : "VOICE"}` : "";
       d.innerHTML = `<div class="who">${mine ? "YOU" : "JARVIS"}${via}<button class="copy" type="button" title="Copy this message">COPY</button></div><div class="body">${esc(text)}</div>`;
       d.querySelector(".copy").onclick = (e) => copyText(d.querySelector(".body").textContent, e.target);

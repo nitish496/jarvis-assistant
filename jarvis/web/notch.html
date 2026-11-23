@@ -32,24 +32,24 @@
   .msg.you { align-self: flex-end; color: var(--dim); text-align: right; }
   .msg.jarvis { align-self: flex-start; color: var(--ink); }
   .msg.live { opacity: .6; }
-  .msg .copy { display: none; margin-left: 6px; background: none; border: 0; color: var(--dim); font: 600 9px var(--mono); letter-spacing: .1em; cursor: pointer; padding: 0; }
+  .msg .copy { display: none; margin-left: 6px; background: none; border: 0; color: var(--dim); font: 600 11px var(--mono); letter-spacing: .1em; cursor: pointer; padding: 0; }
   .msg:hover .copy { display: inline; }
   .empty { color: var(--dim); margin: auto 0 4px; }
   .act { margin: 0; font-size: 11px; color: var(--dim); font-family: ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .act.warn { color: #ffb86b; } .act.error { color: #ff7a7a; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
   .chips:empty { display: none; }
-  .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 7px; padding: 2px 6px; font-size: 10.5px; max-width: 150px; color: var(--dim); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 7px; padding: 2px 6px; font-size: 11px; max-width: 150px; color: var(--dim); }
   .chip i { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
   .chip button { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 0; font-size: 12px; }
-  .ask { display: none; align-items: center; gap: 7px; margin-top: 6px; padding: 5px 9px; border: 1px solid #ffb24a55; border-radius: 10px; color: #ffe1b5; font-size: 11.5px; }
+  .ask { display: none; align-items: center; gap: 7px; margin-top: 6px; padding: 5px 11px; border: 1px solid #ffb24a55; border-radius: 11px; color: #ffe1b5; font-size: 11.5px; }
   .ask.on { display: flex; }
   .ask span { flex: 1; min-width: 0; }
-  .ask button { background: #2a1d08; color: #ffd18a; border: 1px solid #ffb24a55; border-radius: 7px; padding: 2px 8px; font: 600 10px var(--mono); cursor: pointer; }
+  .ask button { background: #2a1d08; color: #ffd18a; border: 1px solid #ffb24a55; border-radius: 7px; padding: 2px 8px; font: 600 11px var(--mono); cursor: pointer; }
   form { display: flex; align-items: center; gap: 4px; margin-top: 7px; background: #0b1720; border: 1px solid var(--line); border-radius: 18px; padding: 2px 3px 2px 12px; }
   form:focus-within { border-color: var(--acc); }
   input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--ink); font: 12.5px -apple-system, sans-serif; padding: 6px 0; -webkit-user-select: text; }
-  .ic { width: 26px; height: 26px; flex: none; display: grid; place-items: center; background: none; border: 0; border-radius: 50%; color: var(--dim); cursor: pointer; padding: 0; }
+  .ic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; background: none; border: 0; border-radius: 50%; color: var(--dim); cursor: pointer; padding: 0; }
   .ic:hover { color: var(--ink); background: #14232e; }
   .ic.go { color: #00131c; background: var(--acc); }
   .ic.off { color: #ff6b6b; }
@@ -61,14 +61,14 @@
   .side { width: 104px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
   #big { width: 104px; height: 60px; margin-top: 14px; }
   #eq { width: 96px; height: 14px; margin-top: 2px; opacity: .9; }
-  .word { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
+  .word { font: 600 11px/1 var(--mono); letter-spacing: .16em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
   body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
   body.offline .word { color: #ff5b5b; }
   .corner { position: absolute; top: 0; left: -4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .15s; }
   .panel:hover .corner { opacity: 1; }
-  .bat { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; font: 600 10px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
+  .bat { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; font: 600 11px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
   .side { padding-top: 0; }
-  .bat svg { width: 20px; height: 10px; }
+  .bat svg { width: 20px; height: 11px; }
   .bat .shell-b { fill: none; stroke: currentColor; stroke-width: 1.2; }
   .bat .fill { fill: currentColor; }
   .bat.low { color: #ff6b6b; }

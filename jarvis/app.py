@@ -273,18 +273,44 @@ class JarvisApp:
 
     def _start_notch(self) -> None:
         """Jarvis in the MacBook notch (notch/JarvisNotch.app, built by scripts/build_notch.sh).
-        JARVIS_NOTCH=off leaves it out."""
+        JARVIS_NOTCH=off leaves it out. On start, any old notch is replaced by this build, and a watchdog
+        brings it back within 20 seconds if it quits or crashes."""
         if os.getenv("JARVIS_NOTCH", "on").lower() in ("off", "0", "no", "false"):
             return
         app = Path(__file__).resolve().parent.parent / "notch" / "JarvisNotch.app"
         if not app.exists():
             log.info("notch: not built (scripts/build_notch.sh)")
             return
-        try:
-            import subprocess
-            subprocess.Popen(["open", "-g", str(app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception as e:  # noqa: BLE001
-            log.error("notch: %r", e)
+        import subprocess
+        import threading
+        import time as _t
+        pattern = "JarvisNotch.app/Contents/MacOS/JarvisNotch"
+
+        def running() -> bool:
+            try:
+                return subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode == 0
+            except Exception:  # noqa: BLE001
+                return False
+
+        def launch(replace: bool = False) -> None:
+            try:
+                if replace:
+                    subprocess.run(["pkill", "-f", pattern], capture_output=True)
+                    _t.sleep(1.0)
+                subprocess.Popen(["open", "-g", str(app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception as e:  # noqa: BLE001
+                log.error("notch: %r", e)
+
+        launch(replace=True)                           # always this build, never a stale one
+
+        def watch() -> None:
+            while True:
+                _t.sleep(20)
+                if not running():
+                    log.info("notch: not running; starting it again")
+                    launch()
+
+        threading.Thread(target=watch, name="notch-watchdog", daemon=True).start()
 
     def open_window(self) -> None:
         try:
