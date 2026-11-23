@@ -212,3 +212,31 @@ def grouped() -> str:
             lines.append(f"{kind.capitalize()}:")
             lines += [f"- {t}" for t in items]
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- the memory graph (for the dashboard's Memory tab)
+
+def graph(max_links_per_note: int = 3) -> dict:
+    """The notes as a graph: one node per note, one hub per kind (so related notes are never far apart),
+    and a link between two notes that share a meaningful word. Nodes carry what the dashboard needs to draw
+    them. Read-only: it does not change memory."""
+    notes = _load()
+    nodes = [{"id": n["id"], "label": n["text"], "kind": n.get("kind", "other"), "pinned": bool(n.get("pinned")),
+              "used": int(n.get("used", 0)), "updated": n.get("updated", 0), "kind_node": False} for n in notes]
+    links = []
+    kinds = sorted({n.get("kind", "other") for n in notes})
+    for k in kinds:
+        nodes.append({"id": "kind:" + k, "label": k, "kind": k, "pinned": False, "used": 0, "updated": 0,
+                      "kind_node": True})
+    for n in notes:
+        links.append({"source": n["id"], "target": "kind:" + n.get("kind", "other"), "why": "kind"})
+    toks = {n["id"]: _tokens(n["text"]) for n in notes}
+    for i, a in enumerate(notes):
+        scored = []
+        for b in notes[i + 1:]:
+            shared = toks[a["id"]] & toks[b["id"]]
+            if shared:
+                scored.append((len(shared), b["id"], sorted(shared)[0]))
+        for score, bid, word in sorted(scored, reverse=True)[:max_links_per_note]:
+            links.append({"source": a["id"], "target": bid, "why": word})
+    return {"nodes": nodes, "links": links, "count": len(notes)}

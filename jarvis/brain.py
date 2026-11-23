@@ -121,13 +121,13 @@ def system_prompt() -> str:
     """The persona plus what Jarvis has learned about the user and roughly what time it is."""
     import datetime
 
-    from jarvis import memory
+    from jarvis import conversation, memory
     now = datetime.datetime.now()
     part = ("the small hours of the night" if now.hour < 5 else "morning" if now.hour < 12 else
             "afternoon" if now.hour < 17 else "evening" if now.hour < 22 else "late at night")
     persona = persona_text()
     out = (("YOUR PERSONALITY (keep to it in every reply):\n" + persona + "\n\n") if persona else "") \
-        + SYSTEM_PROMPT + f"\nRight now it is {now.strftime('%A')}, {part}.\n"
+        + SYSTEM_PROMPT + f"\n{conversation.time_sense(now)} It is {part}.\n"
     from jarvis import skills
     sk = skills.menu()
     if sk:
@@ -817,12 +817,16 @@ class BrainHost:
     last resort. "local" = only the model on this Mac. The choice survives a restart.
     """
 
-    def __init__(self, speak: Optional[Callable[[str], None]] = None) -> None:
+    def __init__(self, speak: Optional[Callable[[str], None]] = None, restore: bool = False) -> None:
         from jarvis import settings
         self._speak = speak
+        self._persist = restore              # the app turns this on: save the talk and learn from it
         self._brains: dict[str, Brain] = {}
         self._cool: dict[str, float] = {}
         self._turns: list[tuple[str, str]] = []
+        if restore:
+            from jarvis import conversation
+            self._turns = conversation.load()[-KEEP_TURNS:]
         self._last_by = None                # the brain that gave the last recorded reply
         self.mode = "local" if settings.get("brain") == "local" else "cloud"
         self.local_note = ""
@@ -923,11 +927,24 @@ class BrainHost:
             if reply:
                 self._turns = (self._turns + [(text, reply)])[-KEEP_TURNS:]
                 self._last_by = b
+                if getattr(self, "_persist", False):
+                    self._remember_talk(text, reply)
             if name != self.active:
                 self.active = name
                 hub.provider_model = self.label()
                 hub.emit("provider", mode=hub.provider, model=hub.provider_model)
             return
+
+    def _remember_talk(self, text: str, reply: str) -> None:
+        """Keep the talk on disk and learn durable facts from it in the background, after the reply is out."""
+        from jarvis import conversation, learn
+        full = conversation.load()
+        full = (full + [(text, reply)])[-conversation.KEEP:]
+        conversation.save(full)
+        try:
+            asyncio.get_running_loop().create_task(learn.learn(text, reply))
+        except RuntimeError:
+            pass
 
     def switch(self, mode: str, persist: bool = True) -> tuple[str, str, str]:
         """Returns (mode now in use, model label, one spoken line). persist=False: a temporary switch (no internet)

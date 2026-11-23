@@ -65,6 +65,7 @@
     <nav class="tabs">
       <button class="tab on" data-tab="chat">CHAT</button>
       <button class="tab" data-tab="tasks">TASKS <span class="count" id="taskcount"></span></button>
+      <button class="tab" data-tab="memory">MEMORY <span class="count" id="memcount"></span></button>
     </nav>
     <section class="panel grow pane" id="pane-chat">
       <div class="log" id="log"></div>
@@ -80,6 +81,10 @@
         <input id="text" placeholder="Type to Jarvis, or drop files here" aria-label="Message">
         <button class="btn" type="submit">SEND</button>
       </form>
+    </section>
+    <section class="panel grow pane mem-pane" id="pane-memory" hidden>
+      <canvas id="memcanvas" aria-label="Memory graph"></canvas>
+      <div class="mem-info" id="memInfo">Your memory, as a graph. It updates by itself as Jarvis learns.</div>
     </section>
     <section class="panel grow pane" id="pane-tasks" hidden>
       <ul id="tasks" class="tasks"></ul>
@@ -168,5 +173,6 @@
 </div>
 <script src="core.js"></script>
 <script src="app.js"></script>
+<script src="memory.js"></script>
 </body>
 </html>

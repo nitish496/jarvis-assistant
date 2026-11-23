@@ -280,6 +280,14 @@ def _make_app() -> web.Application:
             f.write(json.dumps({"t": time.time(), "text": text}, ensure_ascii=False) + "\n")
         return web.json_response({"ok": True})
 
+    async def memory_graph(request: web.Request) -> web.Response:
+        """The memory as a graph, for the dashboard's Memory tab. Polled while the tab is open."""
+        from jarvis import memory
+        try:
+            return web.json_response(memory.graph())
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"nodes": [], "links": [], "count": 0, "error": str(e)[:120]})
+
     async def diagnostics(request: web.Request) -> web.Response:
         """What is working right now, for the dashboard's diagnostics panel (D). Nothing private."""
         import json as _j
@@ -417,6 +425,7 @@ def _make_app() -> web.Application:
     app.router.add_get("/api/voices", voices_list)
     app.router.add_post("/api/voice", voice_pick)
     app.router.add_get("/api/diagnostics", diagnostics)
+    app.router.add_get("/api/memory-graph", memory_graph)
     app.router.add_post("/api/feedback", feedback)
     app.router.add_post("/api/upload", upload)
     app.router.add_get("/ws", ws_handler)

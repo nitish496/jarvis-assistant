@@ -89,7 +89,7 @@ class JarvisApp:
 
         try:
             from jarvis.brain import BrainHost
-            self.brain = BrainHost()
+            self.brain = BrainHost(restore=True)
             self.brain.attach()
             self.started["brain"] = True
             log.info("brain: attached")

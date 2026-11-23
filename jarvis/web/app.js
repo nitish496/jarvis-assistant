@@ -254,6 +254,8 @@
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
     document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
     $("pane-chat").hidden = t.dataset.tab !== "chat"; $("pane-tasks").hidden = t.dataset.tab !== "tasks";
+    $("pane-memory").hidden = t.dataset.tab !== "memory";
+    if (window.JarvisMemory) window.JarvisMemory.show(t.dataset.tab === "memory");
   }));
   let held = false;
   const ptt = (down) => { if (down === held) return; held = down; $("ptt").classList.toggle("held", down); send({ type: "ptt", down }); };
