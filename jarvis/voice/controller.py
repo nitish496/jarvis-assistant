@@ -71,7 +71,7 @@ MIN_SPEECH_FRAMES = 3
 CUT_FRAMES = 3              # 3 x 80 ms = 240 ms of sustained voice before he stops
 CUT_RATIO = 2.2             # the voice must be this many times louder than the echo of his own speech
 ECHO_ALPHA = 0.1            # how fast the echo level follows his own voice
-CUT_IN = os.getenv("JARVIS_CUTIN", "1").strip().lower() not in ("0", "off", "false", "no")   # JARVIS_CUTIN=0 turns it off
+CUT_IN = os.getenv("JARVIS_CUTIN", "0").strip().lower() in ("1", "on", "true", "yes")   # off by default: it fired on his own echo and he answered himself; JARVIS_CUTIN=1 turns it on
 MIN_RMS = 150.0             # absolute energy floor for "speech"
 LOUD_RUN_FRAMES = 125       # 10 s of unbroken sound = music/TV, even if pmset did not notice
 ACOUSTIC_BUSY_SECONDS = 30.0

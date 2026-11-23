@@ -32,6 +32,7 @@ def _frame(level):
 
 
 def test_loud_voice_over_speech_cuts_in_and_is_queued(monkeypatch):
+    monkeypatch.setattr(C, "CUT_IN", True)                  # cut-in is off by default
     spk = FakeSpeaker()
     quiet = [_frame(40) for _ in range(20)]                  # his own echo: low level while he talks
     voice = [_frame(4000) for _ in range(12)]                 # the user talking over him

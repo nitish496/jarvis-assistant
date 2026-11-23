@@ -341,6 +341,8 @@ def test_wake_command_still_works_while_media_plays(rig, wake, stt):
 @pytest.mark.parametrize("voice", ["samantha", "daniel"])
 def test_person_talking_over_jarvis_cuts_in(rig, wake, stt, voice):
     """Natural cut-in: a clear voice over Jarvis's own speech stops him, with no name needed."""
+    from jarvis.voice import controller as _C
+    _C.CUT_IN = True                                    # cut-in is off by default; this test checks it on
     sp = Speaker(hub=rig.hub, say_cmd=SLEEPER)
     sp.speak("A long reply that is still being spoken right now, with a second part to it.")
     time.sleep(0.3)
