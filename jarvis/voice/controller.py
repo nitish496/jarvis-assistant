@@ -131,7 +131,7 @@ ECHO_TAIL = 1.5             # seconds after his speech ends in which only a wake
 # Half-duplex: while Jarvis talks (and for ECHO_TAIL after), the microphone is not listened to at all. His own voice
 # can then never be heard back as a request or a cut-in. Interrupt with Stop all, Esc or Hold to talk.
 # JARVIS_HALF_DUPLEX=0 brings the microphone back during speech (with the echo checks above).
-HALF_DUPLEX = os.getenv("JARVIS_HALF_DUPLEX", "1").strip().lower() not in ("0", "off", "false", "no")
+HALF_DUPLEX = os.getenv("JARVIS_HALF_DUPLEX", "0").strip().lower() in ("1", "on", "true", "yes")   # off: "Jarvis" must reach the mic during speech
 
 
 def heard_while_he_spoke(started_speaking: bool, speaking_now: bool, speaking_until: float, now: float, tail: float = ECHO_TAIL) -> bool:
@@ -829,6 +829,11 @@ class VoiceController:
             return
         if has_wake:
             self._followup_t = 0.0
+            if u.speaking or self.speaker.is_speaking or time.time() < self.speaker.speaking_until + ECHO_TAIL:
+                # He is talking and you said his name: stop him at once and listen, like a person would.
+                self.speaker.stop()
+                self.hub.interrupt_threadsafe(False)
+                self._decide("wake-interrupt", text)
             if not rest.strip(" .,!?"):
                 self._followup_t = u.t_end
                 self._followup_any = u.barge    # after a barge-in the next words are the command

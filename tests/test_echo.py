@@ -87,6 +87,6 @@ def test_sound_heard_during_or_just_after_his_speech_is_his_own():
     assert not heard_while_he_spoke(False, False, 100.0, 100.0 + ECHO_TAIL + 0.1)   # a real reply after the tail
 
 
-def test_half_duplex_is_on_by_default():
+def test_half_duplex_is_off_by_default_so_the_name_can_interrupt():
     from jarvis.voice import controller as C
-    assert C.HALF_DUPLEX is True
+    assert C.HALF_DUPLEX is False

@@ -98,7 +98,7 @@ async def list_running_apps() -> str:
     return out
 
 
-async def open_website(url: str) -> str:
+async def open_website(url: str, browser: str = "") -> str:
     url = url.strip()
     if not re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I):
         if " " in url or "." not in url:
@@ -106,6 +106,22 @@ async def open_website(url: str) -> str:
         url = "https://" + url
     if not re.match(r"^https?://", url, re.I):
         raise ToolError("Only http and https addresses can be opened.")
+    want = (browser or "").strip()
+    if want:
+        # Name the browser the user asked for ("Chrome" -> Google Chrome); never the default one by accident.
+        app = _match_app(want)
+        if not app:
+            raise ToolError(f"I could not find a browser called {want}.")
+        code, out = await registry.sh(["open", "-a", app, url], 10)
+        if code != 0:
+            raise ToolError(f"Could not open {url} in {app}: {out}")
+        from jarvis.tabs import record
+        record(url)
+        await asyncio.sleep(0.6)
+        front = _front_app()
+        if app.lower() not in front:
+            return f"Opened {url} in {app}, but {front.strip() or 'another app'} is in front."
+        return f"Opened {url} in {app}."
     from jarvis.tabs import open_page
     await open_page(url)
     return f"Opened {url}."
@@ -261,7 +277,8 @@ register(Tool("quit_app", "Quit a whole running Mac app by name (every window an
               schema({"name": {"type": "string"}}, ["name"]), "Apps", 3, quit_app, lambda i: f"Quitting {i.get('name', 'an app')}"))
 register(Tool("list_running_apps", "List the apps that are open right now.", schema(), "Apps", 1,
               list_running_apps, lambda i: "Listed running apps"))
-register(Tool("open_website", "Open a website in the default browser.", schema({"url": {"type": "string"}}, ["url"]),
+register(Tool("open_website", "Open a website. Give browser (for example Chrome or Safari) when the user names one.",
+              schema({"url": {"type": "string"}, "browser": {"type": "string"}}, ["url"]),
               "Web", 2, open_website, lambda i: f"Opening {i.get('url', 'a website')}"))
 
 
