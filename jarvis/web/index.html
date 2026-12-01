@@ -4,58 +4,84 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jarvis</title>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&amp;family=Inter+Tight:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body data-state="idle">
+<div class="space" aria-hidden="true"><div class="st1"></div><div class="st2"></div><div class="st3"></div><div class="shoot"><i></i></div></div>
 <div class="frame">
 
   <header class="bar">
-    <div class="brand"><span class="mark"></span>JARVIS<span class="sub" id="provider">// MACOS</span></div>
-    <button class="statusline bar-status" id="statusline" type="button" hidden title="Open the Jobs tab"></button>
-    <div class="clock"><span id="clock">--:--:--</span><span id="date" class="dim"></span></div>
-    <div class="controls">
-      <span class="link" id="link"><i></i><b>Offline</b></span>
-      <button class="btn" id="brain" title="Switch between the cloud model and the local model">Brain: cloud</button>
-      <button class="btn" id="ears" title="Which languages the microphone understands: English and Telugu, or every language">EARS: EN+TE</button>
-      <button class="btn" id="ptt" title="Hold to talk (or hold Space)">Hold to talk</button>
-      <button class="btn" id="listen" aria-pressed="true" title="Pause or resume the microphone">Mic on</button>
-      <button class="btn" id="help-btn" title="What to say: everything new, with the exact words (H)">Help</button>
-      <button class="btn" id="feedback" title="Tell me what to fix or what is missing">Feedback</button>
-      <button class="btn stop" id="stop" title="Stop everything (Esc)">Stop all</button>
+    <div class="brand">
+      <svg width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="none" stroke="currentColor" stroke-width="1.5" style="color:var(--acc)"></circle><circle cx="11" cy="11" r="3.5" style="fill:var(--acc)"></circle></svg>
+      <span class="head">Jarvis</span><span class="sub" id="provider">macOS</span>
     </div>
+    <span class="link" id="link"><i></i><b>Offline</b></span>
+    <span class="clock"><span id="clock">--:--:--</span><span id="date"></span></span>
+    <button class="statusline" id="statusline" type="button" hidden title="Open the Jobs tab"></button>
+    <div class="grow"></div>
+    <button class="btn palette-btn" id="palette-btn" type="button" title="Commands (Cmd+K)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="palette-t">Commands</span><kbd>⌘K</kbd></button>
+    <div class="ctl"><span class="lbl">Brain</span><div class="seg" id="brainseg" role="group" aria-label="Brain" title="Switch between the cloud model and the local model"><button type="button" data-v="cloud" aria-pressed="true">Cloud</button><button type="button" data-v="local" aria-pressed="false">Local</button></div></div>
+    <div class="ctl"><span class="lbl">Ears</span><div class="seg" id="earsseg" role="group" aria-label="Listening languages" title="Which languages the microphone understands: English and Telugu, or every language"><button type="button" data-v="en" aria-pressed="true">EN+TE</button><button type="button" data-v="multi" aria-pressed="false">All</button></div></div>
+    <button class="btn mic" id="listen" aria-pressed="true" title="Pause or resume the microphone (M)"><i aria-hidden="true"></i><span id="listen-t">Mic on</span></button>
+    <button class="btn" id="ptt" title="Hold to talk (or hold Space)">Hold to talk</button>
+    <button class="btn hide" id="help-btn" title="What to say: everything new, with the exact words (H)">Help</button>
+    <button class="btn hide" id="feedback" title="Tell me what to fix or what is missing (F)">Feedback</button>
+    <button class="btn stop" id="stop" title="Stop everything (Esc)">Stop all</button>
   </header>
 
   <aside class="col left">
-    <section class="panel">
-      <h2>System</h2>
-      <div class="meter" data-k="cpu"><label>CPU</label><div class="track"><i></i></div><b>--</b></div>
-      <div class="meter" data-k="mem"><label>Memory</label><div class="track"><i></i></div><b>--</b></div>
-      <div class="meter" data-k="bat"><label>Battery</label><div class="track"><i></i></div><b>--</b></div>
-      <div class="meter" data-k="disk"><label>Disk</label><div class="track"><i></i></div><b>--</b></div>
+    <section class="panel" aria-labelledby="sys-h">
+      <div class="panel-h"><h2 id="sys-h">This Mac</h2><span class="note" style="margin:0">last minute</span></div>
+      <div class="meter" data-k="cpu"><label>CPU</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
+      <div class="meter" data-k="mem"><label>Memory</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
+      <div class="meter" data-k="bat"><label>Battery</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
+      <div class="meter" data-k="disk"><label>Disk</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
       <p class="note" id="statnote"></p>
     </section>
-    <section class="panel">
-      <h2>Capabilities</h2>
-      <div id="caps"></div>
-    </section>
-    <section class="panel grow">
-      <h2>Activity <span class="count" id="actcount"></span></h2>
-      <ol id="feed" class="feed"></ol>
+    <section class="panel perms-panel" aria-labelledby="cap-h" style="flex:1;display:flex;flex-direction:column;padding-bottom:6px">
+      <div class="panel-h"><h2 id="cap-h">Permissions</h2><span class="note" style="margin:0" id="capcount"></span></div>
+      <div class="perms" id="caps"></div>
     </section>
   </aside>
 
   <main class="stage">
     <canvas id="core" aria-hidden="true"></canvas>
-    <div class="readout">
-      <div class="state" id="state">Idle</div>
-      <div class="detail" id="detail">Say "Jarvis", or hold Option+Space</div>
+    <div class="core-wrap">
+      <div class="readout">
+        <div class="state" id="state">Idle</div>
+        <div class="detail" id="detail">Say "Jarvis", or hold Option+Space</div>
+      </div>
     </div>
-    <div class="caption" id="caption" aria-live="polite"></div>
+    <div class="states" id="states" role="group" aria-label="Assistant state"><span data-s="idle">Idle</span><span data-s="listening">Listening</span><span data-s="thinking">Thinking</span><span data-s="speaking">Speaking</span></div>
+    <div class="talk">
+      <p class="said" aria-live="polite"><span class="lbl">Jarvis said</span><span id="caption"></span></p>
+      <div class="chips" id="chips"></div>
+      <form id="say" class="entry" autocomplete="off">
+        <button class="btn plus" type="button" id="attach" title="Attach files, folders, photos, videos, documents (or drop them here)" aria-label="Attach">+</button>
+        <div class="attach-menu" id="attach-menu" hidden>
+          <button type="button" data-pick="files">Files, photos, videos, documents</button>
+          <button type="button" data-pick="folder">A folder</button>
+          <button type="button" data-pick="upload">Upload from this window</button>
+        </div>
+        <input type="file" id="filein" multiple hidden>
+        <label for="text" style="position:absolute;left:-9999px">Ask Jarvis</label>
+        <input id="text" placeholder="Ask Jarvis, or type a command" aria-label="Message">
+        <button class="send" type="submit">Send</button>
+      </form>
+      <div class="quick" id="quick"></div>
+    </div>
+    <section class="act" aria-labelledby="act-h">
+      <div class="act-h"><h2 class="lbl" id="act-h">Activity <span class="count" id="actcount"></span></h2>
+        <div class="seg" id="actfilter" role="group" aria-label="Filter activity"><button type="button" data-v="all" aria-pressed="true">All</button><button type="button" data-v="issues" aria-pressed="false">Issues</button></div></div>
+      <div class="panel feedbox"><ol id="feed" class="feed" data-filter="all"></ol></div>
+    </section>
     <div class="brief" id="brief" hidden>
       <div class="brief-h">Morning briefing</div>
       <div id="brief-rows"></div>
     </div>
-    <div class="ask" id="ask" hidden>
+    <div class="ask" id="ask" hidden role="alertdialog" aria-label="Permission required">
       <div class="ask-h">Permission required</div>
       <div class="ask-t" id="ask-t"></div>
       <div class="ask-b"><button class="btn go" id="ask-yes">Allow</button><button class="btn" id="ask-no">Deny</button></div>
@@ -63,58 +89,58 @@
   </main>
 
   <aside class="col right">
-    <nav class="tabs">
-      <button class="tab on" data-tab="chat">Chat</button>
-      <button class="tab" data-tab="tasks">Tasks <span class="count" id="taskcount"></span></button>
-      <button class="tab" data-tab="memory">Memory <span class="count" id="memcount"></span></button>
-      <button class="tab" data-tab="jobs">Jobs <span class="count" id="jobcount"></span></button>
-    </nav>
-    <section class="panel grow pane" id="pane-chat">
-      <div class="log" id="log"></div>
-      <div class="chips" id="chips"></div>
-      <div class="attach-menu" id="attach-menu" hidden>
-        <button type="button" data-pick="files">FILES, PHOTOS, VIDEOS, DOCUMENTS</button>
-        <button type="button" data-pick="folder">A folder</button>
-        <button type="button" data-pick="upload">Upload from this window</button>
-      </div>
-      <input type="file" id="filein" multiple hidden>
-      <form id="say" class="entry" autocomplete="off">
-        <button class="btn plus" type="button" id="attach" title="Attach files, folders, photos, videos, documents (or drop them here)">+</button>
-        <input id="text" placeholder="Type to Jarvis, or drop files here" aria-label="Message">
-        <button class="btn" type="submit">Send</button>
-      </form>
-    </section>
-    <section class="panel grow pane" id="pane-jobs" hidden>
+    <section class="panel needs-panel" aria-labelledby="wait-h">
+      <div class="panel-h"><h2 id="wait-h">Needs your yes</h2><span class="count" id="needscount">0 waiting</span></div>
       <ul id="preparedlist" class="joblist"></ul>
-      <ul id="joblist" class="joblist"><li class="empty">No jobs yet. Start one below, or say "start a job to ..."</li></ul>
-      <form id="jobform" class="entry" autocomplete="off">
-        <span class="prompt">+</span>
-        <input id="jobgoal" placeholder="A job to run in the background" aria-label="Job goal">
-        <button class="btn" type="submit">Start</button>
-      </form>
+      <p class="empty" id="needsempty">All clear. Anything that needs a yes from you lands here first.</p>
     </section>
-    <section class="panel grow pane mem-pane" id="pane-memory" hidden>
-      <div class="mem-top">
-        <input id="memSearch" type="search" placeholder="Search your memory" aria-label="Search memory">
-        <button type="button" class="btn" id="memMode" title="Flatten the picture">2D</button>
-        <button type="button" class="btn" id="memReset" title="Back to the normal view (or double-click the empty graph)">Reset view</button>
-        <div class="mem-legend" id="memLegend"></div>
+    <section class="panel tabpanel">
+      <nav class="tabs" role="tablist" aria-label="Panels">
+        <button class="tab on" data-tab="chat" role="tab">Chat</button>
+        <button class="tab" data-tab="tasks" role="tab">Tasks <span class="count" id="taskcount"></span></button>
+        <button class="tab" data-tab="memory" role="tab">Memory <span class="count" id="memcount"></span></button>
+        <button class="tab" data-tab="jobs" role="tab">Jobs <span class="count" id="jobcount"></span></button>
+      </nav>
+      <div class="pane" id="pane-chat"><div class="log" id="log"></div></div>
+      <div class="pane" id="pane-tasks" hidden>
+        <ul id="tasks" class="tasks"></ul>
+        <form id="addtask" class="add" autocomplete="off">
+          <input id="tasktitle" placeholder="Add a task" aria-label="New task">
+          <input id="taskdue" type="date" aria-label="Due date">
+          <button class="btn" type="submit">Add</button>
+        </form>
       </div>
-      <canvas id="memcanvas" aria-label="Memory graph"></canvas>
-      <div class="mem-info" id="memInfo">Your memory, as a graph. It updates by itself as Jarvis learns. Click a note to see what it connects to; drag to move, wheel to zoom.</div>
-    </section>
-    <section class="panel grow pane" id="pane-tasks" hidden>
-      <ul id="tasks" class="tasks"></ul>
-      <form id="addtask" class="entry" autocomplete="off">
-        <span class="prompt">+</span>
-        <input id="tasktitle" placeholder="New task" aria-label="New task">
-        <input id="taskdue" type="date" aria-label="Due date">
-        <button class="btn" type="submit">Add</button>
-      </form>
+      <div class="pane mem-pane" id="pane-memory" hidden>
+        <div class="mem-top">
+          <input id="memSearch" type="search" placeholder="Search your memory" aria-label="Search memory">
+          <button type="button" class="btn" id="memMode" title="Flatten the picture">2D</button>
+          <button type="button" class="btn" id="memReset" title="Back to the normal view (or double-click the empty graph)">Reset view</button>
+          <div class="mem-legend" id="memLegend"></div>
+        </div>
+        <canvas id="memcanvas" aria-label="Memory graph"></canvas>
+        <div class="mem-info" id="memInfo">Your memory, as a graph. It updates by itself as Jarvis learns. Click a note to see what it connects to; drag to move, wheel to zoom.</div>
+      </div>
+      <div class="pane" id="pane-jobs" hidden>
+        <ul id="joblist" class="joblist"><li class="empty">No jobs yet. Start one below, or say "start a job to ..."</li></ul>
+        <form id="jobform" class="add" autocomplete="off">
+          <input id="jobgoal" placeholder="Describe a job to run in the background" aria-label="Job goal">
+          <button class="btn" type="submit">Start</button>
+        </form>
+      </div>
     </section>
   </aside>
 
 </div>
+
+<div class="palette" id="palette" hidden>
+  <button class="scrim" id="palette-x" type="button" aria-label="Close commands"></button>
+  <div class="pal" role="dialog" aria-label="Commands">
+    <input id="palette-q" placeholder="Run a command" autocomplete="off" spellcheck="false" aria-label="Command">
+    <div id="palette-items"></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" hidden><span id="toast-msg"></span><button class="btn" id="toast-undo" type="button">Undo</button></div>
+
 <div class="diag" id="diag" hidden role="dialog" aria-label="Diagnostics">
   <div class="diag-h"><b>Diagnostics</b><button class="btn" id="diag-x" aria-label="Close">×</button></div>
   <dl id="diag-rows"></dl>
@@ -189,9 +215,10 @@
   <p class="note" id="set-msg"></p>
 </div>
 <script src="core.js"></script>
+<script src="core3d.js"></script>
 <script src="app.js"></script>
 <script src="memory.js"></script>
 <script src="jobs.js"></script>
-<script src="layout.js?v=2"></script>
+<script src="layout.js?v=3"></script>
 </body>
 </html>

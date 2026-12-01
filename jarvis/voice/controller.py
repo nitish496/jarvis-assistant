@@ -105,8 +105,35 @@ def _norm_word(text: str) -> str:
     return re.sub(r"[^a-z]+", "", text.lower())
 
 
+def probe_is_echo(text: str, said: set[str]) -> bool:
+    """A barge-in probe that is really Jarvis's own sentence coming back through the mic: most of its words are in
+    the words he is saying now. Only longer phrases count, so a short real \"Jarvis, stop\" still cuts in."""
+    mine = set(_words(text))
+    return len(mine) >= 3 and bool(said) and len(mine & said) / len(mine) >= 0.6
+
+
 def _words(text: str) -> list[str]:
     return re.sub(r"[^a-z'\u0900-\u0dff\u200c\u200d ]+", " ", text.lower().replace("’", "'")).split()
+
+
+def greeting_for(hour: int) -> str:
+    """The wake-up greeting for the hour: morning only in the morning, and no 'good morning' at 2 am."""
+    if 5 <= hour < 12:
+        return "Good morning, sir."
+    if 12 <= hour < 17:
+        return "Good afternoon, sir."
+    if 17 <= hour < 21:
+        return "Good evening, sir."
+    return "Hello, sir."
+
+
+def is_ack_echo(text: str) -> bool:
+    """Jarvis's own acknowledgement ("Go ahead, sir.", "Yes, sir?") heard back through the mic. The word "sir" must be in
+    it, so a plain "go ahead" from the user still counts as a request."""
+    w = set(_words(text))
+    if "sir" not in w:
+        return False
+    return any(len(w & set(_words(a))) / len(w) >= 0.7 for a in ACKS if len(w) >= 2)
 
 
 def is_stop(text: str) -> bool:
@@ -194,6 +221,7 @@ class VoiceController:
         self.dictating = False
         self._convo_end = 0.0                       # stream time at which the last voice turn finished
         self._convo_turn = False                    # a voice request is being answered right now
+        self._convo_turn_t = 0.0                    # stream time that request was taken
         self._prev_state = "idle"
         self._ack = ""                              # what was last said in answer to a bare "Jarvis"
         self._ack_n = 0
@@ -211,6 +239,7 @@ class VoiceController:
         # speaker-to-mic audio, far below BARGE_THRESHOLD, so it cannot be the only barge-in path.)
         self._probe_busy = False
         self._said_words: tuple[float, set] = (0.0, set())  # (when, words) of Jarvis's last full reply
+        self._said_indic = False                            # his last reply is Telugu/Hindi: the English-only wake probe can't hear it
         self._barge: Optional[tuple] = None         # (frames, clock) set by the worker on a hit
         self.stats = {"utterances": 0, "transcribed": 0, "submitted": 0, "skipped_prefilter": 0}
 
@@ -274,6 +303,8 @@ class VoiceController:
     def _on_event(self, ev: dict) -> None:           # runs on the hub loop
         if ev.get("type") == "transcript" and ev.get("role") == "jarvis" and ev.get("final", True):
             self._said_words = (time.time(), set(_words(str(ev.get("text", "")))))   # what Jarvis last said
+            from jarvis.voice.charon import other_script
+            self._said_indic = other_script(str(ev.get("text", "")))
         if ev.get("type") == "announce":                 # a timer or other unprompted line: say it aloud
             try:
                 self.speaker.speak(str(ev.get("text", "")))
@@ -284,10 +315,27 @@ class VoiceController:
             self.ptt_down() if ev.get("down") else self.ptt_up()
         if ev.get("type") == "state":                    # a voice turn just finished: open the conversation window
             st = ev.get("state")
+            if st == "idle" and self._followup_t > 0 and self._clock - self._followup_t <= FOLLOWUP_SECONDS + ACK_EXTRA:
+                self._set_listening()                    # he woke me and is waiting for the request: stay in listening
             if st == "idle" and self._convo_turn and self._prev_state in ("thinking", "speaking"):
                 self._convo_turn = False
                 self._convo_end = self._clock + CONVO_COOLDOWN
             self._prev_state = st
+
+    def _reopen_conversation(self) -> None:
+        """ROOT FIX for "I have to say Jarvis again": the conversation window used to reopen only when the state went
+        thinking/speaking -> idle. Quick answers (time, battery, ...) never pass through that, so the window stayed shut.
+        Now, once a request is taken and answered and he is quiet, the window reopens and he listens for the next
+        request without the name. Checked on every audio frame, so no path can skip it."""
+        if not self._convo_turn or not conversation_on():
+            return
+        if self.speaker.is_speaking or self.hub.state not in ("idle", "listening"):
+            return                                       # still answering: wait for the reply to finish
+        if self._clock - self._convo_turn_t < 1.2:       # give the answer a moment to start
+            return
+        self._convo_turn = False
+        self._convo_end = self._clock + CONVO_COOLDOWN
+        self._set_listening()
 
     def _idle_if_listening(self) -> None:
         loop = self.hub.loop
@@ -447,6 +495,7 @@ class VoiceController:
             if self._stop.is_set():
                 break
             self._clock += FRAME_SECONDS
+            self._reopen_conversation()
             fr = np.asarray(fr, dtype=np.int16)
             if self.paused and not self._ptt_active:
                 preroll.clear()
@@ -502,7 +551,8 @@ class VoiceController:
             # natural cut-in: the user's voice over Jarvis, louder than his own echo, for a moment.
             # The echo level learns only from frames that are NOT a cut-in candidate (so the user's voice
             # never raises the bar it has to clear).
-            if CUT_IN and spk and not self._ptt_active and not utt_cut:
+            # On a Telugu or Hindi reply the English wake probe cannot hear him, so the voice-over check is on for it.
+            if (CUT_IN or self._said_indic) and spk and not self._ptt_active and not utt_cut:
                 voice_over = rms > max(thr, echo_ref * CUT_RATIO)
                 if not voice_over:
                     echo_ref = (1 - ECHO_ALPHA) * echo_ref + ECHO_ALPHA * rms
@@ -663,7 +713,7 @@ class VoiceController:
             text = self.stt.transcribe_fast(np.concatenate(frames))
             if DEBUG:
                 self.log(f"[voice] probe: {text!r}")
-            if text and self._own_words(text):
+            if text and (self._own_words(text) or probe_is_echo(text, self._said_words[1])):
                 if DEBUG:
                     self.log(f"[voice] probe ignored, Jarvis's own voice: {text!r}")
                 return
@@ -782,7 +832,7 @@ class VoiceController:
         if convo and not followup and self._convo_hears(text):
             return
         if followup:
-            if self._ack and _words(text) == _words(self._ack):     # its own "Yes, sir?" came back in
+            if (self._ack and _words(text) == _words(self._ack)) or is_ack_echo(text):   # its own "Yes, sir?" came back in
                 self._decide("ignored-own-voice", text)
                 return
             self._followup_t = 0.0
@@ -824,6 +874,9 @@ class VoiceController:
         if getattr(self.stt, "last_lp", 0.0) < CONVO_MIN_LP:
             self._decide("ignored-unsure", text)
             return True
+        if is_ack_echo(text):                                # "Go ahead, sir.": his own acknowledgement, not a request
+            self._decide("ignored-own-voice", text)
+            return True
         if len(words) < 2 and _norm_word(text) not in CONVO_ONE_WORD:
             self._decide("ignored-short", text)
             return True
@@ -863,6 +916,7 @@ class VoiceController:
             return
         if via in ("voice", "wake", "followup", "convo", "ptt", "cut"):
             self._convo_turn = True
+            self._convo_turn_t = self._clock
         if hub.has_pending_permission and hub.loop:
             if _answer(text, YES):
                 hub.loop.call_soon_threadsafe(hub.resolve_permission, None, True)
@@ -890,7 +944,7 @@ class VoiceController:
         now = time.time()
         if now - self._ack_at > GREET_AFTER:
             h = time.localtime().tm_hour
-            line = f"Good {'morning' if h < 12 else 'afternoon' if h < 17 else 'evening'}, sir."
+            line = greeting_for(h)
         else:
             line = ACKS[self._ack_n % len(ACKS)]
             self._ack_n += 1

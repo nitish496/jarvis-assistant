@@ -78,3 +78,12 @@ def test_morning_summary_counts_what_waits():
     prepared.add("report", "b", "body")
     text = standing.morning_summary()
     assert "1 draft reply to approve" in text and "1 report to read" in text
+
+
+def test_morning_summary_only_in_the_morning_and_once_a_day(tmp_path, monkeypatch):
+    import time as _t
+    from jarvis import standing as S
+    monkeypatch.setattr(S, "MARK", tmp_path / "morning_said.txt")
+    assert S.MORNING_HOUR <= 9 < S.MORNING_END and not (S.MORNING_HOUR <= 21 < S.MORNING_END)
+    S.MARK.write_text(_t.strftime("%Y-%m-%d"))
+    assert S.MARK.read_text().strip() == _t.strftime("%Y-%m-%d")

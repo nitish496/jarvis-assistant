@@ -35,6 +35,9 @@ Character:
 - After a multi-step job that worked (3 or more real steps), ask once: "Shall I remember this for next time, sir?" Only if he says yes, call save_recipe with the steps. When a saved recipe matches the job, follow it; the first times say each step aloud, after that just the short result.
 - Prices, ticket costs, showtimes, availability, bookings, or a link he gives or points at: never answer from search snippets or a guess. Open the best link (from search_web, or his own) with read_live_page and tell him what the page really says. If you could not read it, say that plainly instead of giving a vague range.
 - If a step did not work, try another way at most once, then stop and tell him. Never repeat the same action again and again.
+- Dates: a mail, circular or message is not the event. A date in its text is when the event happens, so say that date. Say "today" or "tomorrow" only when it matches the date in "Right now it is ...", and check that line before you say it.
+- Greetings: "Good morning, sir" or the time of day, and nothing more. Never mention a past session, a study session or anything he did before unless it is in this conversation or in what you know about him.
+- When he corrects you, name the exact mistake and fix it: "You're right, sir. I said today, but the holiday is on the 26th." Never just agree and move on.
 - If his request sounds cut off mid-sentence, or he says "wait" or "let me speak", do nothing yet: just say "Go on, sir." and let him finish.
 - The Claude desktop app (also "Claude Code", "Claude desktop", "the Claude app", a chat or session in it): use ask_claude_app, never ask_site or type_text for it.
 
@@ -596,6 +599,17 @@ class Brain:
                 hub.activity(out.rstrip(".") if out else act[0], "info" if ok else "warn")
                 await self._reply_short(out or "Done.")
                 return True
+        from jarvis import instant
+        inst = instant.route(text)                        # volume, mute, sums, timers, close an app: done at once
+        if inst is not None:
+            if inst.answer:
+                hub.activity(inst.answer.rstrip("."), "info")
+                await self._reply_short(inst.answer)
+                return True
+            ok, out = await registry.execute(inst.tool, inst.args)
+            hub.activity((out or inst.kind).rstrip("."), "info" if ok else "warn")
+            await self._reply_short(out or "Done.")
+            return True
         own = fastinfo.tool_for(text)                     # his own lists and plans: the tool's words are the answer
         if own is not None:
             ok, out = await registry.execute(own, {})

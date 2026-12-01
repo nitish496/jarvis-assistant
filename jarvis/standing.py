@@ -17,8 +17,8 @@ from jarvis import config
 
 FILE = config.DATA_DIR / "standing.json"
 MIN_HOURS, MAX_HOURS = 0.5, 24 * 7
-MORNING_HOUR = 8
-_last_morning = ""
+MORNING_HOUR, MORNING_END = 8, 12              # the morning summary is said between these hours only
+MARK = config.DATA_DIR / "morning_said.txt"   # the day it was last said, so a restart does not say it again
 
 
 def _load() -> list[dict]:
@@ -118,15 +118,15 @@ def morning_summary(now=None) -> str:
 
 async def loop(hub) -> None:
     """Every few minutes: start due standing jobs, and once each morning give the summary."""
-    global _last_morning
     await asyncio.sleep(90)
     while True:
         try:
             run_due()
             now = time.localtime()
             day = time.strftime("%Y-%m-%d")
-            if now.tm_hour >= MORNING_HOUR and _last_morning != day and not hub.busy:
-                _last_morning = day
+            said = MARK.read_text().strip() if MARK.exists() else ""
+            if MORNING_HOUR <= now.tm_hour < MORNING_END and said != day and not hub.busy:
+                MARK.write_text(day)
                 line = morning_summary()
                 hub.say("jarvis", line)
                 hub.emit("announce", text=line)

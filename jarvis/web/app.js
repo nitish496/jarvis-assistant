@@ -16,9 +16,9 @@
   const STATE_TEXT = {
     idle: ["Online", 'Say "Jarvis", or hold Option+Space'],
     listening: ["Listening", "Go ahead"],
-    thinking: ["WORKING", ""],
+    thinking: ["Working", ""],
     speaking: ["Speaking", 'Say "Jarvis, stop" to cut in'],
-    waiting_permission: ["WAITING FOR YOUR OK", ""],
+    waiting_permission: ["Waiting for your OK", ""],
   };
   let ws = null, retry = 500, state = "idle", tasks = [], asks = new Map(), liveMsg = null;
 
@@ -98,13 +98,16 @@
   // ---------------------------------------------------------------- state + captions
   function setState(s, detail) {
     state = s; document.body.dataset.state = s;
-    const [label, hint] = STATE_TEXT[s] || [s.toUpperCase(), ""];
+    const [label, hint] = STATE_TEXT[s] || [s, ""];
+    const shown = s === "waiting_permission" ? "thinking" : s;
+    document.querySelectorAll("#states span").forEach((x) => x.classList.toggle("on", x.dataset.s === shown));
     $("state").textContent = label;
     $("detail").textContent = s === "waiting_permission" ? "" : (detail || hint);
     core.setState(s);
   }
   function caption(text, who) {
-    const c = $("caption"); c.textContent = text || ""; c.classList.toggle("you", who === "user");
+    if (who === "user") return;
+    $("caption").textContent = text || "";
   }
 
   // ---------------------------------------------------------------- chat
@@ -157,16 +160,22 @@
   $("ask-no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
 
   // ---------------------------------------------------------------- capabilities, system, tasks
+  const ASKS = new Set(["Files", "Mail", "Personal"]);
+  const DOT = { System: "#e6e1ff", Tasks: "#e6e1ff", Music: "#e6e1ff", Apps: "#8fb4f0", Web: "#8fb4f0", Screen: "#8fb4f0", Files: "#e0a84a", Mail: "#e0a84a", Personal: "#e0a84a" };
   function setCaps(groups) {
     const box = $("caps"); box.innerHTML = "";
+    let onCount = 0;
     Object.keys(CAPS).forEach((g) => {
-      const on = groups[g] !== false;
+      const on = groups[g] !== false; if (on) onCount++;
       const row = document.createElement("div"); row.className = `cap${on ? "" : " off"}`;
-      row.innerHTML = `<span class="name">${g.toUpperCase()}</span>
-        <button class="sw" role="switch" aria-checked="${on}" aria-label="${g}"></button><span class="what">${CAPS[g]}</span>`;
+      row.innerHTML = `<i aria-hidden="true" style="background:${on ? DOT[g] : "#3a3e50"}"></i>
+        <div class="mid"><div><span class="name">${g}</span>${ASKS.has(g) ? '<span class="asks">asks first</span>' : ""}</div><div class="what" title="${esc(CAPS[g])}">${esc(CAPS[g])}</div></div>
+        <button class="sw" role="switch" aria-checked="${on}" aria-label="${g}"><i></i></button>`;
       row.querySelector(".sw").onclick = () => send({ type: "capability", group: g, on: !on });
       box.appendChild(row);
     });
+    $("capcount").textContent = `${onCount} of ${Object.keys(CAPS).length} on`;
+    core.setCaps(groups);
   }
   // ---------------------------------------------------------------- attachments
   const attached = [];
@@ -204,29 +213,27 @@
   pane.addEventListener("drop", (e) => { e.preventDefault(); pane.classList.remove("drop"); upload(e.dataTransfer.files); });
   $("text").addEventListener("paste", (e) => { const f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); upload(f); } });
 
+  const mark = (box, v) => $(box).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
   let earsMode = "en";
-  function setEars(m) {
-    earsMode = m === "multi" ? "multi" : "en";
-    const b = $("ears"); b.textContent = earsMode === "multi" ? "Ears: all" : "Ears: EN+TE";
-    b.classList.toggle("local", earsMode === "multi");
-  }
-  $("ears").onclick = () => send({ type: "ears", mode: earsMode === "multi" ? "en" : "multi" });
+  function setEars(m) { earsMode = m === "multi" ? "multi" : "en"; mark("earsseg", earsMode); }
+  $("earsseg").querySelectorAll("button").forEach((b) => (b.onclick = () => send({ type: "ears", mode: b.dataset.v })));
   let brainMode = "cloud";
   function setBrain(p) {
-    brainMode = p.mode === "local" ? "local" : "cloud";
-    const b = $("brain"); b.textContent = brainMode === "local" ? "Brain: local" : "Brain: cloud";
-    b.classList.toggle("local", brainMode === "local");
-    b.title = `Thinking with ${p.model || brainMode}. Click to switch to ${brainMode === "local" ? "the cloud model" : "the local model on this Mac"}`;
-    $("provider").textContent = (p.model || "PERSONAL SYSTEM").toUpperCase();
+    brainMode = p.mode === "local" ? "local" : "cloud"; mark("brainseg", brainMode);
+    $("brainseg").title = `Thinking with ${p.model || brainMode}`;
+    $("provider").textContent = p.model || "Personal system";
   }
-  $("brain").onclick = () => send({ type: "provider", mode: brainMode === "local" ? "cloud" : "local" });
+  $("brainseg").querySelectorAll("button").forEach((b) => (b.onclick = () => send({ type: "provider", mode: b.dataset.v })));
   function setListening(paused) {
-    const b = $("listen"); b.setAttribute("aria-pressed", String(!paused)); b.textContent = paused ? "Mic paused" : "Mic on";
+    const b = $("listen"); b.setAttribute("aria-pressed", String(!paused)); $("listen-t").textContent = paused ? "Mic paused" : "Mic on";
   }
   $("listen").onclick = () => send({ type: "listening", paused: $("listen").getAttribute("aria-pressed") === "true" });
+  const hist = { cpu: [], mem: [], bat: [], disk: [] };
   function meter(k, pct, text, hot) {
     const m = document.querySelector(`.meter[data-k="${k}"]`); if (!m) return;
-    m.querySelector("i").style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
+    const h = hist[k]; h.push(Math.max(0, Math.min(100, pct || 0))); while (h.length > 30) h.shift();
+    const pts = h.length < 2 ? [h[0] || 0, h[0] || 0] : h;
+    m.querySelector("polyline").setAttribute("points", pts.map((v, i) => `${(i / (pts.length - 1) * 100).toFixed(1)},${(20 - v / 100 * 19).toFixed(1)}`).join(" "));
     m.querySelector("b").textContent = text; m.classList.toggle("hot", !!hot);
   }
   function setStats(s) {
@@ -268,6 +275,58 @@
     send({ type: "command", text: v, attachments: attached.slice() }); $("text").value = ""; attached.length = 0; drawChips();
   };
   $("stop").onclick = () => send({ type: "stop" });
+  $("actfilter").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+    $("feed").dataset.filter = b.dataset.v; mark("actfilter", b.dataset.v);
+  }));
+  const run = (text) => send({ type: "command", text });
+  [["Check my mail", "Check my mail"], ["What's on today?", "What's on today?"], ["Battery status", "How is my battery?"]].forEach(([label, text]) => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "btn"; b.textContent = label; b.onclick = () => run(text); $("quick").appendChild(b);
+  });
+  // ---- command palette (Cmd+K)
+  const PAL = [
+    ["Check my mail", "Mail", () => run("Check my mail")],
+    ["What's on today?", "Tasks", () => run("What's on today?")],
+    ["Battery status", "System", () => run("How is my battery?")],
+    ["Open the Jobs tab", "Jobs", () => document.querySelector('.tab[data-tab="jobs"]').click()],
+    ["Open the Memory graph", "Memory", () => document.querySelector('.tab[data-tab="memory"]').click()],
+    ["Switch brain to cloud", "Setting", () => send({ type: "provider", mode: "cloud" })],
+    ["Switch brain to local", "Setting", () => send({ type: "provider", mode: "local" })],
+    ["Pause or resume the mic", "Setting", () => $("listen").click()],
+    ["Settings", "Panel", () => window.toggleSettings()],
+    ["Diagnostics", "Panel", () => window.toggleDiag()],
+    ["What to say", "Panel", () => { $("help").hidden = false; }],
+    ["Send feedback", "Panel", () => $("feedback").click()],
+  ];
+  function drawPalette() {
+    const q = $("palette-q").value.trim().toLowerCase(), box = $("palette-items"); box.innerHTML = "";
+    PAL.filter(([t]) => !q || t.toLowerCase().includes(q)).forEach(([t, meta, fn]) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "pal-item";
+      b.innerHTML = `<span>${esc(t)}</span><span>${esc(meta)}</span>`;
+      b.onclick = () => { closePalette(); fn(); };
+      box.appendChild(b);
+    });
+    if (!box.children.length && q) {                         // anything else typed is sent to Jarvis as it is
+      const b = document.createElement("button"); b.type = "button"; b.className = "pal-item";
+      b.innerHTML = `<span>Ask Jarvis: ${esc(q)}</span><span>Enter</span>`; b.onclick = () => { closePalette(); run($("palette-q").value.trim()); };
+      box.appendChild(b);
+    }
+  }
+  function openPalette() { $("palette").hidden = false; $("palette-q").value = ""; drawPalette(); $("palette-q").focus(); }
+  function closePalette() { $("palette").hidden = true; }
+  $("palette-btn").onclick = openPalette; $("palette-x").onclick = closePalette;
+  $("palette-q").oninput = drawPalette;
+  $("palette-q").onkeydown = (e) => {
+    if (e.key === "Escape") { closePalette(); e.stopPropagation(); }
+    else if (e.key === "Enter") { const first = $("palette-items").firstElementChild; if (first) first.click(); }
+  };
+  // ---- a toast with Undo: an action waits a few seconds before it really happens
+  let toastTimer = null, toastUndo = null;
+  window.JarvisToast = (msg, onUndo, ms) => {
+    clearTimeout(toastTimer); toastUndo = onUndo || null;
+    $("toast-msg").textContent = msg; $("toast-undo").hidden = !onUndo; $("toast").hidden = false;
+    toastTimer = setTimeout(() => { $("toast").hidden = true; toastUndo = null; }, ms || 6000);
+  };
+  $("toast-undo").onclick = () => { if (toastUndo) toastUndo(); clearTimeout(toastTimer); $("toast").hidden = true; toastUndo = null; };
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
     document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
     $("pane-chat").hidden = t.dataset.tab !== "chat"; $("pane-tasks").hidden = t.dataset.tab !== "tasks";
@@ -288,7 +347,7 @@
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { send({ type: "stop" }); $("text").blur(); }
     else if (e.key === "/" && !typing()) { e.preventDefault(); document.querySelector('.tab[data-tab="chat"]').click(); $("text").focus(); }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("text").focus(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("palette").hidden ? openPalette() : closePalette(); }
     else if (e.code === "Space" && !typing() && !e.repeat) { e.preventDefault(); ptt(true); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "d") { e.preventDefault(); toggleDiag(); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); toggleSettings(); }
@@ -304,7 +363,7 @@
   }, 500);
 
   // ---------------------------------------------------------------- the core (canvas): core.js
-  const core = window.JarvisCore($("core"));
+  const core = window.JarvisCore3D($("core"));
 
   connect();
 })();

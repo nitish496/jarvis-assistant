@@ -107,6 +107,9 @@ def fetch_multi() -> None:
     snapshot_download(config.WHISPER_MULTI)
 
 
+IDLE_UNLOAD_SECONDS = 20 * 60          # release the speech models after 20 minutes without speech
+
+
 class STT:
     def __init__(self, model: str | None = None):
         self.model = model or config.WHISPER_MODEL
@@ -115,6 +118,7 @@ class STT:
         self._big = None if not model else False   # is the big model on disk? (checked on first use)
         self.mode = "en"                    # "en" or "multi" (set by the voice controller)
         self._models: dict = {}             # repo -> loaded model; mlx_whisper itself keeps only one
+        self._last_use = time.time()        # when a model was last used (idle release)
 
     def _use_model(self, repo: str):
         """Load `repo` once per thread and keep it. mlx_whisper's own cache holds a single model, so before
@@ -125,6 +129,7 @@ class STT:
         import mlx.core as mx
         holder = importlib.import_module("mlx_whisper.transcribe").ModelHolder
         key = (threading.get_ident(), repo)
+        self._last_use = time.time()
         m = self._models.get(key)
         if m is None:
             load = importlib.import_module("mlx_whisper.transcribe").load_model
@@ -132,6 +137,37 @@ class STT:
             self._models[key] = m
         holder.model, holder.model_path = m, repo
         return m
+
+    def unload_idle(self, idle_seconds: float = IDLE_UNLOAD_SECONDS, now: float | None = None) -> bool:
+        """Give the speech models' memory back after a long quiet time. The next speech loads them again (about 8 s).
+        Returns True if anything was released."""
+        now = now or time.time()
+        if not self._models or now - self._last_use < idle_seconds:
+            return False
+        import gc
+        with self._lock:
+            self._models.clear()
+            try:
+                import importlib
+                importlib.import_module("mlx_whisper.transcribe").ModelHolder.model = None
+                import mlx.core as mx
+                mx.clear_cache()
+            except Exception:  # noqa: BLE001
+                pass
+            gc.collect()
+        print("[voice] speech models released after a long quiet time")
+        return True
+
+    def start_idle_watch(self) -> None:
+        """A background check every minute: release the models after IDLE_UNLOAD_SECONDS of quiet."""
+        def watch():
+            while True:
+                time.sleep(60)
+                try:
+                    self.unload_idle()
+                except Exception as e:  # noqa: BLE001
+                    print(f"[voice] idle release failed: {e!r}")
+        threading.Thread(target=watch, daemon=True, name="stt-idle-release").start()
 
     def warm_up(self) -> None:
         t = time.time()
@@ -142,6 +178,7 @@ class STT:
         except Exception as e:  # noqa: BLE001
             print(f"[voice] quick model warm failed: {e!r}")
         self.ready = True
+        self.start_idle_watch()
         print(f"[voice] whisper warm ({self.model}) in {time.time() - t:.1f}s")
 
     def transcribe_fast(self, audio_i16: np.ndarray) -> str:

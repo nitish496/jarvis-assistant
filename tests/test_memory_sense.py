@@ -102,3 +102,10 @@ def test_memory_graph_controls_are_in_the_page():
     assert 'id="memSearch"' in page and 'id="memLegend"' in page and 'id="memInfo"' in page
     for needle in ("wheel", "neighbourhood", "/api/memory-graph", "JarvisMemory"):
         assert needle in js, needle
+
+
+def test_prompt_guards_dates_greetings_and_corrections():
+    text = B.SYSTEM_PROMPT
+    assert "is not the event" in text and "Right now it is" in text          # dates of events, not arrival
+    assert "never mention a past session" in text.lower() or "Never mention a past session" in text
+    assert "name the exact mistake" in text                                 # corrections name the mistake

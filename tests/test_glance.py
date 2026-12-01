@@ -41,7 +41,7 @@ def test_notch_shows_focus_word_and_server_sends_it():
     from pathlib import Path
     root = Path(__file__).parent.parent / "jarvis"
     js = (root / "web" / "notch.js").read_text(encoding="utf-8")
-    assert "focusOn = !!ev.focus" in js and 'return "FOCUS"' in js
+    assert "focusOn = !!ev.focus" in js and 'return "Focus"' in js
     assert '"focus":' in (root / "server.py").read_text(encoding="utf-8")
 
 
@@ -59,7 +59,7 @@ def test_dashboard_has_a_try_saying_panel_with_button_and_h_key():
     root = Path(__file__).parent.parent / "jarvis"
     html = (root / "web" / "index.html").read_text(encoding="utf-8")
     js = (root / "web" / "app.js").read_text(encoding="utf-8")
-    assert 'id="help"' in html and 'id="help-btn"' in html and "TRY SAYING" in html
+    assert 'id="help"' in html and 'id="help-btn"' in html and "Try saying" in html
     for phrase in ("start a pomodoro", "plan my day", "save idea", "how long is this script", "upload checklist", "good night"):
         assert phrase in html, phrase
     assert '=== "h"' in js and '$("help-btn").onclick' in js
