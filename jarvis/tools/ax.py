@@ -13,6 +13,7 @@ import time
 from typing import Optional
 
 MAX_NODES = 1500          # cap for searching a window's contents
+CLICKABLE = ("AXButton", "AXLink", "AXMenuItem", "AXRadioButton", "AXTab", "AXPopUpButton", "AXCheckBox")
 MSG_TIMEOUT = 0.3         # seconds an app may take to answer one Accessibility request
 _TOP = ("AXMenuBar", "AXChildren", "AXTitle", "AXPosition", "AXSize", "AXRole", "AXDescription", "AXEnabled")
 
@@ -49,6 +50,26 @@ def _title(el) -> str:
         if v:
             return str(v)
     return ""
+
+
+_WEB_ON: set = set()     # pids where web content was already switched on
+
+
+def ensure_web_accessibility(pid: int) -> None:
+    """Chromium browsers (Chrome, Brave, Edge, Arc) build a page's accessibility tree only after an app asks for it.
+    Without this the page's links and buttons are invisible to find_control. Asked once per app; a no-op elsewhere."""
+    if pid in _WEB_ON:
+        return
+    try:
+        import ApplicationServices as AS
+        el = _app_element(pid)
+        ok = AS.AXUIElementSetAttributeValue(el, "AXManualAccessibility", True) == 0
+        AS.AXUIElementSetAttributeValue(el, "AXEnhancedUserInterface", True)
+        _WEB_ON.add(pid)
+        if ok:
+            time.sleep(0.6)               # the page tree is built in the background; give it a moment
+    except Exception:
+        _WEB_ON.add(pid)
 
 
 def _children(el) -> list:
@@ -122,17 +143,32 @@ def find_control(text: str, pid: Optional[int] = None) -> Optional[object]:
     for item in _menu_bar_items(pid):
         if _norm(_title(item)) == want:
             return item
+    ensure_web_accessibility(pid)
     app = _app_element(pid)
     win = _attr(app, "AXFocusedWindow") or _attr(app, "AXMainWindow")
     if win is None:
         return None
-    queue, seen = [win], 0
-    while queue and seen < MAX_NODES:
-        el = queue.pop(0)
-        seen += 1
-        if _norm(_title(el)) == want and _attr(el, "AXRole") != "AXWindow":
-            return el
-        queue.extend(_children(el))
+    # Pass 1: exact name. Pass 2: the text appears inside a link or button (web pages often put the label in
+    # the value or in a child, e.g. "00ABC0000 (STUDENT)"). Only for labels of 4+ characters.
+    for exact in (True, False):
+        if not exact and len(want) < 4:
+            break
+        queue, seen = [win], 0
+        while queue and seen < MAX_NODES:
+            el = queue.pop(0)
+            seen += 1
+            role = _attr(el, "AXRole")
+            if role == "AXWindow":
+                queue.extend(_children(el))
+                continue
+            if exact:
+                if _norm(_title(el)) == want:
+                    return el
+            elif role in CLICKABLE:
+                texts = [_norm(_title(el)), _norm(_attr(el, "AXValue")), _norm(_attr(el, "AXDescription"))]
+                if any(want in t for t in texts if t):
+                    return el
+            queue.extend(_children(el))
     return None
 
 

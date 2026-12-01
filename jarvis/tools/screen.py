@@ -232,6 +232,15 @@ async def find_text(text: str, region: tuple[float, float, float, float] | None 
 async def _ax_find(text: str) -> tuple[float, float] | None:
     """Exact position of a control with this exact name in the app in front, from macOS itself
     (menu bar items, buttons, links, tabs). None if there is no such control or it takes too long."""
+    try:                                              # in-process first: sees web page links in Chrome too
+        from jarvis.tools import ax
+        pid = ax.frontmost_pid()
+        el = ax.find_control(text, pid) if pid else None
+        spot = ax.center(el) if el is not None else None
+        if spot:
+            return spot
+    except Exception:
+        pass
     script = f'''
 tell application "System Events"
     tell (first process whose frontmost is true)
