@@ -123,7 +123,20 @@ async def ask_site(site: str, text: str) -> str:
     if key in TYPE_SITES:
         from jarvis.tabs import open_page
         await open_page(TYPE_SITES[key])
-        await asyncio.sleep(4.0)
+        # Wait until the page really has a box (not a fixed guess), then type into it through the page itself.
+        from jarvis.tools import browser
+        for _ in range(24):
+            try:
+                if "box" in await browser._run_js(browser.INDEX_JS):
+                    break
+            except ToolError:
+                pass
+            await asyncio.sleep(0.5)
+        try:
+            await browser.browser_type(text, send=True)
+            return f"Opened {site} and typed it in and sent it."
+        except ToolError:
+            pass                                          # no page scripting: fall back to typing by keyboard
         ok, res = await registry.execute("type_text", {"text": text})
         if not ok:
             raise ToolError(res)
