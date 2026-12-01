@@ -371,6 +371,7 @@ class Brain:
         self.speak = speak
         self.history: list[dict] = []
         self._safe_len = 0
+        self._turn_steps: list = []         # this turn's tool calls: (name, input, ok), for learned routines
         self._parts: list[str] = []         # reply text of the current command
         self._said = ""                     # same, as one string, for partial transcript events
         self.failover = False               # True = on a model failure, hand over to the next server
@@ -491,6 +492,10 @@ class Brain:
             if await self._fast_path(text):
                 return
             await self._chat(text)
+            if self._turn_steps and self._parts:            # answered with safe steps: remember them for next time
+                from jarvis import learned
+                if learned.learn(text, self._turn_steps):
+                    hub.activity("Learned this as a routine", "info")
         finally:
             if hub.state != "idle" and not self.quiet:
                 self._state("idle")
@@ -599,6 +604,15 @@ class Brain:
                 hub.activity(out.rstrip(".") if out else act[0], "info" if ok else "warn")
                 await self._reply_short(out or "Done.")
                 return True
+        from jarvis import learned
+        if learned.forget(text):
+            await self._reply_short("Forgotten, sir.")
+            return True
+        taught = await learned.replay(text)                # a request that worked before: run it, no model
+        if taught is not None:
+            hub.activity("Done from a routine I learned", "info")
+            await self._reply_short(taught)
+            return True
         from jarvis import instant
         inst = instant.route(text)                        # volume, mute, sums, timers, close an app: done at once
         if inst is not None:
@@ -701,6 +715,7 @@ class Brain:
                     m["content"] = MORNING_NOTE
 
     async def _chat(self, text: str) -> None:
+        self._turn_steps = []
         from jarvis import memory
         memory.focus(text)                  # the notes about what he is saying now come up first
         from jarvis import textnorm
@@ -774,6 +789,7 @@ class Brain:
             results = []
             for b in tool_uses:
                 ok, out = await registry.execute(b.name, b.input if isinstance(b.input, dict) else {})
+                self._turn_steps.append((b.name, b.input if isinstance(b.input, dict) else {}, bool(ok)))
                 r = {"type": "tool_result", "tool_use_id": b.id, "content": out or "Done."}
                 if not ok:
                     r["is_error"] = True
@@ -884,8 +900,15 @@ class BrainHost:
         self._cool: dict[str, float] = {}
         self._turns: list[tuple[str, str]] = []
         if restore:
+            # Bring the saved talk back: the model gets it as context, and the dashboard shows it, so a restart
+            # does not look like amnesia.
             from jarvis import conversation
-            self._turns = conversation.load()[-KEEP_TURNS:]
+            from jarvis.core import hub as _hub
+            self._turns = conversation.load()[-conversation.KEEP:]
+            for u, a in self._turns:
+                _hub.transcript.append({"type": "transcript", "role": "user", "text": u, "source": "restored", "final": True})
+                _hub.transcript.append({"type": "transcript", "role": "jarvis", "text": a, "source": "restored", "final": True})
+            del _hub.transcript[:-200]
         self._last_by = None                # the brain that gave the last recorded reply
         self.mode = "local" if settings.get("brain") == "local" else "cloud"
         self.local_note = ""

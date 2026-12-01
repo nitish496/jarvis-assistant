@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.path.expanduser("~/Library/Application Support/Jarvis"))
+DATA_DIR = Path(os.getenv("JARVIS_DATA_DIR") or os.path.expanduser("~/Library/Application Support/Jarvis"))   # tests set JARVIS_DATA_DIR to a scratch folder
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 

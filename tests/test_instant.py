@@ -46,8 +46,8 @@ def test_brain_runs_the_action_through_the_registry_and_skips_the_model(monkeypa
     async def fake_chat(self, text):
         model.append(text)
     monkeypatch.setattr(B.Brain, "_chat", fake_chat)
-    hub.say = lambda who, text, final=True: spoken.append(text) if final else None
-    hub.activity = lambda *a, **k: None
+    monkeypatch.setattr(hub, "say", lambda who, text, final=True: spoken.append(text) if final else None)
+    monkeypatch.setattr(hub, "activity", lambda *a, **k: None)
 
     async def go():
         hub.bind_loop(asyncio.get_running_loop())
@@ -58,3 +58,34 @@ def test_brain_runs_the_action_through_the_registry_and_skips_the_model(monkeypa
     asyncio.run(go())
     assert calls == [("set_mute", {"muted": True}), ("quit_app", {"name": "safari"})]
     assert model == ["close the tab"]          # the tab question is the only one that reached the model
+
+
+def test_a_worked_request_is_learned_and_replayed_without_the_model(tmp_path, monkeypatch):
+    from jarvis import learned
+    monkeypatch.setattr(learned, "FILE", tmp_path / "learned.json")
+    steps = [("set_volume", {"level": 30}, True)]
+    assert learned.learn("turn the sound down to thirty please", steps) is True
+    assert learned.lookup("turn the sound down to thirty") == [["set_volume", {"level": 30}]]
+
+
+def test_risky_or_contextual_requests_are_never_learned(tmp_path, monkeypatch):
+    from jarvis import learned
+    monkeypatch.setattr(learned, "FILE", tmp_path / "learned.json")
+    assert learned.learn("close that tab", [("quit_app", {"name": "safari"}, True)]) is False        # context word
+    assert learned.learn("send the mail to dean", [("send_mail", {"to": "x"}, True)]) is False      # asks first
+    assert learned.learn("mute", [("set_mute", {"muted": True}, False)]) is False                  # failed step
+    assert learned.learn("open the thing", []) is False
+
+
+def test_replay_runs_the_saved_steps_and_forget_removes_them(tmp_path, monkeypatch):
+    from jarvis import learned
+    monkeypatch.setattr(learned, "FILE", tmp_path / "learned.json")
+    learned.learn("set the mood music volume", [("set_volume", {"level": 20}, True)])
+    ran = []
+    async def fake_execute(name, inp=None):
+        ran.append((name, inp)); return True, "Volume is 20."
+    monkeypatch.setattr(registry, "execute", fake_execute)
+    assert asyncio.run(learned.replay("set the mood music volume")) == "Volume is 20."
+    assert ran == [("set_volume", {"level": 20})]
+    assert learned.forget("forget how to set the mood music volume") is True
+    assert learned.lookup("set the mood music volume") is None

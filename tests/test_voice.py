@@ -567,6 +567,14 @@ def _words_eq(vc, text):
 
 
 # ------------------------------------------------------------------ conversation mode (no "Jarvis" every time)
+@pytest.fixture(autouse=True)
+def _barge_tests_need_the_mic(monkeypatch):
+    """These tests check barge-in, which needs the microphone during speech. Half-duplex (the default) turns
+    that off on purpose, so it is switched off here only."""
+    from jarvis.voice import controller as C
+    monkeypatch.setattr(C, "HALF_DUPLEX", False)
+
+
 def _bare(rig, wake, stt):
     vc = VoiceController(frame_source=iter(()), speaker=Speaker(hub=rig.hub, say_cmd=SLEEPER), stt=stt, wake=wake,
                          use_hotkey=False, hub=rig.hub, chime=False, log=lambda *_: None)
@@ -621,6 +629,8 @@ def test_conversation_can_be_turned_off_by_voice(rig, wake, stt, tmp_path, monke
     assert settings.get("conversation") == "off" and conversation_on() is False
     vc._act("conversation mode on", via="wake")
     assert conversation_on() is True
+    import time as _t; _t.sleep(0.5)                    # let the background speaker start its process ...
+    vc.speaker.stop()                                   # ... then stop it: the spoken confirmations must not outlive the test
 
 
 def test_power_helpers_work_and_away_rules():

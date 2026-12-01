@@ -77,3 +77,16 @@ def test_speech_models_are_released_after_a_long_quiet_time():
     assert t.unload_idle() is True and t._models == {}
     t._models, t._last_use = {"y": object()}, time.time()
     assert t.unload_idle() is False and t._models
+
+
+def test_sound_heard_during_or_just_after_his_speech_is_his_own():
+    from jarvis.voice.controller import ECHO_TAIL, heard_while_he_spoke
+    assert heard_while_he_spoke(True, False, 0.0, 100.0)                       # captured while he talked
+    assert heard_while_he_spoke(False, True, 0.0, 100.0)                       # still talking
+    assert heard_while_he_spoke(False, False, 100.0, 100.0 + ECHO_TAIL - 0.1)  # the echo tail
+    assert not heard_while_he_spoke(False, False, 100.0, 100.0 + ECHO_TAIL + 0.1)   # a real reply after the tail
+
+
+def test_half_duplex_is_on_by_default():
+    from jarvis.voice import controller as C
+    assert C.HALF_DUPLEX is True

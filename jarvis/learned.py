@@ -1,0 +1,121 @@
+"""Learned routines (the idea behind Atticus's "learns"): a request that worked once runs again without the model.
+
+When a voice or typed request is answered with safe tool calls that all succeeded, the calls are saved under the
+request's words. The next time the same words come, the saved calls run directly through the normal gate: no model
+call, so it is fast and cannot change its mind. Rules that keep it safe:
+- a step that needs approval (asks first) is never saved and never replayed;
+- requests that depend on context ("this", "that", "it", "the tab") are never saved;
+- at most 200 routines; "forget how to <words>" removes one.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+
+from jarvis import config
+
+FILE = config.DATA_DIR / "learned.json"
+MAX = 200
+_lock = threading.Lock()
+CONTEXT = re.compile(r"\b(this|that|it|them|those|these|the tab|the window|the other|last|previous|again|another)\b")
+
+
+def _key(text: str) -> str:
+    from jarvis import textnorm
+    t = textnorm.clean(text, "'").replace("'", "").strip()
+    t = re.sub(r"^(?:please |can you |could you |hey jarvis |jarvis )+", "", t)
+    t = re.sub(r"(?: please| for me| now)+$", "", t)
+    return re.sub(r"\s+", " ", t).strip(" .?!")
+
+
+def _load() -> dict:
+    try:
+        d = json.loads(FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save(d: dict) -> None:
+    config.save_text(FILE, json.dumps(d, ensure_ascii=False, indent=1))
+
+
+def safe_to_learn(text: str, steps: list) -> bool:
+    """Only plain, repeatable requests with safe, successful steps."""
+    from jarvis.tools import registry
+    key = _key(text)
+    if not steps or len(key.split()) > 8 or len(key) < 4 or CONTEXT.search(key):
+        return False
+    for name, inp, ok in steps:
+        if not ok or name not in registry.REGISTRY or name in ("ask_claude_app", "run_steps", "delegate"):
+            return False
+        tool = registry.REGISTRY[name]
+        if tool.must_ask(inp) or name in registry.ALWAYS_ASK:
+            return False
+    return True
+
+
+def learn(text: str, steps: list) -> bool:
+    if not safe_to_learn(text, steps):
+        return False
+    with _lock:
+        d = _load()
+        d[_key(text)] = {"steps": [[n, i] for n, i, _ in steps], "learned": time.time(), "used": 0}
+        if len(d) > MAX:
+            for k in sorted(d, key=lambda k: d[k].get("used", 0))[: len(d) - MAX]:
+                d.pop(k, None)
+        _save(d)
+    return True
+
+
+def lookup(text: str):
+    """The saved steps for these words, or None."""
+    with _lock:
+        d = _load()
+    hit = d.get(_key(text))
+    return hit["steps"] if hit else None
+
+
+async def replay(text: str):
+    """Run the saved steps through the gate. Returns the reply text, or None if there is nothing to replay."""
+    steps = lookup(text)
+    if not steps:
+        return None
+    from jarvis.tools import registry
+    outs = []
+    for name, inp in steps:
+        tool = registry.REGISTRY.get(name)
+        if tool is None or tool.must_ask(inp) or name in registry.ALWAYS_ASK:
+            return None                              # changed since it was learned: let the model handle it
+        ok, out = await registry.execute(name, inp)
+        if not ok:
+            return None
+        outs.append(out or "Done.")
+    with _lock:
+        d = _load()
+        k = _key(text)
+        if k in d:
+            d[k]["used"] = d[k].get("used", 0) + 1
+            _save(d)
+    return " ".join(o for o in outs if o)[:400] or "Done."
+
+
+def forget(text: str) -> bool:
+    m = re.fullmatch(r"(?:please )?(?:forget|unlearn) (?:how to )?(.+)", _key(text))
+    if not m:
+        return False
+    with _lock:
+        d = _load()
+        k = _key(m.group(1))
+        if k not in d:
+            return False
+        d.pop(k)
+        _save(d)
+    return True
+
+
+def all_routines() -> dict:
+    with _lock:
+        return _load()

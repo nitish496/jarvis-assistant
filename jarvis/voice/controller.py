@@ -127,6 +127,20 @@ def greeting_for(hour: int) -> str:
     return "Hello, sir."
 
 
+ECHO_TAIL = 1.5             # seconds after his speech ends in which only a wake word or a cut-in counts
+# Half-duplex: while Jarvis talks (and for ECHO_TAIL after), the microphone is not listened to at all. His own voice
+# can then never be heard back as a request or a cut-in. Interrupt with Stop all, Esc or Hold to talk.
+# JARVIS_HALF_DUPLEX=0 brings the microphone back during speech (with the echo checks above).
+HALF_DUPLEX = os.getenv("JARVIS_HALF_DUPLEX", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def heard_while_he_spoke(started_speaking: bool, speaking_now: bool, speaking_until: float, now: float, tail: float = ECHO_TAIL) -> bool:
+    """True when this sound was captured while Jarvis was talking, or in the short tail after. His own voice, above all
+    in Telugu or Hindi where Whisper writes it differently from what he said, cannot be told apart by comparing words,
+    so in this window only a wake word or a real cut-in may count."""
+    return bool(started_speaking or speaking_now or now < speaking_until + tail)
+
+
 def is_ack_echo(text: str) -> bool:
     """Jarvis's own acknowledgement ("Go ahead, sir.", "Yes, sir?") heard back through the mic. The word "sir" must be in
     it, so a plain "go ahead" from the user still counts as a request."""
@@ -497,7 +511,9 @@ class VoiceController:
             self._clock += FRAME_SECONDS
             self._reopen_conversation()
             fr = np.asarray(fr, dtype=np.int16)
-            if self.paused and not self._ptt_active:
+            deaf = HALF_DUPLEX and not self._ptt_active and heard_while_he_spoke(
+                False, self.speaker.is_speaking, self.speaker.speaking_until, time.time())
+            if (self.paused and not self._ptt_active) or deaf:
                 preroll.clear()
                 cur, scores, in_utt = [], [], False
                 continue
@@ -551,8 +567,8 @@ class VoiceController:
             # natural cut-in: the user's voice over Jarvis, louder than his own echo, for a moment.
             # The echo level learns only from frames that are NOT a cut-in candidate (so the user's voice
             # never raises the bar it has to clear).
-            # On a Telugu or Hindi reply the English wake probe cannot hear him, so the voice-over check is on for it.
-            if (CUT_IN or self._said_indic) and spk and not self._ptt_active and not utt_cut:
+            # Off unless JARVIS_CUTIN=1: while he talks, his own voice comes back through the mic and counts as a cut-in.
+            if CUT_IN and spk and not self._ptt_active and not utt_cut:
                 voice_over = rms > max(thr, echo_ref * CUT_RATIO)
                 if not voice_over:
                     echo_ref = (1 - ECHO_ALPHA) * echo_ref + ECHO_ALPHA * rms
@@ -828,6 +844,12 @@ class VoiceController:
                 if is_stop(tail):
                     rest = tail
             self._act(rest, via="wake")
+            return
+        # A follow-up (the words right after a bare wake word) is exempt: the ack echo check below handles his own
+        # "Yes, sir?", and the user's command often arrives inside the ack's speech plus the tail.
+        if not has_wake and not u.ptt and not u.cut and not followup and heard_while_he_spoke(
+                bool(u.speaking), self.speaker.is_speaking, self.speaker.speaking_until, time.time()):
+            self._decide("ignored-own-voice", text)          # root fix for him talking to himself
             return
         if convo and not followup and self._convo_hears(text):
             return

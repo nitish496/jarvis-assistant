@@ -9,6 +9,7 @@ import tempfile
 _tmp = tempfile.mkdtemp(prefix="jarvis-test-")
 os.environ["JARVIS_MEMORY_FILE"] = os.path.join(_tmp, "memory.json")
 os.environ["JARVIS_SETTINGS_FILE"] = os.path.join(_tmp, "settings.json")
+os.environ["JARVIS_DATA_DIR"] = _tmp     # every store (actions, chats, prepared drafts, jobs, routines...) goes to the scratch folder
 
 
 import pathlib

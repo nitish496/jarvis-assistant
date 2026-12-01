@@ -109,3 +109,14 @@ def test_prompt_guards_dates_greetings_and_corrections():
     assert "is not the event" in text and "Right now it is" in text          # dates of events, not arrival
     assert "never mention a past session" in text.lower() or "Never mention a past session" in text
     assert "name the exact mistake" in text                                 # corrections name the mistake
+
+
+def test_restart_brings_the_saved_chat_back_to_the_screen_and_the_model(tmp_path, monkeypatch):
+    from jarvis.core import hub as H
+    monkeypatch.setattr(conversation, "FILE", tmp_path / "conversation.json")
+    conversation.save([("what time is it", "It is 2 pm, sir."), ("and tomorrow?", "Tuesday, sir.")])
+    monkeypatch.setattr(H, "transcript", [])
+    h = B.BrainHost(restore=True)
+    assert len(h._turns) == 2 and h._turns[-1] == ("and tomorrow?", "Tuesday, sir.")
+    texts = [t["text"] for t in H.transcript]
+    assert texts == ["what time is it", "It is 2 pm, sir.", "and tomorrow?", "Tuesday, sir."]
