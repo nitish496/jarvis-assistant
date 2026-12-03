@@ -169,3 +169,10 @@ def test_english_sir_is_not_added_to_telugu_or_hindi_replies(monkeypatch):
     assert Brain._sir("బ్యాటరీ 98 శాతం ఉంది సర్.") == "బ్యాటరీ 98 శాతం ఉంది సర్."
     assert Brain._sir("बैटरी 98 प्रतिशत है सर।") == "बैटरी 98 प्रतिशत है सर।"
     assert Brain._sir("సరే.") == "సరే."
+
+
+def test_window_moves_skip_the_model():
+    from jarvis import fastinfo as f
+    assert f.action_for("put finder on the left") == ("arrange_windows", {"placements": [{"app": "finder", "where": "left"}]})
+    assert f.action_for("snap spotify to full screen")[1]["placements"][0]["where"] == "full"
+    assert f.action_for("put it on the left") is None

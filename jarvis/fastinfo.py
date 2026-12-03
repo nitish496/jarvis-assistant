@@ -173,6 +173,12 @@ def action_for(text: str) -> tuple[str, dict] | None:
     m = _OPEN.match(t)
     if m and m.group(1).strip() and len(m.group(1).split()) <= 4:
         return "open_app", {"name": m.group(1).strip()}     # not an app? the brain then asks the model instead
+    m = _WINDOW.match(t)
+    if m:
+        app = m.group(1).strip()
+        where = (m.group(2) or "full").strip()
+        if app and app not in ("it", "this", "that", "them", "these", "those") and where in ("left", "right", "top", "bottom", "full", "maximize", "center"):
+            return "arrange_windows", {"placements": [{"app": app, "where": where}]}   # no model: direct window move
     m = _WIFI.match(t)
     if m:
         word = m.group(1) or m.group(2) or m.group(3) or ""
@@ -181,5 +187,6 @@ def action_for(text: str) -> tuple[str, dict] | None:
     return None
 
 
+_WINDOW = re.compile(r"^(?:please )?(?:put|move|snap|place|set) (?:the )?(.+?) (?:on|to) (?:the )?(left|right|top|bottom|full|maximi[sz]e|center)(?: side| half| of the screen| screen)?(?: please)?$")
 _OPEN = re.compile(r"^(?:please )?(?:open|launch|start) (?:the )?(.+?)(?: app)?(?: please)?$")
 _WIFI = re.compile(r"^(?:please )?(?:turn |switch )?(on|off)? ?(?:the )?wi ?fi(?: (on|off))?$|^(?:please )?wi ?fi (on|off)$")

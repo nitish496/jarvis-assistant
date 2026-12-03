@@ -601,7 +601,7 @@ class Brain:
         act = fastinfo.action_for(text)                   # focus, snooze, pomodoro, open an app, Wi-Fi: done at once
         if act is not None:
             ok, out = await registry.execute(act[0], act[1])
-            if ok or act[0] != "open_app":                # an app that is not found goes on to the model (a website?)
+            if ok or act[0] not in ("open_app", "arrange_windows"):   # not found (a website? a pronoun?): the model decides
                 hub.activity(out.rstrip(".") if out else act[0], "info" if ok else "warn")
                 await self._reply_short(out or "Done.")
                 return True
