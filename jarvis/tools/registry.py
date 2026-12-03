@@ -53,6 +53,8 @@ class Tool:
 
 
 REGISTRY: dict[str, Tool] = {}
+RECENT_OK: list[tuple[str, dict]] = []       # successful actions since the last turn began (for saving a recipe)
+RECENT_MAX = 12
 
 
 def register(tool: Tool) -> Tool:

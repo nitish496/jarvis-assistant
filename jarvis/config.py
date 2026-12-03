@@ -28,6 +28,8 @@ DASHBOARD_URL = f"http://{HOST}:{PORT}/"
 
 # Claude (default per Anthropic guidance; JARVIS_MODEL=claude-haiku-5-5 is the cheap, fast option)
 MODEL = os.getenv("JARVIS_MODEL", "claude-opus-5-5")
+# Easy requests (a greeting, a fact, one simple action) go to this smaller, faster model; hard ones use MODEL.
+FAST_MODEL = os.getenv("JARVIS_FAST_MODEL", "claude-haiku-5-5")
 EFFORT = os.getenv("JARVIS_EFFORT", "low")
 
 # Which model family thinks for Jarvis. "claude" needs ANTHROPIC_API_KEY, "gemini" needs GEMINI_API_KEY.

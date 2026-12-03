@@ -5,6 +5,7 @@ hint. Recipes are plain skill files in ~/Jarvis/skills, the same format as the b
 """
 from __future__ import annotations
 
+import json
 import re
 
 from jarvis import config
@@ -38,6 +39,36 @@ def save(name: str, description: str, steps: list[str]) -> str:
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(DIR / f"{slug}.md")
     return slug
+
+
+def save_calls(slug: str, calls: list) -> None:
+    """The exact actions that did the job, so the recipe can be replayed without the model."""
+    clean = [{"tool": str(t), "input": dict(i)} for t, i in calls if isinstance(i, dict)]
+    if clean:
+        (DIR / f"{slug}.calls.json").write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
+
+
+def calls_for(slug: str) -> list | None:
+    try:
+        d = json.loads((DIR / f"{slug}.calls.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, list) and d else None
+    except Exception:
+        return None
+
+
+def find_by_name(text: str) -> str | None:
+    """The recipe whose name is exactly what he said (ignoring case, punctuation and 'please')."""
+    def norm(x: str) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", x.lower())).replace(" please", "").strip()
+    want = norm(text)
+    if not want or not DIR.exists():
+        return None
+    for f in DIR.glob("*.calls.json"):
+        slug = f.name[:-len(".calls.json")]
+        head = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()[0] if (DIR / f"{slug}.md").exists() else ""
+        if norm(slug.replace("-", " ")) == want or (head.startswith("# ") and norm(head[2:].split(":")[0].replace("-", " ")) == want):
+            return slug
+    return None
 
 
 def times_run(slug: str) -> int:

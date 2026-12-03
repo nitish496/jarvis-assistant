@@ -1,0 +1,60 @@
+"""A recipe that worked is replayed directly, with no model call; a failed step hands over to the model."""
+import asyncio
+
+from jarvis import recipes
+from jarvis.tools import registry
+
+
+def test_recipe_saves_and_finds_its_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Open my study set", "Open the study apps.", ["open Notes", "open Calendar"])
+    recipes.save_calls(slug, [("open_app", {"name": "Notes"}), ("open_app", {"name": "Calendar"})])
+    assert recipes.find_by_name("Open my study set please") == slug
+    assert recipes.find_by_name("open my study set") == slug
+    assert recipes.find_by_name("something else") is None
+    assert recipes.calls_for(slug)[0] == {"tool": "open_app", "input": {"name": "Notes"}}
+
+
+def test_replay_runs_every_call_then_no_model(tmp_path, monkeypatch):
+    from jarvis.brain import Brain
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Two apps", "d", ["open a", "open b"])
+    recipes.save_calls(slug, [("open_app", {"name": "A"}), ("open_app", {"name": "B"})])
+    ran, said = [], []
+
+    async def fake_execute(name, inp=None):
+        ran.append((name, inp))
+        return True, "ok"
+    monkeypatch.setattr(registry, "execute", fake_execute)
+    b = Brain(speak=lambda s: None)
+    b._reply_short = lambda text: asyncio.sleep(0, said.append(text))
+    ok = asyncio.run(b._replay(slug, recipes.calls_for(slug)))
+    assert ok and ran == [("open_app", {"name": "A"}), ("open_app", {"name": "B"})]
+    assert recipes.times_run(slug) == 1 and said == ["Done, sir."]
+
+
+def test_failed_step_gives_the_request_to_the_model(tmp_path, monkeypatch):
+    from jarvis.brain import Brain
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Broken", "d", ["open a"])
+    recipes.save_calls(slug, [("open_app", {"name": "A"}), ("open_app", {"name": "B"})])
+
+    async def failing(name, inp=None):
+        return (inp or {}).get("name") == "A", "x"
+    monkeypatch.setattr(registry, "execute", failing)
+    b = Brain(speak=lambda s: None)
+    assert asyncio.run(b._replay(slug, recipes.calls_for(slug))) is False
+
+
+def test_easy_requests_use_the_fast_model_hard_ones_the_main_one():
+    from jarvis import config
+    from jarvis.brain import Brain
+    assert Brain.is_easy("open calculator")
+    assert Brain.is_easy("how are you")
+    assert not Brain.is_easy("open notes and type a plan for my week")
+    assert not Brain.is_easy("explain why the sky is blue to me in detail please")
+    b = Brain(speak=lambda s: None)
+    b._easy = True
+    assert b._model_for() == config.FAST_MODEL
+    b._easy = False
+    assert b._model_for() == config.MODEL

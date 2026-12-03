@@ -128,7 +128,7 @@ def test_request_shape(isolated):
     b, _ = make([{"chunks": ["Hi."], "content": [text_block("Hi.")]}])
     go(b.handle("hello", "typed"))
     req = b._client.requests[0]
-    assert req["model"] == config.MODEL and req["output_config"] == {"effort": config.EFFORT}
+    assert req["model"] == config.FAST_MODEL and req["output_config"] == {"effort": config.EFFORT}   # "hello" is easy
     for forbidden in ("temperature", "top_p", "tool_choice", "thinking"):
         assert forbidden not in req
     assert req["system"][0]["cache_control"] == {"type": "ephemeral"}

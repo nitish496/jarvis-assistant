@@ -435,9 +435,24 @@ class Brain:
             tools[-1]["cache_control"] = {"type": "ephemeral"}
         return tools
 
+    _easy = False                        # set per request by route_request()
+
+    def _model_for(self) -> str:
+        return config.FAST_MODEL if self._easy else config.MODEL
+
+    @staticmethod
+    def is_easy(text: str) -> bool:
+        """A short, plain request: chat, a fact, or one simple action. Anything with several steps stays hard."""
+        t = _norm(text)
+        if not t or len(t.split()) > 8:
+            return False
+        if re.search(r"\b(and|then|after|also|every|remind|write|explain|plan|research|compare|why|how do|summar|translate|code|fix|build)\b", t):
+            return False
+        return True
+
     def _request(self) -> dict:
         kw: dict = dict(
-            model=config.MODEL,
+            model=self._model_for(),
             max_tokens=MAX_TOKENS,
             system=[{"type": "text", "text": self._system(), "cache_control": {"type": "ephemeral"}}],
             messages=list(self.history),
@@ -489,6 +504,8 @@ class Brain:
         text = (text or "").strip()
         if not text:
             return
+        registry.RECENT_OK.clear()                    # what this request did, for a recipe to save
+        self._easy = self.is_easy(text)              # chooses the small model for easy requests
         try:
             if await self._fast_path(text):
                 return
@@ -500,6 +517,19 @@ class Brain:
         finally:
             if hub.state != "idle" and not self.quiet:
                 self._state("idle")
+
+    async def _replay(self, slug: str, calls: list) -> bool:
+        """Run a saved recipe's actions directly. Returns False (and the model takes over) if any step fails."""
+        from jarvis import recipes
+        for c in calls:
+            ok, out = await registry.execute(c["tool"], c.get("input") or {})
+            if not ok:
+                hub.activity(f"Recipe {slug} did not finish: {out[:80]}", "warn")
+                return False
+        recipes.bump(slug)
+        hub.activity(f"Ran recipe {slug}", "tool")
+        await self._reply_short("Done, sir.")
+        return True
 
     async def _stop_playing(self) -> str:
         from jarvis.tools import media_control
@@ -592,6 +622,12 @@ class Brain:
             hub.activity(reply.rstrip("."), "info")
             await self._reply_short(reply)
             return True
+        from jarvis import recipes
+        slug = recipes.find_by_name(text)
+        if slug and not self.quiet:
+            calls = recipes.calls_for(slug)
+            if calls and await self._replay(slug, calls):
+                return True                              # done with no model call
         from jarvis import fastinfo
         quick = fastinfo.answer(text)                     # the time and the date: no model call needed
         if quick is not None:
