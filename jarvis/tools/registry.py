@@ -87,6 +87,9 @@ def recorded_actions() -> list[tuple[str, dict]]:
 def _record(name: str, inp: dict) -> None:
     if name in NOT_RECORDED or _TURN.get() != _turn_id or not _turn_id:
         return
+    from jarvis import jobs
+    if jobs.current_job():                 # a background job started during this request is not part of its work
+        return
     RECENT_OK.append((name, dict(inp)))
     if len(RECENT_OK) > RECENT_MAX:
         _cut["now"] = True

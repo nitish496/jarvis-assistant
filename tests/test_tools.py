@@ -285,6 +285,14 @@ def test_due_parsing():
     assert tasks.split_due("buy milk")[1] is None
 
 
+def test_a_short_day_name_without_by_or_on_stays_in_the_title():
+    """'study for the SAT' is not a task due on Saturday, and 'read about the sun' is not due on Sunday."""
+    assert tasks.split_due("study for the SAT") == ("study for the SAT", None)
+    assert tasks.split_due("read about the sun") == ("read about the sun", None)
+    assert tasks.split_due("pay rent by fri")[0] == "pay rent" and tasks.split_due("pay rent by fri")[1]
+    assert tasks.split_due("pay rent friday")[0] == "pay rent"
+
+
 def test_task_tools(isolated):
     out = run(registry.run("add_task", {"title": "Prolog lab", "due": "friday"}))
     assert out.startswith("Added task Prolog lab")

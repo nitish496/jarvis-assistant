@@ -89,3 +89,26 @@ def test_replay_runs_the_saved_steps_and_forget_removes_them(tmp_path, monkeypat
     assert ran == [("set_volume", {"level": 20})]
     assert learned.forget("forget how to set the mood music volume") is True
     assert learned.lookup("set the mood music volume") is None
+
+
+def test_a_request_answered_with_a_worked_out_date_is_not_learned(tmp_path, monkeypatch):
+    """'Remind me to call mom tomorrow' became due 2026-12-16 09:00: said again next week, a replay would set the
+    reminder in the past (and it would go off at once). Such steps are left to the model every time."""
+    import asyncio
+
+    from jarvis import learned
+    from jarvis.tools import registry
+    monkeypatch.setattr(learned, "FILE", tmp_path / "learned.json")
+    steps = [("add_reminder", {"title": "Call mom", "due": "2026-12-16 09:00"}, True)]
+    assert learned.learn("remind me to call mom tomorrow", steps) is False
+    assert learned.learn("add task pay rent", [("add_task", {"title": "Pay rent", "due": "2026-12-18"}, True)]) is False
+    assert learned.learn("add task pay rent friday", [("add_task", {"title": "Pay rent", "due": "friday"}, True)]) is True
+    # one learned before this rule existed is not replayed either
+    learned._save({"remind me to call mom tomorrow": {"steps": [["add_reminder", steps[0][1]]], "used": 0}})
+    ran = []
+
+    async def fake(name, inp=None):
+        ran.append(name)
+        return True, "ok"
+    monkeypatch.setattr(registry, "execute", fake)
+    assert asyncio.run(learned.replay("remind me to call mom tomorrow")) is None and ran == []

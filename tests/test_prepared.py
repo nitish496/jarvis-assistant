@@ -112,3 +112,21 @@ def test_sign_off_uses_the_name_from_settings(monkeypatch):
     assert "Sign off with 'Sam'." in prepared.note()
     monkeypatch.setattr(config, "USER_NAME", "")
     assert "without a name" in prepared.note() and "{signoff}" not in prepared.note()
+
+
+def test_approving_twice_at_once_sends_the_reply_once(monkeypatch):
+    """Approve on the dashboard and 'send it' by voice while the Mail app is still sending: one mail, not two."""
+    sent = []
+
+    async def slow_send(sender="", subject="", body=""):
+        sent.append(body)
+        await asyncio.sleep(0.05)
+        return "Reply sent."
+    monkeypatch.setattr(mail, "send_reply", slow_send)
+    item = prepared.add("mail_reply", "x", "body", sender="A", subject="B")
+
+    async def both():
+        return await asyncio.gather(prepared.approve(item["id"]), prepared.approve(item["id"]))
+    outs = asyncio.run(both())
+    assert sent == ["body"]
+    assert "Reply sent." in outs and prepared.open_items() == []

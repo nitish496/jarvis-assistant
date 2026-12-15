@@ -200,3 +200,27 @@ class HostCheckTest(unittest.IsolatedAsyncioTestCase):
         async with self.http.get(base + "/api/health") as r:
             self.assertEqual(r.status, 200)
 
+
+
+def test_approving_a_draft_from_the_dashboard_keeps_the_send_running(monkeypatch):
+    """The send started by the dashboard's Approve is held until it ends: an unheld task can be dropped mid-send."""
+    import asyncio
+
+    from jarvis import core, prepared
+    from jarvis import server as srv
+    started = []
+
+    async def fake_approve(item):
+        started.append(item)
+        await asyncio.sleep(0)
+        return "Sent."
+    monkeypatch.setattr(prepared, "approve", fake_approve)
+
+    async def go():
+        before = set(core._jobs)
+        srv._handle({"type": "prepared_answer", "id": "abc", "allow": True})
+        held = set(core._jobs) - before
+        assert len(held) == 1
+        await asyncio.gather(*held)
+    asyncio.run(go())
+    assert started == ["abc"]

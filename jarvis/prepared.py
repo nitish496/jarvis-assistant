@@ -24,6 +24,7 @@ NOTE = ("\n\nYou are preparing a draft reply for the user to approve. Write only
         "use a short bracketed placeholder such as [date] or [status] where one is needed. Do not use any tools. "
         "Output only the reply text.")
 _tasks: set = set()
+_sending: set = set()          # drafts being sent right now: a second approve must not send the same reply twice
 
 
 def note() -> str:
@@ -96,15 +97,18 @@ async def approve(item_id: str) -> str:
     """The user said yes. Send it through the mail send tool, then mark it sent."""
     items = _load()
     item = next((x for x in items if x["id"] == item_id and x.get("state") == "awaiting"), None)
-    if item is None:
+    if item is None or item_id in _sending:
         return "That draft is no longer waiting."
     if item["kind"] == "mail_reply":
         from jarvis.tools import mail
+        _sending.add(item_id)
         try:
             out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"])
         except Exception as e:  # noqa: BLE001 - keep it waiting so it can be tried again
             _set(item_id, last_error=str(e)[:160])
             return f"I could not send it, sir: {str(e)[:120]}"
+        finally:
+            _sending.discard(item_id)
         _set(item_id, state="sent", sent_at=time.time())
         hub.say("jarvis", f"Sent, sir. {out}")
         return out

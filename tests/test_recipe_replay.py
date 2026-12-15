@@ -151,3 +151,35 @@ def test_background_jobs_and_old_tasks_are_not_recorded():
     asyncio.run(go())
     registry._record("play_song", {})                         # outside any request: a background job
     assert registry.RECENT_OK == []
+
+
+def test_a_background_job_started_in_a_request_is_not_recorded():
+    """'Start a job to ...' inside a request: the job inherits the request's context, but its steps are its own,
+    so 'save that as a recipe' must not replay them."""
+    from jarvis import jobs
+
+    async def go():
+        registry.new_turn()
+        registry._record("open_app", {"name": "Notes"})
+
+        async def job_step():
+            token = jobs.set_current("job1")
+            try:
+                registry._record("send_draft", {})
+            finally:
+                jobs.reset_current(token)
+        await asyncio.create_task(job_step())
+    asyncio.run(go())
+    assert registry.recorded_actions() == [("open_app", {"name": "Notes"})]
+
+
+def test_a_recipe_never_overwrites_a_built_in_skill(tmp_path, monkeypatch):
+    """A recipe called 'Research' is saved beside the research skill, not over it; saving it again updates the recipe."""
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    skill = "# research: look into a question properly\n1. make_plan\n"
+    (tmp_path / "research.md").write_text(skill)
+    slug = recipes.save("Research", "Open my research apps.", ["open Notes", "open Safari"])
+    assert slug != "research" and (tmp_path / "research.md").read_text() == skill
+    assert recipes.save("Research", "Open my research apps.", ["open Notes"]) == slug       # same recipe, updated
+    assert recipes.save("My study set", "d", ["open Notes"]) == "my-study-set"
+    assert recipes.save("My study set", "d", ["open Calendar"]) == "my-study-set"            # resaving keeps its name

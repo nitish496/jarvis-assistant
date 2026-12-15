@@ -25,12 +25,23 @@ def real_steps(steps) -> list[str]:
     return [s.strip() for s in (steps or []) if isinstance(s, str) and sum(c.isalnum() for c in s) >= 3]
 
 
+def _taken_by_skill(slug: str) -> bool:
+    """A skill file of that name exists and is not a recipe (recipes carry a 'Name:' line and their own steps)."""
+    try:
+        head = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()[:3]
+    except OSError:
+        return False
+    return not any(x.startswith("Name: ") for x in head)
+
+
 def save(name: str, description: str, steps: list[str]) -> str:
     """Write a recipe. Returns its skill name. Raises ValueError when there is no real step to save."""
     steps = real_steps(steps)
     if not steps:
         raise ValueError("no real steps")
     slug = _slug(name)
+    if _taken_by_skill(slug):                # "Research" must not overwrite the built-in research skill
+        slug = (slug[:33] + "-recipe")
     body = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
     text = (f"# {slug}: {' '.join(description.split())}\n"
             f"Name: {' '.join(name.split())}\n\n"

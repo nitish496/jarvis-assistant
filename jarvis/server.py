@@ -479,7 +479,7 @@ def _handle(d: dict) -> None:
         from jarvis import prepared
         item = str(d.get("id", ""))
         if d.get("allow"):
-            asyncio.ensure_future(prepared.approve(item))
+            keep(asyncio.ensure_future(prepared.approve(item)))   # held until it ends: a dropped task could stop mid-send
         else:
             prepared.dismiss(item)
         return

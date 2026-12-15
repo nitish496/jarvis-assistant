@@ -20,6 +20,9 @@ FILE = config.DATA_DIR / "learned.json"
 MAX = 200
 _lock = threading.Lock()
 CONTEXT = re.compile(r"\b(this|that|it|them|those|these|the tab|the window|the other|last|previous|again|another)\b")
+# A step whose input holds a date the model worked out ("remind me to call mom tomorrow" -> due 2026-12-16 09:00)
+# is right only on the day it was learned: replayed a week later it would set the reminder in the past.
+DATED = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 
 
 def _key(text: str) -> str:
@@ -54,6 +57,8 @@ def safe_to_learn(text: str, steps: list) -> bool:
         tool = registry.REGISTRY[name]
         if tool.must_ask(inp) or name in registry.ALWAYS_ASK:
             return False
+        if DATED.search(json.dumps(inp, ensure_ascii=False, default=str)):
+            return False
     return True
 
 
@@ -87,8 +92,9 @@ async def replay(text: str):
     outs = []
     for name, inp in steps:
         tool = registry.REGISTRY.get(name)
-        if tool is None or tool.must_ask(inp) or name in registry.ALWAYS_ASK:
-            return None                              # changed since it was learned: let the model handle it
+        if (tool is None or tool.must_ask(inp) or name in registry.ALWAYS_ASK
+                or DATED.search(json.dumps(inp, ensure_ascii=False, default=str))):
+            return None                              # changed since it was learned, or dated: let the model handle it
         ok, out = await registry.execute(name, inp)
         if not ok:
             return None

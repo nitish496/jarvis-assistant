@@ -168,10 +168,17 @@ SETTINGS_FILE = Path(os.getenv("JARVIS_SETTINGS_FILE", "") or DATA_DIR / "settin
 MEMORY_FILE = Path(os.getenv("JARVIS_MEMORY_FILE", "") or DATA_DIR / "memory.json")
 
 
-def save_text(path, text: str) -> None:
-    """Save a small file whole or not at all: written beside the old one, then swapped in."""
+def save_text(path, text: str, mode: int | None = None) -> None:
+    """Save a small file whole or not at all: written beside the old one, then swapped in. mode (e.g. 0o600 for the
+    file with the keys) is set on the new file before any text goes in, so it is never readable by others."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    if mode is None:
+        tmp.write_text(text, encoding="utf-8")
+    else:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        os.fchmod(fd, mode)                      # a .tmp left from before keeps its old mode otherwise
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
     tmp.replace(path)

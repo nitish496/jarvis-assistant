@@ -151,17 +151,24 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
 
 
 _TRAIL = re.compile(
-    r"\s*[,]?\s*\b(?:(?:by|due|on|before)\s+)?"
+    r"\s*[,]?\s*\b(?:(by|due|on|before)\s+)?"
     r"(today|tonight|tomorrow|next week|in \d+ days?|(?:this |next )?(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?"
     r"|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?)\s*$", re.I)
+
+
+_SHORT_DAYS = {"mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun"}
 
 
 def split_due(title: str) -> tuple[str, Optional[str]]:
     """'finish Prolog lab by friday' -> ('finish Prolog lab', '2026-..'). Leaves title alone if no date."""
     m = _TRAIL.search(title)
     if m:
-        # only strip when a real date resulted, and the phrase used a marker or is a plain date word
-        iso = parse_due(m.group(1).replace("tues", "tue").replace("thurs", "thu"))
+        # only strip when a real date resulted, and the phrase used a marker or is a plain date word. A bare short
+        # day name is a word, not a date: "study for the SAT", "read about the sun", "call Mon" keep their title.
+        phrase = m.group(2)
+        if not m.group(1) and phrase.lower() in _SHORT_DAYS:
+            return title.strip(), None
+        iso = parse_due(phrase.replace("tues", "tue").replace("thurs", "thu"))
         if iso and title[:m.start()].strip():
             return title[:m.start()].strip(" ,"), iso
     return title.strip(), None
