@@ -84,7 +84,12 @@ class LiveSession:
         """Tools run beside the call, so a slow one (or one waiting for an OK) never stops the socket being read."""
         t = asyncio.create_task(self._answer_tools(calls))
         self._tools.add(t)
-        t.add_done_callback(self._tools.discard)
+        t.add_done_callback(self._tool_done)
+
+    def _tool_done(self, t: asyncio.Task) -> None:
+        self._tools.discard(t)
+        if not t.cancelled() and t.exception() is not None:   # e.g. the answer could not be sent: say so, once
+            self.say("jarvis", f"(A tool answer was not delivered: {type(t.exception()).__name__})")
 
     async def _receive(self) -> None:
         # One pass of receive() is one model turn; it ends by itself, so loop to keep listening. A pass that brings
@@ -146,6 +151,8 @@ class LiveSession:
                 _, late = await asyncio.wait(set(self._tools), timeout=5)
                 for t in late:
                     t.cancel()
+                if late:
+                    await asyncio.gather(*late, return_exceptions=True)
             self.on_state("closed")
 
 

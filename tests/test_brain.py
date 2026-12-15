@@ -381,3 +381,8 @@ def test_attach_registers_handler(isolated):
     b = Brain(client=ExplodingClient())
     b.attach()
     assert hub._command_handler == b.handle
+
+
+def test_morning_briefing_keeps_its_description():
+    from jarvis.brain import Brain
+    assert (Brain._morning.__doc__ or "").startswith("He said good morning")

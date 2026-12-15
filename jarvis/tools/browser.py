@@ -74,12 +74,18 @@ async def browser_page() -> str:
     return f"{data['title']} ({data['url']})\n{data['text']}"
 
 
+LABEL_JS = ("function(e){return (e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||"
+            "e.innerText||e.value||e.alt||'').replace(/\\s+/g,' ').trim().slice(0,80);}")
 RISKY_JS = ("/\\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|trash|discard|"
             "submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe)\\b/")
 # Clicks that send, buy, pay or delete must be asked about, like send_mail is (ALWAYS_ASK).
 RISKY = re.compile(r"\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|"
                    r"trash|discard|submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe)\b")
 LAST_CONTROLS: dict[int, str] = {}          # number -> label, from the last browser_controls read
+
+
+class SendUnclear(ToolError):
+    """The text was typed and a send was tried, but the page does not show it went. Never type or send again blindly."""
 
 
 def risky(label: str) -> bool:
@@ -108,8 +114,14 @@ async def browser_controls() -> str:
 async def browser_click(target: str = "", index: int = 0) -> str:
     """Click a control on the front page by its number from browser_controls, or by the words on it."""
     if index:
+        # Numbers are given out again whenever the page is read or changes, so check that number N is still the
+        # control the user was (or was not) asked about before clicking it.
+        expected = LAST_CONTROLS.get(int(index))
         js = (f"(function(){{var e=document.querySelector('[data-jid=\"{int(index)}\"]');"
-              "if(!e)return 'missing';e.scrollIntoView({block:'center'});e.click();return 'clicked';})()")
+              f"if(!e)return 'missing';var lab=({LABEL_JS})(e);var want={json.dumps(expected)};"
+              "if(want!==null&&lab!==want)return 'changed';"
+              f"if(want!==null&&!{json.dumps(risky(expected or ''))}&&{RISKY_JS}.test(lab.toLowerCase()+' '+(e.title||'').toLowerCase()))return 'risky:'+lab;"
+              "e.scrollIntoView({block:'center'});e.click();return 'clicked';})()")
     else:
         want = re.sub(r"\s+", " ", target.lower()).strip()
         if not want:
@@ -120,12 +132,16 @@ async def browser_click(target: str = "", index: int = 0) -> str:
               "var t=((e.getAttribute('aria-label')||'')+' '+(e.innerText||'')+' '+(e.value||'')+' '+(e.title||'')).toLowerCase().replace(/\\s+/g,' ');"
               "var s=t===w?3:(t.indexOf(w)>=0?2:0);if(s>score){score=s;best=e;}});"
               "if(!best)return 'missing';"
-              "var lab=((best.getAttribute('aria-label')||'')+' '+(best.innerText||'')+' '+(best.value||'')).trim();"
+              "var lab=((best.getAttribute('aria-label')||'')+' '+(best.innerText||'')+' '+(best.value||'')+' '+(best.title||'')+' '+(best.getAttribute('alt')||'')+' '+(best.getAttribute('placeholder')||'')).replace(/\\s+/g,' ').trim();"
               f"if({json.dumps(not risky(want))}&&{RISKY_JS}.test(lab.toLowerCase()))return 'risky:'+lab.slice(0,60);"
               "best.scrollIntoView({block:'center'});best.click();return 'clicked';})()")
     res = await _run_js(js)
     if res == "missing":
         raise ToolError(f"I could not find {target or 'number ' + str(index)} on the page. Read the controls again.")
+    if res == "changed":
+        LAST_CONTROLS.clear()
+        raise ToolError("The page changed since its controls were read, so that number may be a different button now. "
+                        "Read the controls again.")
     if str(res).startswith("risky:"):
         raise ToolError(f"The closest match is '{res[6:]}', which sends, buys or deletes. Click it by that exact name "
                         "so the user is asked first.")
@@ -138,6 +154,7 @@ async def browser_type(text: str, box: str = "", send: bool = False) -> str:
     js = (f"(function(){{var w={json.dumps(want)};var boxes=[];"
           "document.querySelectorAll('textarea,input:not([type=hidden]),[contenteditable=true],[role=textbox]').forEach(function(e){"
           "var r=e.getBoundingClientRect();if(r.width<20||r.height<8)return;boxes.push(e);});"
+          "document.querySelectorAll('[data-jtyped]').forEach(function(e){e.removeAttribute('data-jtyped')});"
           "if(!boxes.length)return 'nobox';var pick=null;"
           "if(w){pick=boxes.find(function(e){var t=((e.getAttribute('aria-label')||'')+' '+(e.placeholder||'')+' '+(e.name||'')).toLowerCase();return t.indexOf(w)>=0;});}"
           "if(!pick){boxes.sort(function(a,b){return b.getBoundingClientRect().bottom-a.getBoundingClientRect().bottom;});pick=boxes[0];}"
@@ -156,27 +173,37 @@ async def browser_type(text: str, box: str = "", send: bool = False) -> str:
     if res == "notabox":
         raise ToolError("That box does not take typing from the page. Click it and use type_text instead.")
     if not send:
+        await _run_js("(function(){document.querySelectorAll('[data-jtyped]').forEach(function(e){"
+                      "e.removeAttribute('data-jtyped')});return 'ok';})()")
         return "Typed it into the box. Not sent yet."
-    # Synthetic Enter key events are ignored by most pages, so submit the form, or press the nearest send button.
+    # Synthetic Enter key events are ignored by most pages, so submit the box's own form, or press a send button
+    # right next to the box (never one elsewhere on the page). Keys are the last resort.
     press = ("(function(){var e=document.querySelector('[data-jtyped]');if(!e)return 'none';"
              "if(e.form&&e.form.requestSubmit){e.form.requestSubmit();return 'form';}"
-             "var root=e.closest('form,[role=form],[role=search],main,body')||document.body;"
-             "var b=Array.from(root.querySelectorAll('button,[role=button],input[type=submit]')).find(function(x){"
+             "var b=null,p=e.parentElement;"
+             "for(var d=0;p&&d<4&&!b;d++,p=p.parentElement){"
+             "b=Array.from(p.querySelectorAll('button,[role=button],input[type=submit]')).find(function(x){"
              "var t=((x.getAttribute('aria-label')||'')+' '+(x.innerText||'')+' '+(x.value||'')+' '+(x.title||'')).toLowerCase();"
-             "return /\\b(send|submit|search|ask|go)\\b/.test(t)&&!x.disabled;});"
+             "return /\\b(send|submit|search|ask)\\b/.test(t)&&!x.disabled;})||null;}"
              "if(b){b.click();return 'button';}"
              "['keydown','keypress','keyup'].forEach(function(t){e.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}))});"
              "return 'keys';})()")
     how = await _run_js(press)
-    if how in ("form", "button"):
-        await asyncio.sleep(0.8)
     check = ("(function(){var e=document.querySelector('[data-jtyped]');"
              "if(!e)return 'gone';var v=e.isContentEditable?e.innerText:e.value;"
-             "e.removeAttribute('data-jtyped');return (v||'').trim()?'still':'cleared';})()")
-    after = await _run_js(check)
-    if how in ("form", "button") or after in ("gone", "cleared"):
+             "return (v||'').trim()?'still':'cleared';})()")
+    after = "still"
+    for _ in range(6):                                   # pages clear the box a moment after sending
+        await asyncio.sleep(0.25)
+        after = await _run_js(check)
+        if after in ("gone", "cleared"):
+            break
+    await _run_js("(function(){document.querySelectorAll('[data-jtyped]').forEach(function(e){"
+                  "e.removeAttribute('data-jtyped')});return 'ok';})()")
+    if after in ("gone", "cleared"):
         return "Typed it and sent it."
-    raise ToolError("Typed it, but the page did not take the send. Press return with press_keys.")
+    raise SendUnclear("Typed it, but I cannot tell whether it was sent: the text is still in the box. Look at the "
+                      "page before doing anything else, so it is not sent twice.")
 
 
 async def wait_for(text: str, seconds: int = 10) -> str:

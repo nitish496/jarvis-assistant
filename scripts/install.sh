@@ -5,7 +5,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+# A Terminal running under Rosetta reports x86_64, so also ask the hardware itself.
+ARM="$(uname -m)"
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then ARM=arm64; fi
+if [ "$(uname -s)" != "Darwin" ] || [ "$ARM" != "arm64" ]; then
   echo "Jarvis needs a Mac with Apple Silicon (M1 or newer)."; exit 1
 fi
 if ! command -v uv >/dev/null 2>&1; then
@@ -14,8 +17,12 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Making the Python 3.12 environment in .venv ..."
-uv venv --python 3.12 .venv
+if [ -x .venv/bin/python ]; then
+  echo "Using the existing .venv ..."
+else
+  echo "Making the Python 3.12 environment in .venv ..."
+  uv venv --python 3.12 .venv
+fi
 echo "Installing packages (a few minutes the first time) ..."
 uv pip install --python .venv/bin/python -r requirements.txt
 
@@ -27,7 +34,16 @@ if [ ! -f .env ]; then
   echo
   [ -n "${NAME:-}" ] && printf '\nJARVIS_USER_NAME=%s\n' "$NAME" >> .env
   if [ -n "${KEY:-}" ]; then
-    /usr/bin/sed -i '' "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=$KEY|" .env
+    # Written by the shell itself, so the key never shows in the process list and any character in it is safe.
+    TMP="$(mktemp .env.XXXXXX)"
+    chmod 600 "$TMP"
+    while IFS= read -r LINE || [ -n "$LINE" ]; do
+      case "$LINE" in
+        ANTHROPIC_API_KEY=*) printf 'ANTHROPIC_API_KEY=%s\n' "$KEY" ;;
+        *) printf '%s\n' "$LINE" ;;
+      esac
+    done < .env > "$TMP"
+    mv "$TMP" .env
   fi
   echo "Wrote .env (only readable by you)."
 else

@@ -134,11 +134,14 @@ async def ask_site(site: str, text: str) -> str:
             except (ToolError, ValueError):
                 pass
             await asyncio.sleep(0.5)
+        browser.LAST_CONTROLS.clear()                     # INDEX_JS above gave the page new numbers
         try:
             await browser.browser_type(text, send=True)
             return f"Opened {site} and typed it in and sent it."
+        except browser.SendUnclear as e:
+            return f"Opened {site} and typed it in. {e}"  # typed already: typing again would double it
         except ToolError:
-            pass                                          # no page scripting: fall back to typing by keyboard
+            pass                                          # no box or no page scripting: type by keyboard instead
         ok, res = await registry.execute("type_text", {"text": text})
         if not ok:
             raise ToolError(res)

@@ -740,10 +740,10 @@ class Brain:
                                 "on it and tell you when it finishes or needs you.")
 
     async def _morning(self) -> None:
-        self._easy = False                  # the briefing gathers mail, news and the calendar: the big model reads it
         """He said good morning. Gather the day (news, mail, calendar, tasks, weather) at once, here,
         and have the model tell it in a fixed order. Gathering it here, not through a tool call,
         makes it work the same on every brain, the small local one included."""
+        self._easy = False                  # the briefing gathers mail, news and the calendar: the big model reads it
         from .tools.briefing import daily_briefing
         hub.activity("Morning briefing", "info")
         self._state("thinking", "gathering your day")

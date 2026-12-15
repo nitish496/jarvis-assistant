@@ -106,3 +106,48 @@ def test_long_recipe_names_still_match(tmp_path, monkeypatch):
     slug = recipes.save(name, "d", ["open notes"])
     recipes.save_calls(slug, [("open_app", {"name": "Notes"})])
     assert recipes.find_by_name(name) == slug and recipes.find_by_name("Please " + name) == slug
+
+
+def test_steps_that_read_something_out_are_left_to_the_model():
+    import jarvis.tools  # noqa: F401
+    from jarvis.tools.recipe_tools import replayable
+    assert replayable([("open_app", {"name": "Mail"}), ("check_mail", {})]) == []
+    assert replayable([("open_app", {"name": "Mail"})]) == [("open_app", {"name": "Mail"})]
+
+
+def _run_in_turn(*names):
+    """Run tool calls as one request does: a new turn, then the calls, all in the request's own context."""
+    async def go():
+        registry.new_turn()
+        for n in names:
+            registry._record(n, {})
+    asyncio.run(go())
+
+
+def test_a_job_longer_than_the_record_saves_no_calls():
+    _run_in_turn(*["open_app"] * (registry.RECENT_MAX + 5))
+    assert registry.recorded_actions() == []
+    _run_in_turn()                                            # "save that as a recipe" said next
+    assert registry.recorded_actions() == []
+
+
+def test_save_that_never_reaches_back_past_a_turn_with_no_actions():
+    _run_in_turn("open_app")
+    _run_in_turn()                                            # a plain question
+    _run_in_turn()                                            # "save that"
+    assert registry.recorded_actions() == []
+    _run_in_turn("open_app")
+    _run_in_turn()
+    assert registry.recorded_actions() == [("open_app", {})]
+
+
+def test_background_jobs_and_old_tasks_are_not_recorded():
+    async def go():
+        registry.new_turn()
+        registry._record("open_app", {})
+        late = asyncio.create_task(asyncio.sleep(0))          # a task the first request left running
+        await late
+        registry.new_turn()                                   # the next request starts
+    asyncio.run(go())
+    registry._record("play_song", {})                         # outside any request: a background job
+    assert registry.RECENT_OK == []

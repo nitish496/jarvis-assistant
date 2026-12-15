@@ -237,3 +237,33 @@ def test_tools_that_need_an_ok_are_refused_at_once_in_live_mode():
     import jarvis.tools  # noqa: F401
     assert "needs the user's OK" in asyncio.run(lr.needs_ok_refusal("send_mail", {}))
     assert asyncio.run(lr.needs_ok_refusal("get_time", {})) is None
+
+
+def test_speaker_close_waits_for_the_playback_thread():
+    pytest.importorskip("numpy")
+    from jarvis.voice import live_runner as lr
+
+    class Out:
+        def write(self, b):
+            pass
+    sp = lr.Speaker(Out())
+    sp.close()
+    assert not sp._t.is_alive()
+
+
+def test_a_tool_answer_that_fails_to_send_is_reported():
+    said = []
+    sess = ls.LiveSession.__new__(ls.LiveSession)
+    sess._tools = set()
+    sess.say = lambda who, text: said.append(text)
+
+    async def go():
+        async def boom():
+            raise ConnectionError("socket closed")
+        t = asyncio.create_task(boom())
+        sess._tools.add(t)
+        t.add_done_callback(sess._tool_done)
+        await asyncio.gather(t, return_exceptions=True)
+        await asyncio.sleep(0)
+    asyncio.run(go())
+    assert said and "ConnectionError" in said[0] and not sess._tools

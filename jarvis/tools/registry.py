@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import subprocess
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
@@ -53,22 +54,43 @@ class Tool:
 
 
 REGISTRY: dict[str, Tool] = {}
-RECENT_OK: list[tuple[str, dict]] = []       # successful actions since the last turn began (for saving a recipe)
+RECENT_OK: list[tuple[str, dict]] = []       # successful actions in this turn (for saving a recipe)
 LAST_TURN_OK: list[tuple[str, dict]] = []    # the previous turn's actions: "save that as a recipe" is usually said next
-RECENT_MAX = 12
+RECENT_MAX = 40
 NOT_RECORDED = {"save_recipe", "save_routine"}   # saving is not part of the job being saved
+_TURN = contextvars.ContextVar("jarvis_turn", default=0)   # which request a tool call belongs to (0: none)
+_turn_id = 0
+_cut = {"now": False, "last": False}         # a list that grew past RECENT_MAX is not the whole job
 
 
 def new_turn() -> None:
-    """Called at the start of each request: keep the last turn's actions, start a fresh list."""
-    if RECENT_OK:
-        LAST_TURN_OK[:] = RECENT_OK
+    """Called at the start of each request. The previous turn's actions become LAST_TURN_OK even when there were
+    none, so "save that" never reaches back past a turn that did nothing. Only tool calls made while this request
+    runs are recorded, not those of background jobs or tasks left over from an earlier request."""
+    global _turn_id
+    LAST_TURN_OK[:] = RECENT_OK
+    _cut["last"] = _cut["now"]
     RECENT_OK.clear()
+    _cut["now"] = False
+    _turn_id += 1
+    _TURN.set(_turn_id)
 
 
 def recorded_actions() -> list[tuple[str, dict]]:
-    """The actions a recipe saved now should replay: this turn's, or else the previous turn's."""
-    return list(RECENT_OK) or list(LAST_TURN_OK)
+    """The actions a recipe saved now should replay: this turn's, or else the previous turn's. Empty when that list
+    was cut short, because replaying part of a job and saying it is done would be wrong."""
+    if RECENT_OK:
+        return [] if _cut["now"] else list(RECENT_OK)
+    return [] if _cut["last"] else list(LAST_TURN_OK)
+
+
+def _record(name: str, inp: dict) -> None:
+    if name in NOT_RECORDED or _TURN.get() != _turn_id or not _turn_id:
+        return
+    RECENT_OK.append((name, dict(inp)))
+    if len(RECENT_OK) > RECENT_MAX:
+        _cut["now"] = True
+        del RECENT_OK[:-RECENT_MAX]
 
 
 def register(tool: Tool) -> Tool:
@@ -195,9 +217,7 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         hub.activity(f"Failed: {summary}", "error", level)
         return False, f"Error: {msg}"
     actionlog.log(name, inp, level, "ok", result)
-    if name not in NOT_RECORDED:
-        RECENT_OK.append((name, dict(inp)))
-        del RECENT_OK[:-RECENT_MAX]
+    _record(name, inp)
     if job:
         jobs.log(job, f"Done: {summary}. {result[:140]}")
     hub.activity(summary, "tool", level)

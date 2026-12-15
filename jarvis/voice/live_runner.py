@@ -66,9 +66,11 @@ class Speaker:
                 self.out.write(pcm[i:i + self.PIECE])
                 self.last_sound = time.monotonic()
 
-    def close(self) -> None:
+    def close(self, wait: float = 1.0) -> None:
+        """Stop playing and wait for the playback thread, so the output stream is never closed under a write."""
         self.cut()
         self.q.put(None)
+        self._t.join(timeout=wait)
 
 
 def _speaker():

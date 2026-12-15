@@ -1,6 +1,8 @@
 """Save a job that worked as a recipe, and say the steps the first times."""
 from __future__ import annotations
 
+import re
+
 from jarvis import recipes
 from jarvis.tools.registry import Tool, register, schema
 
@@ -13,13 +15,21 @@ SCREEN_OR_MODEL = {"click_on_screen", "type_text", "type_into_box", "press_keys"
                    "browser_click", "browser_type", "phone_type", "phone_key", "ask_claude_app", "run_steps", "delegate"}
 
 
+# Steps whose result is something to tell the user (mail, news, a file, the screen). A replay only says "Done",
+# so a recipe with one of these is left to the model, which reads the result out.
+READS = re.compile(r"^(check_|read_|list_|search_|find_|get_|look_|phone_look|phone_status|view_|recall$|news$|weather$|"
+                   r"now_playing$|current_page$|system_stats$|daily_briefing$|mail_attention$|claude_task_status$|"
+                   r"what_can_you_do$|study_plan$|make_plan$|phone_ask$)|_unread$")
+
+
 def replayable(calls: list) -> list:
     """The calls to replay without the model, or none at all when any step must not be done blind (half a recipe
     replayed and then 'Done' would be worse than letting the model follow the written steps)."""
     from jarvis.tools import registry
     for name, inp in calls:
         t = registry.REGISTRY.get(name)
-        if t is None or name in SCREEN_OR_MODEL or name in registry.ALWAYS_ASK or t.must_ask(dict(inp)):
+        if (t is None or name in SCREEN_OR_MODEL or READS.search(name) or name in registry.ALWAYS_ASK
+                or t.must_ask(dict(inp))):
             return []
     return list(calls)
 
