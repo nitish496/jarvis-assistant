@@ -27,13 +27,24 @@ def real_steps(steps) -> list[str]:
     return [s.strip() for s in (steps or []) if isinstance(s, str) and sum(c.isalnum() for c in s) >= 3]
 
 
-def _taken_by_skill(slug: str) -> bool:
-    """A built-in skill has that name (a recipe left there by an older version, with its 'Name:' line, does not count)."""
+STEPS_LINE = "Steps (do them in order; check the screen after each one):"   # in every recipe ever saved
+
+
+def _is_recipe(md) -> bool:
+    """A skill file Jarvis saved as a recipe, not a built-in skill or one he wrote himself. Newer recipes carry a
+    'Name:' line; recipes from older versions had none, but always the steps line, and often saved actions."""
     try:
-        head = (BUILT_IN / f"{slug}.md").read_text(encoding="utf-8").splitlines()[:3]
+        lines = md.read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
-    return not any(x.startswith("Name: ") for x in head)
+    return (any(x.startswith("Name: ") for x in lines[:3]) or STEPS_LINE in lines
+            or md.with_suffix(".calls.json").exists())
+
+
+def _taken_by_skill(slug: str) -> bool:
+    """A built-in skill has that name (a recipe left there by an older version does not count)."""
+    md = BUILT_IN / f"{slug}.md"
+    return md.exists() and not _is_recipe(md)
 
 
 def _name_of(slug: str) -> str | None:
@@ -55,8 +66,8 @@ def _free_slug(name: str) -> str:
     slug, n = base, 1
     while True:
         had = _name_of(slug)
-        if had is None or had.lower() == want.lower():
-            return slug
+        if had is None or had.lower() == want.lower() or (had == "" and slug == base):
+            return slug                      # free, the same recipe, or an older one (no Name line) of this name
         n += 1
         slug = f"{base[:36]}-{n}"
 
@@ -80,18 +91,14 @@ def save(name: str, description: str, steps: list[str]) -> str:
 
 def move_old() -> int:
     """Recipes saved by older versions into the app's skills folder move to the data folder (once, at start).
-    Only recipe files are moved: a .md with a 'Name:' line, and its .calls.json and .count. Returns how many."""
+    Only recipe files are moved (see _is_recipe), with their .calls.json and .count. Returns how many."""
     import shutil
     moved = 0
     if not BUILT_IN.exists():
         return 0
     for md in list(BUILT_IN.glob("*.md")):
-        try:
-            head = md.read_text(encoding="utf-8").splitlines()[:3]
-        except OSError:
-            continue
-        if not any(x.startswith("Name: ") for x in head):
-            continue                          # a built-in skill
+        if not _is_recipe(md):
+            continue                          # a built-in skill, or one he wrote himself
         DIR.mkdir(parents=True, exist_ok=True)
         for f in (md, md.with_suffix(".calls.json"), md.with_suffix(".count")):
             if not f.exists():

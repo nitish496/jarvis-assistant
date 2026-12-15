@@ -138,13 +138,18 @@ def add(fact: str, kind: str = "") -> bool:
     return True
 
 
+def _flat(text) -> str:
+    """Lower case with every run of spaces or line breaks as one space, so spacing never decides a match."""
+    return " ".join(str(text).lower().split())
+
+
 def forget(text: str) -> list[str]:
     """Remove every note that contains this text as whole words (or whose id is this id). Returns what went.
     Text that is only small words ("he", "the") forgets nothing: as a plain substring it matched every note."""
-    t = " ".join(str(text).lower().split())
+    t = _flat(text)
     notes = _load()
     words = re.compile(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])") if t and _tokens(t) else None
-    gone = [n for n in notes if t and (t == n["id"] or (words and words.search(n["text"].lower())))]
+    gone = [n for n in notes if t and (t == n["id"] or (words and words.search(_flat(n["text"]))))]
     if gone:
         _write([n for n in notes if n not in gone])
     return [n["text"] for n in gone]
@@ -153,7 +158,8 @@ def forget(text: str) -> list[str]:
 def pin(text: str) -> bool:
     """Never let this note go and always include it."""
     notes = _load()
-    hit = next((n for n in notes if str(text).lower().strip() in n["text"].lower()), None)
+    t = _flat(text)
+    hit = next((n for n in notes if t and t in _flat(n["text"])), None)
     if not hit:
         return False
     hit["pinned"] = True

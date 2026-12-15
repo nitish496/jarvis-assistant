@@ -257,8 +257,43 @@ def test_an_old_copy_never_hides_the_recipe_already_in_the_data_folder(tmp_path,
     assert "new steps" in skills.all_skills()["tea"][1]
 
 
+def test_recipes_saved_by_the_old_version_move_and_still_replay(tmp_path, monkeypatch):
+    """The old save() wrote no 'Name:' line: those recipes are moved all the same (with their actions and count),
+    still found by name, and saving the same name again replaces them instead of making a copy."""
+    from jarvis import skills
+    built, data = tmp_path / "skills", tmp_path / "data" / "recipes"
+    built.mkdir()
+    (built / "research.md").write_text("# research: look into a question\n\n1. read\n")
+    (built / "my-own.md").write_text("# my-own: a skill he wrote\n\n1. do it\n")
+    (built / "open-my-work-apps.md").write_text(
+        "# open-my-work-apps: opens work apps\n\nSteps (do them in order; check the screen after each one):\n1. open Notes\n")
+    (built / "open-my-work-apps.calls.json").write_text('[{"tool":"open_app","input":{"name":"Notes"}}]')
+    (built / "open-my-work-apps.count").write_text("4")
+    (built / "tidy-up.md").write_text(
+        "# tidy-up: saved from a routine\n\nSteps (do them in order; check the screen after each one):\n1. close apps\n")
+    monkeypatch.setattr(recipes, "BUILT_IN", built)
+    monkeypatch.setattr(recipes, "DIR", data)
+    monkeypatch.setattr(skills, "DIR", built)
+    assert recipes.move_old() == 2
+    assert sorted(p.name for p in built.iterdir()) == ["my-own.md", "research.md"]
+    assert recipes.find_by_name("open my work apps") == "open-my-work-apps"
+    assert recipes.calls_for("open-my-work-apps") and recipes.times_run("open-my-work-apps") == 4
+    assert recipes.save("Open my work apps", "d", ["open Notes", "open Mail"]) == "open-my-work-apps"
+    assert recipes.save("research", "d", ["read a lot"]) == "research-recipe"     # a built-in keeps its name
+
+
 def test_a_look_up_in_the_save_turn_does_not_hide_the_job_before_it():
     """'Save that': the model may first read something (list_tasks, recall) before saving; the job is still the one before."""
     _run_in_turn("open_app", "set_volume")
     _run_in_turn("list_tasks")                                # the save turn: one read, then save_recipe
     assert registry.recorded_actions() == [("open_app", {}), ("set_volume", {})]
+
+
+def test_a_step_with_a_date_is_never_replayed_blind():
+    """'Remind me to call mom tomorrow' saved with due=2026-12-16: replayed a week later it would be in the past."""
+    import jarvis.tools  # noqa: F401
+    from jarvis.tools.recipe_tools import replayable
+    plain = [("add_reminder", {"text": "call mom"})]
+    assert replayable(plain) == plain
+    assert replayable([("add_reminder", {"text": "call mom", "due": "2026-12-16 09:00"})]) == []
+    assert replayable([("add_reminder", {"text": "call mom", "due": "16/12/2026"})]) == []

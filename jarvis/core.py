@@ -168,14 +168,15 @@ class Hub:
                 "permissions": [dict(v) for v in self._pending_info.values()]}
 
     # ---------------------------------------------------------------- commands
-    def submit(self, text: str, source: str = "typed", show: bool = True) -> None:
+    def submit(self, text: str, source: str = "typed", show: bool = True) -> "asyncio.Future | None":
         """Hand a user command to the brain. A new command cancels the one in progress
         (that is what makes 'Jarvis, <new request>' cut off the current reply). show=False: a request Jarvis makes
         himself (the start-up briefing), run the same way (Stop ends it, it never overlaps another) but not shown
-        as something he said."""
+        as something he said. Returns the request's task (None when nothing was started), for a caller that must
+        know how it ended."""
         text = (text or "").strip()
         if not text:
-            return
+            return None
         # A typed/spoken yes or no answers a waiting permission question. It must
         # not go through interrupt(), which would deny the question first.
         if self._pending:
@@ -183,9 +184,9 @@ class Hub:
             if word in YES_WORDS or word in NO_WORDS:
                 self.say("user", text, source)
                 self.resolve_permission(None, word in YES_WORDS)
-                return
+                return None
         if self._command_handler is None:
-            return
+            return None
         old = self._current
         self.interrupt(announce=False)
         self.stop_event.clear()
@@ -198,7 +199,9 @@ class Hub:
                     await asyncio.wait({old}, timeout=3)
                 await self._command_handler(text, source)
             except asyncio.CancelledError:
-                pass
+                me = asyncio.current_task()
+                if me is not None:
+                    me.cut = True                          # stopped or replaced: for a caller waiting on how it ended
             except Exception as e:
                 self.activity(f"Error: {e}", "error")
             finally:
@@ -208,6 +211,7 @@ class Hub:
                         self.set_state("idle")
 
         self._current = asyncio.ensure_future(_run())
+        return self._current
 
     def submit_threadsafe(self, text: str, source: str = "voice") -> None:
         if self.loop:

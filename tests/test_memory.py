@@ -74,3 +74,15 @@ def test_forgetting_a_small_word_does_not_wipe_the_memory(mem):
     assert memory.forget("mom") == ["His mom is called Lakshmi."]
     assert memory.forget("te") == []                                      # not a word in any note
     assert memory.forget("Likes Tea") == ["He likes tea."]
+
+
+def test_spacing_inside_a_note_never_stops_forget_or_pin(mem):
+    """A note kept with a double space or a line break (an older file, a pasted note) is still found."""
+    memory.add("His sister lives in Pune.")
+    memory.add("He likes tea.")
+    notes = memory._load()
+    for n in notes:
+        n["text"] = n["text"].replace("sister lives", "sister  lives").replace("likes tea", "likes\ntea")
+    memory._write(notes)
+    assert memory.pin("sister lives")
+    assert memory.forget("likes tea") == ["He likes\ntea."]

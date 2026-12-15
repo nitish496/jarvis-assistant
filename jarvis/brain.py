@@ -366,14 +366,21 @@ _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?
 _NO_EFFORT = re.compile(r"^claude-(3|haiku-4-5|sonnet-4-5|sonnet-4-0|sonnet-4-1|opus-4-0|opus-4-1|sonnet-4-20|opus-4-20)")
 
 
+def _model_id(model: str) -> str:
+    """The bare Claude model id: without a path, a region prefix (us., eu., global. ...) or 'anthropic.'."""
+    m = (model or "").lower().split("/")[-1]
+    m = re.sub(r"^(?:[a-z]{2,6}\.)?anthropic\.", "", m)
+    return m
+
+
 def takes_effort(model: str) -> bool:
-    m = (model or "").lower().split("/")[-1].removeprefix("anthropic.").removeprefix("us.").removeprefix("global.")
-    return bool(m.startswith("claude-")) and not _NO_EFFORT.match(m)
+    m = _model_id(model)
+    return m.startswith("claude-") and not _NO_EFFORT.match(m)
 
 
 def effort_for(model: str, effort: str) -> str:
     """Opus 4.5 takes only low, medium and high."""
-    if (model or "").lower().split("/")[-1].startswith("claude-opus-4-5") and effort in ("xhigh", "max"):
+    if _model_id(model).startswith("claude-opus-4-5") and effort in ("xhigh", "max"):
         return "high"
     return effort
 
@@ -455,6 +462,7 @@ class Brain:
         return tools
 
     _easy = False                        # set per request by route_request()
+    failed = False                       # the last request ended in an error instead of an answer (see handle)
 
     def _model_for(self) -> str:
         return config.FAST_MODEL if self._easy else config.MODEL
@@ -527,6 +535,7 @@ class Brain:
         text = (text or "").strip()
         if not text:
             return
+        self.failed = False                           # set when this request ends in an error instead of an answer
         if not self.quiet and not getattr(self, "host_turn", False):
             registry.new_turn()                       # what this request did, for a recipe to save (BrainHost does it
             #                                           once itself, so a failover to the next server keeps the job)
@@ -816,10 +825,12 @@ class Brain:
             raise
         except _Refused:
             del self.history[self._safe_len:]
+            self.failed = True
             await self._reply_short("I can't help with that one.")
             return
         except _Truncated:
             del self.history[self._safe_len:]
+            self.failed = True
             await self._reply_short("That got cut off. Please ask again.")
             return
         except Exception as e:  # noqa: BLE001
@@ -829,6 +840,7 @@ class Brain:
             # Nothing said and nothing done yet: let the next server answer instead of apologising.
             if self.failover and self._safe_len == start and not self._said.strip():
                 raise _Failover(f"{type(e).__name__}: {str(e)[:80]}") from e
+            self.failed = True
             await self._explain_error(e)
             return
         self._safe_len = len(self.history)
@@ -1062,6 +1074,11 @@ class BrainHost:
         # it gave unrelated replies. He switches to local himself (JARVIS_LOCAL_FALLBACK=1 brings the old behaviour).
         last = ["local"] if os.getenv("JARVIS_LOCAL_FALLBACK", "0").lower() in ("1", "yes", "on", "true") else []
         return ready + tail + last
+
+    @property
+    def failed(self) -> bool:
+        """The last request ended in an error (no key, no internet, a refusal) instead of an answer."""
+        return bool(getattr(self.brain, "failed", False))
 
     async def handle(self, text: str, source: str) -> None:
         import time

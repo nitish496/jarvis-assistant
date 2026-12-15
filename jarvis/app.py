@@ -157,19 +157,10 @@ class JarvisApp:
         # The full briefing (calendar, mail, weather, world and AI news) comes from the model.
         # If that is not possible, fall back to the short offline one built from the task list.
         if self.brain is not None and not os.getenv("JARVIS_SHORT_BRIEF"):
-            try:
-                for _ in range(120):                       # he is already asking for something: brief after it
-                    if not hub.busy:
-                        break
-                    await asyncio.sleep(1)
-                marker.write_text(str(time.time()))
-                hub.activity("Daily briefing")
-                # Through the hub like any request: Stop ends it, and a command he gives meanwhile replaces it
-                # instead of running beside it on the same conversation.
-                hub.submit("Give me my daily briefing.", "system", show=False)
+            outcome = await self._full_brief(hub, marker)
+            if outcome != "failed":
                 return
-            except Exception as e:
-                log.error("full briefing failed, using the short one: %r", e)
+            log.error("full briefing failed, using the short one")
         try:
             text = await morning_brief()
         except Exception as e:
@@ -188,6 +179,50 @@ class JarvisApp:
                 self.voice.speaker.speak(text)
             except Exception as e:
                 log.error("could not speak brief: %r", e)
+
+    BRIEF_WAIT = 1800                     # seconds to wait for his own request to finish before briefing
+    BRIEF_TRIES = 2                       # a briefing his command replaced is given again once, afterwards
+
+    async def _full_brief(self, hub, marker) -> str:
+        """The model's briefing, as an ordinary hub request: Stop ends it, and a command he gives meanwhile replaces it
+        instead of running beside it on the same conversation. Returns 'done', 'skipped' or 'failed'. The marker is
+        written only once the briefing is over (given, or stopped by him), never before."""
+        for _ in range(self.BRIEF_TRIES):
+            for _ in range(self.BRIEF_WAIT):       # he is already asking for something: brief after it, never over it
+                if not hub.busy:
+                    break
+                await asyncio.sleep(1)
+            else:
+                log.info("brief: still busy, skipped")
+                return "skipped"
+            hub.activity("Daily briefing")
+            task = hub.submit("Give me my daily briefing.", "system", show=False)
+            if task is None:
+                return "failed"
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if not task.cancelled():
+                    raise                           # Jarvis itself is shutting down
+            except Exception:  # noqa: BLE001 - the hub reports it; the short brief takes over
+                return "failed"
+            if task.cancelled() or getattr(task, "cut", False):
+                if hub.busy:
+                    continue                        # his command replaced it: give it after that one
+                self._stamp(marker)                 # he said stop: he does not want it now
+                return "done"
+            if getattr(self.brain, "failed", False):
+                return "failed"
+            self._stamp(marker)
+            return "done"
+        return "skipped"
+
+    @staticmethod
+    def _stamp(marker) -> None:
+        try:
+            marker.write_text(str(time.time()))
+        except OSError:
+            pass
 
     def _swap_voice(self) -> None:
         """A new voice was picked: replace the speaker now, no restart."""

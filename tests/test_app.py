@@ -144,13 +144,98 @@ def test_the_startup_briefing_is_an_ordinary_request_that_stop_ends(monkeypatch)
             hub.bind_loop(asyncio.get_running_loop())
             from jarvis import config
             (config.DATA_DIR / "brief.stamp").unlink(missing_ok=True)   # not given yet this session
-            await app._morning_brief(hub)
+            job = asyncio.create_task(app._morning_brief(hub))
             await asyncio.sleep(0.05)
             assert hub.busy                                   # it is the request in hand
+            assert not (config.DATA_DIR / "brief.stamp").exists()   # not counted as given before it is over
             hub.interrupt()
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(job, 2)
+            assert (config.DATA_DIR / "brief.stamp").exists()       # he stopped it: not offered again this session
         asyncio.run(go())
     finally:
         hub._command_handler = old
     assert ran == [("Give me my daily briefing.", "system")] and cancelled == ["Give me my daily briefing."]
     assert ("user", "Give me my daily briefing.") not in said
+
+
+def _brief_app(monkeypatch, handler, failed=lambda: False):
+    """An app whose brain is the given handler, with the short brief recorded instead of spoken."""
+    from jarvis import app as A, brief
+    from jarvis.core import hub
+    monkeypatch.setattr(A, "_boot_time", lambda: 0.0)
+    monkeypatch.setattr(hub, "say", lambda *a, **k: None)
+    short = []
+
+    async def morning_brief():
+        short.append(1)
+        return ""
+    monkeypatch.setattr(brief, "morning_brief", morning_brief)
+    monkeypatch.setattr(hub, "_command_handler", handler)
+    app = A.JarvisApp(A.parse_args(["--no-voice", "--no-menubar"]))
+
+    class B:
+        @property
+        def failed(self):
+            return failed()
+    app.brain = B()
+    from jarvis import config
+    (config.DATA_DIR / "brief.stamp").unlink(missing_ok=True)
+    return app, hub, short, config.DATA_DIR / "brief.stamp"
+
+
+def test_the_briefing_never_cuts_off_his_own_long_request(monkeypatch):
+    import asyncio
+    ran = []
+
+    async def handler(text, source):
+        ran.append(text)
+        await asyncio.sleep(10)
+    app, hub, short, stamp = _brief_app(monkeypatch, handler)
+    app.BRIEF_WAIT = 1
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        hub.submit("research something long", "voice")
+        await asyncio.sleep(0)
+        await asyncio.wait_for(app._morning_brief(hub), 5)
+        assert hub.busy                                       # his request still running
+        hub.interrupt(announce=False)
+        await asyncio.sleep(0.05)
+    asyncio.run(go())
+    assert ran == ["research something long"] and not stamp.exists() and not short
+
+
+def test_a_failed_briefing_falls_back_to_the_short_one(monkeypatch):
+    import asyncio
+
+    async def handler(text, source):
+        return None                                           # the brain said "no key" / "no internet" itself
+    app, hub, short, stamp = _brief_app(monkeypatch, handler, failed=lambda: True)
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        await asyncio.wait_for(app._morning_brief(hub), 5)
+    asyncio.run(go())
+    assert short == [1]
+
+
+def test_a_briefing_his_command_replaced_is_given_after_it(monkeypatch):
+    import asyncio
+    ran = []
+
+    async def handler(text, source):
+        ran.append(text)
+        await asyncio.sleep(0.2)
+    app, hub, short, stamp = _brief_app(monkeypatch, handler)
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        job = asyncio.create_task(app._morning_brief(hub))
+        await asyncio.sleep(0.05)
+        hub.submit("open Safari", "voice")                    # replaces the briefing
+        await asyncio.sleep(0.05)
+        assert not stamp.exists()
+        await asyncio.wait_for(job, 5)
+    asyncio.run(go())
+    assert ran == ["Give me my daily briefing.", "open Safari", "Give me my daily briefing."]
+    assert stamp.exists() and not short

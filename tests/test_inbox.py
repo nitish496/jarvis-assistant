@@ -156,3 +156,30 @@ def test_find_contact_by_name_in_whatsapp_file(tmp_path):
     con.commit(); con.close()
     with pytest.raises(ToolError):                                              # two different people: ask, do not guess
         whatsapp.find_contact("sai", db)
+
+
+def test_two_quick_sends_of_one_held_reply_send_it_once(tmp_path, monkeypatch):
+    """'Send reply 1' twice in a row (or the model repeating the call): both see it still held while the first sends."""
+    from jarvis import away
+    from jarvis.tools.registry import ToolError
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def fake_draft(row):
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", fake_draft)
+    asyncio.run(away.set_away(True))
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["are you coming?"]}]))
+    sent = []
+
+    async def slow_send(to, text):
+        await asyncio.sleep(0.05)
+        sent.append(to)
+        return f"Sent to {to}."
+    import jarvis.tools.whatsapp as wa
+    monkeypatch.setattr(wa, "whatsapp_send", slow_send)
+
+    async def go():
+        return await asyncio.gather(away.send_draft(1), away.send_draft(1), return_exceptions=True)
+    first, second = asyncio.run(go())
+    assert sent == ["Ravi"] and first == "Sent to Ravi." and isinstance(second, ToolError)
+    assert "Ravi" not in away.drafts_text()

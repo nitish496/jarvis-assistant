@@ -170,8 +170,26 @@ def _pick(n: int) -> tuple[dict, dict]:
     return d, held[n - 1]
 
 
+_SENDING: set = set()          # held replies being sent right now: a second send must not send one twice
+
+
+def _send_key(x: dict) -> str:
+    return str(x.get("key") or (x.get("source"), x.get("who"), x.get("draft")))
+
+
 async def send_draft(number: int, text: str = "") -> str:
     d, x = _pick(int(number))
+    k = _send_key(x)
+    if k in _SENDING:
+        raise ToolError(f"The reply to {x['who']} is being sent right now; it goes once.")
+    _SENDING.add(k)
+    try:
+        return await _send(x, text)
+    finally:
+        _SENDING.discard(k)
+
+
+async def _send(x: dict, text: str) -> str:
     body = text.strip() or x["draft"]
     if x["source"] == "whatsapp":
         from jarvis.tools.whatsapp import whatsapp_send

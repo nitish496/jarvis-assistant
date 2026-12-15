@@ -24,12 +24,16 @@ READS = re.compile(r"^(check_|read_|list_|search_|find_|get_|look_|phone_look|ph
 
 def replayable(calls: list) -> list:
     """The calls to replay without the model, or none at all when any step must not be done blind (half a recipe
-    replayed and then 'Done' would be worse than letting the model follow the written steps)."""
+    replayed and then 'Done' would be worse than letting the model follow the written steps). A step with a date
+    in it is one: 'tomorrow' was worked out on the day it was saved, and replayed a week later it is in the past."""
+    import json
+    from jarvis.learned import DATED
     from jarvis.tools import registry
     for name, inp in calls:
         t = registry.REGISTRY.get(name)
         if (t is None or name in SCREEN_OR_MODEL or READS.search(name) or name in registry.ALWAYS_ASK
-                or t.must_ask(dict(inp))):
+                or t.must_ask(dict(inp))
+                or DATED.search(json.dumps(inp, ensure_ascii=False, default=str))):   # "tomorrow", worked out that day
             return []
     return list(calls)
 

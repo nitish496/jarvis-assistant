@@ -566,3 +566,17 @@ def test_easy_check_matches_job_words_only_at_a_word_start():
     assert B.Brain.is_easy("book an airplane seat")                  # "plan" inside "airplane" is not a plan
     assert B.Brain.is_easy("what is a prefix")                       # nor "fix" inside "prefix"
     assert not B.Brain.is_easy("plan my weekend")
+
+
+def test_effort_is_kept_for_model_ids_with_a_region_prefix(monkeypatch):
+    b = B.Brain(speak=lambda s: None)
+    b._tool_list = lambda: []
+    monkeypatch.setattr(config, "EFFORT", "max")
+    b._easy = True
+    for model, out in (("us.anthropic.claude-opus-5-5", {"effort": "max"}),
+                       ("global.anthropic.claude-sonnet-5-5", {"effort": "max"}),
+                       ("anthropic.claude-haiku-5-5", {"effort": "max"}),
+                       ("us.anthropic.claude-opus-4-5", {"effort": "high"}),
+                       ("eu.anthropic.claude-sonnet-4-5", None)):
+        monkeypatch.setattr(config, "FAST_MODEL", model)
+        assert b._request().get("output_config") == out, model

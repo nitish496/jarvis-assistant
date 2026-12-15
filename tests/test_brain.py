@@ -230,6 +230,7 @@ def test_missing_key_message(isolated):
     b = Brain(client=BadClient(), speak=spoken.append)
     go(b.handle("hello", "typed"))
     assert spoken == [brain_mod.MISSING_KEY] and b.history == []
+    assert b.failed                                   # the start-up briefing uses the short one after this
 
 
 # ---------------------------------------------------------------- fast path
