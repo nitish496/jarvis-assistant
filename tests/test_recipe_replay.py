@@ -43,7 +43,31 @@ def test_failed_step_gives_the_request_to_the_model(tmp_path, monkeypatch):
         return (inp or {}).get("name") == "A", "x"
     monkeypatch.setattr(registry, "execute", failing)
     b = Brain(speak=lambda s: None)
-    assert asyncio.run(b._replay(slug, recipes.calls_for(slug))) is False
+    finished, note = asyncio.run(b._replay(slug, recipes.calls_for(slug)))
+    assert finished is False
+    # the model is told what already ran, so it does not open A a second time
+    assert '"A"' in note and "Do not repeat" in note
+
+
+def test_first_step_failing_hands_over_with_no_note(tmp_path, monkeypatch):
+    from jarvis.brain import Brain
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Broken2", "d", ["open a"])
+    recipes.save_calls(slug, [("open_app", {"name": "A"})])
+
+    async def failing(name, inp=None):
+        return False, "x"
+    monkeypatch.setattr(registry, "execute", failing)
+    b = Brain(speak=lambda s: None)
+    assert asyncio.run(b._replay(slug, recipes.calls_for(slug))) == (False, "")
+
+
+def test_resaving_with_no_actions_drops_old_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Again", "d", ["open app"])
+    recipes.save_calls(slug, [("open_app", {"name": "A"})])
+    recipes.save_calls(slug, [])
+    assert not recipes.calls_for(slug)
 
 
 def test_easy_requests_use_the_fast_model_hard_ones_the_main_one():

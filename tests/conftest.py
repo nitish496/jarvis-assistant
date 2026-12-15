@@ -26,6 +26,9 @@ def _never_touch_real_data(monkeypatch):
     monkeypatch.setattr(habits, "STATE", scratch / "habits.json")
     monkeypatch.setattr(timing, "FILE", scratch / "timings.jsonl")
     monkeypatch.setattr(reminders, "FILE", scratch / "reminders.json")
+    from jarvis.tools import registry
+    registry.RECENT_OK.clear()
+    registry.LAST_TURN_OK.clear()
     try:
         from jarvis.tools import ideas
         monkeypatch.setattr(ideas, "FILE", scratch / "ideas.json")

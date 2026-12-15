@@ -134,7 +134,15 @@ def test_request_shape(isolated):
     assert req["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert req["tools"][-1]["name"] == "web_search" and req["tools"][-1]["type"] == "web_search_20260209"
     assert req["tools"][-1]["cache_control"] == {"type": "ephemeral"}
-    # opus-5 default: server-side fallback on, through the beta namespace
+    # the fast model (Haiku) has no server-side fallback, so none is asked for
+    assert req["beta"] is False and "fallbacks" not in req and "betas" not in req
+
+
+def test_hard_request_on_main_model_gets_fallbacks(isolated):
+    b, _ = make([{"chunks": ["Ok."], "content": [text_block("Ok.")]}])
+    go(b.handle("explain how the moon makes tides and then plan my week", "typed"))
+    req = b._client.requests[0]
+    assert req["model"] == config.MODEL
     assert req["beta"] is True and req["fallbacks"] == "default"
     assert req["betas"] == ["server-side-fallback-2026-07-01"]
 
