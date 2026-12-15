@@ -114,3 +114,43 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_the_startup_briefing_is_an_ordinary_request_that_stop_ends(monkeypatch):
+    """The briefing at start-up runs as the hub's current request: Stop cancels it, and a command he gives meanwhile
+    replaces it instead of running at the same time on the same conversation. It is not shown as his words."""
+    import asyncio
+
+    from jarvis import app as A
+    from jarvis.core import hub
+    monkeypatch.setattr(A, "_boot_time", lambda: 0.0)
+    ran, cancelled, said = [], [], []
+    monkeypatch.setattr(hub, "say", lambda role, text, *a, **k: said.append((role, text)))
+
+    async def handler(text, source):
+        ran.append((text, source))
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.append(text)
+            raise
+    old = hub._command_handler
+    hub.set_command_handler(handler)
+    try:
+        app = A.JarvisApp(A.parse_args(["--no-voice", "--no-menubar"]))
+        app.brain = object()
+
+        async def go():
+            hub.bind_loop(asyncio.get_running_loop())
+            from jarvis import config
+            (config.DATA_DIR / "brief.stamp").unlink(missing_ok=True)   # not given yet this session
+            await app._morning_brief(hub)
+            await asyncio.sleep(0.05)
+            assert hub.busy                                   # it is the request in hand
+            hub.interrupt()
+            await asyncio.sleep(0.05)
+        asyncio.run(go())
+    finally:
+        hub._command_handler = old
+    assert ran == [("Give me my daily briefing.", "system")] and cancelled == ["Give me my daily briefing."]
+    assert ("user", "Give me my daily briefing.") not in said

@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
 import re
 import time
 from pathlib import Path
 
-DIR = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "chats"
+from jarvis import config
+
+DIR = config.DATA_DIR / "chats"   # the same folder as every other store (a scratch one in tests)
 KEEP_DAYS = 365
 
 

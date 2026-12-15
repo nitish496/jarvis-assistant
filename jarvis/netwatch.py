@@ -31,10 +31,12 @@ class Watch:
         self.auto = False           # True while the local model is in use because the internet went
         self.online = True
 
-    def step(self) -> None:
-        """One check and whatever follows from it (blocking probe: run it off the main loop)."""
+    def step(self, ok: bool | None = None) -> None:
+        """One check and whatever follows from it. ok: the probe's answer, when it was taken elsewhere (the probe
+        blocks, so run() takes it off the loop and calls this back on the loop: the dashboard events and the model
+        switch must happen there, not on a worker thread)."""
         global online
-        ok = self.probe()
+        ok = self.probe() if ok is None else ok
         self.fails = 0 if ok else self.fails + 1
         if not ok and self.fails < GONE_AFTER:
             return
@@ -73,7 +75,8 @@ async def run(hub, switch, ready, say) -> None:
     loop = asyncio.get_running_loop()
     while True:
         try:
-            await loop.run_in_executor(None, w.step)
+            ok = await loop.run_in_executor(None, w.probe)
+            w.step(ok)
         except Exception:  # noqa: BLE001
             pass
         await asyncio.sleep(EVERY)

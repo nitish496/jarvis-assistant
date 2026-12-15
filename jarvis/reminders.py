@@ -8,15 +8,13 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
-import os
 import time
 import uuid
-from pathlib import Path
 
 from jarvis import config
 from jarvis.core import hub as _hub
 
-FILE = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "reminders.json"
+FILE = config.DATA_DIR / "reminders.json"
 EVERY = 20
 
 

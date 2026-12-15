@@ -62,3 +62,15 @@ def test_forget_and_prune(mem):
     notes[0]["last_used"] = notes[0]["updated"] = time.time() - 400 * 86400
     memory._write(notes)
     assert memory.prune() == 1 and memory.facts() == []
+
+
+def test_forgetting_a_small_word_does_not_wipe_the_memory(mem):
+    """'he' was found inside nearly every note ("He likes tea.", "the"), so one vague forget erased them all."""
+    memory.add("He likes tea.")
+    memory.add("His mom is called Lakshmi.")
+    memory.add("He is building a Jarvis app.")
+    assert memory.forget("he") == [] and memory.forget("the") == [] and len(memory._load()) == 3
+    assert memory.forget("app") == ["He is building a Jarvis app."]       # whole words still work
+    assert memory.forget("mom") == ["His mom is called Lakshmi."]
+    assert memory.forget("te") == []                                      # not a word in any note
+    assert memory.forget("Likes Tea") == ["He likes tea."]

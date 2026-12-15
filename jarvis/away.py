@@ -11,15 +11,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 import time
-from pathlib import Path
 
 from . import config
 from .core import hub as _hub, keep
 from .tools.registry import Tool, ToolError, register, schema
 
-DIR = Path(os.path.expanduser("~/Library/Application Support/Jarvis"))
+DIR = config.DATA_DIR
 STATE = DIR / "away.json"
 EVERY = 5 * 60                       # seconds between checks while away
 KEEP = 50                            # drafts kept at most
@@ -186,7 +184,13 @@ async def send_draft(number: int, text: str = "") -> str:
         out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body)
     else:
         raise ToolError("I do not know how to send that one.")
-    x["status"], x["sent"] = "sent", body
+    # Sending takes seconds; the away check may have saved new drafts meanwhile. Mark this one on the file as it
+    # is now, so those are not written over by the copy read before the send.
+    d = _load()
+    for y in d.get("drafts", []):
+        if y.get("key") == x.get("key") and y.get("status") == "held":
+            y["status"], y["sent"] = "sent", body
+            break
     _save(d)
     return out
 

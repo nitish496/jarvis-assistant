@@ -102,6 +102,27 @@ def test_away_mode_drafts_and_holds(tmp_path, monkeypatch):
     assert asyncio.run(away.list_drafts()) == "No replies are waiting."
 
 
+def test_a_draft_written_while_another_is_sending_is_kept(tmp_path, monkeypatch):
+    """Sending a held reply takes seconds. A new message drafted meanwhile must survive the save after the send."""
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def fake_draft(row):
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", fake_draft)
+    asyncio.run(away.set_away(True))
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["are you coming?"]}]))
+
+    async def slow_send(to, text):
+        await away.check(rows=[{"source": "whatsapp", "who": "Asha", "texts": ["call me"]}])   # arrives mid-send
+        return f"Sent to {to}."
+    import jarvis.tools.whatsapp as wa
+    monkeypatch.setattr(wa, "whatsapp_send", slow_send)
+    asyncio.run(away.send_draft(1))
+    left = away.drafts_text()
+    assert "Asha" in left and "Ravi" not in left
+
+
 def test_away_send_asks_first():
     from jarvis.tools.registry import REGISTRY
     import jarvis.tools  # noqa: F401

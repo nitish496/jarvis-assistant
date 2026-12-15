@@ -139,10 +139,12 @@ def add(fact: str, kind: str = "") -> bool:
 
 
 def forget(text: str) -> list[str]:
-    """Remove every note whose text contains this text (or whose id is this id). Returns what went."""
-    t = str(text).lower().strip()
+    """Remove every note that contains this text as whole words (or whose id is this id). Returns what went.
+    Text that is only small words ("he", "the") forgets nothing: as a plain substring it matched every note."""
+    t = " ".join(str(text).lower().split())
     notes = _load()
-    gone = [n for n in notes if t and (t in n["text"].lower() or t == n["id"])]
+    words = re.compile(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])") if t and _tokens(t) else None
+    gone = [n for n in notes if t and (t == n["id"] or (words and words.search(n["text"].lower())))]
     if gone:
         _write([n for n in notes if n not in gone])
     return [n["text"] for n in gone]

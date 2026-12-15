@@ -168,9 +168,11 @@ class Hub:
                 "permissions": [dict(v) for v in self._pending_info.values()]}
 
     # ---------------------------------------------------------------- commands
-    def submit(self, text: str, source: str = "typed") -> None:
+    def submit(self, text: str, source: str = "typed", show: bool = True) -> None:
         """Hand a user command to the brain. A new command cancels the one in progress
-        (that is what makes 'Jarvis, <new request>' cut off the current reply)."""
+        (that is what makes 'Jarvis, <new request>' cut off the current reply). show=False: a request Jarvis makes
+        himself (the start-up briefing), run the same way (Stop ends it, it never overlaps another) but not shown
+        as something he said."""
         text = (text or "").strip()
         if not text:
             return
@@ -187,7 +189,8 @@ class Hub:
         old = self._current
         self.interrupt(announce=False)
         self.stop_event.clear()
-        self.say("user", text, source)
+        if show:
+            self.say("user", text, source)
 
         async def _run() -> None:
             try:

@@ -365,6 +365,15 @@ def test_never_types_into_its_own_dashboard():
     assert not is_self("claude") and not is_self("safari", "https://claude.ai/new")
 
 
+def test_its_own_dashboard_is_known_on_another_port(monkeypatch):
+    """With JARVIS_PORT (or --port) the dashboard is not on 8765; typing there must still be refused."""
+    from jarvis import config
+    from jarvis.tools.apps import is_self
+    monkeypatch.setattr(config, "PORT", 9100)
+    assert is_self("safari", "http://127.0.0.1:9100/") and is_self("google chrome", "http://localhost:9100/#chat")
+    assert not is_self("safari", "http://127.0.0.1:8765/")
+
+
 def test_same_text_typed_again_is_stopped():
     from jarvis.tools import registry
     registry._recent.clear()

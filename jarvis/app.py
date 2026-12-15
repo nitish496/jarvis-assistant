@@ -145,7 +145,8 @@ class JarvisApp:
         except Exception as e:
             log.error("brief part missing: %r", e)
             return
-        marker = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "brief.stamp"
+        from jarvis import config
+        marker = config.DATA_DIR / "brief.stamp"
         try:  # once per login session: skip if a brief was given since this boot
             boot = _boot_time()
             if marker.exists() and marker.stat().st_mtime > boot:
@@ -157,9 +158,15 @@ class JarvisApp:
         # If that is not possible, fall back to the short offline one built from the task list.
         if self.brain is not None and not os.getenv("JARVIS_SHORT_BRIEF"):
             try:
+                for _ in range(120):                       # he is already asking for something: brief after it
+                    if not hub.busy:
+                        break
+                    await asyncio.sleep(1)
                 marker.write_text(str(time.time()))
                 hub.activity("Daily briefing")
-                await self.brain.handle("Give me my daily briefing.", "system")
+                # Through the hub like any request: Stop ends it, and a command he gives meanwhile replaces it
+                # instead of running beside it on the same conversation.
+                hub.submit("Give me my daily briefing.", "system", show=False)
                 return
             except Exception as e:
                 log.error("full briefing failed, using the short one: %r", e)

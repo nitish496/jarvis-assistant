@@ -109,3 +109,33 @@ def test_saved_local_choice_is_kept_when_ollama_is_ready(monkeypatch):
     monkeypatch.setattr(ollama_brain, "ollama_ready", lambda start=False: (True, ""))
     host = brain.BrainHost()
     assert host.mode == "local" and host.local_note == ""
+
+
+def test_the_reaction_happens_on_the_event_loop_not_on_a_worker_thread(monkeypatch):
+    """The probe blocks, so it runs on a worker thread; but the dashboard events and the model switch must happen on
+    the loop. From a worker thread the dashboard never heard 'No internet' and the brain was switched mid-request."""
+    import asyncio
+    import threading
+
+    threads = []
+    hub = Hub()
+    hub.emit = lambda t, **d: threads.append(threading.current_thread())
+    hub.activity = lambda *a, **k: threads.append(threading.current_thread())
+    probes = [False, False]
+    monkeypatch.setattr(netwatch, "EVERY", 0)
+    real = netwatch.Watch
+    monkeypatch.setattr(netwatch, "Watch", lambda *a, **k: real(*a, probe=lambda: probes.pop(0) if probes else False, **k))
+
+    def switch(mode, persist=True):
+        threads.append(threading.current_thread())
+        return mode, "m", "line"
+
+    async def go():
+        task = asyncio.ensure_future(netwatch.run(hub, switch, lambda: (True, ""), None))
+        for _ in range(200):
+            if len(threads) >= 3:
+                break
+            await asyncio.sleep(0.01)
+        task.cancel()
+    asyncio.run(go())
+    assert threads and all(t is threading.main_thread() for t in threads)
