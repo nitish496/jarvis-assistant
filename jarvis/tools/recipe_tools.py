@@ -31,6 +31,7 @@ async def _save_routine(name: str = "") -> str:
         return "There is no routine I offered recently, sir."
     slug = recipes.save(name or " then ".join(s.replace("_", " ") for s in steps),
                         "Saved from a routine I noticed you repeat.", list(steps))
+    recipes.save_calls(slug, [])                     # new steps: never replay actions saved under this name before
     return f"Saved as {slug}. I will know that routine next time."
 
 

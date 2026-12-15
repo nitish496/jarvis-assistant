@@ -3,6 +3,7 @@ or AI chat sites (ChatGPT, Claude, Perplexity...) with the question already type
 from __future__ import annotations
 
 import html
+import json
 import re
 import urllib.parse
 
@@ -127,9 +128,10 @@ async def ask_site(site: str, text: str) -> str:
         from jarvis.tools import browser
         for _ in range(24):
             try:
-                if "box" in await browser._run_js(browser.INDEX_JS):
+                items = json.loads(await browser._run_js(browser.INDEX_JS) or "[]")
+                if any(isinstance(x, dict) and x.get("kind") == "box" for x in items):
                     break
-            except ToolError:
+            except (ToolError, ValueError):
                 pass
             await asyncio.sleep(0.5)
         try:

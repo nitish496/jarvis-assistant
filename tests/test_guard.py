@@ -33,7 +33,7 @@ def test_diagnostics_endpoint_answers(monkeypatch):
     from aiohttp.test_utils import TestClient, TestServer
     from jarvis import server as S
     async def go():
-        async with TestClient(TestServer(S._make_app())) as c:
+        async with TestClient(TestServer(S._make_app(), port=_test_port(monkeypatch))) as c:
             r = await c.get("/api/diagnostics")
             d = await r.json()
             assert r.status == 200 and "shortcuts" in d and "always_ask" in d and d["tools"] > 50
@@ -58,3 +58,15 @@ def test_no_pretending_to_have_read_a_page():
     from jarvis import brain
     assert "did not open" in (Path(__file__).resolve().parent.parent / "persona.md").read_text()
     assert "Search snippets are not reviews" in brain.SYSTEM_PROMPT
+
+
+def _test_port(monkeypatch) -> int:
+    """The server only answers its own port (a guard against DNS rebinding), so the test server uses config.PORT."""
+    import socket
+    from jarvis import config
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    monkeypatch.setattr(config, "PORT", port)
+    return port

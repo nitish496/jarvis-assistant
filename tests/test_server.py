@@ -166,3 +166,37 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HostCheckTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.port = free_port()
+        self._old_port = config.PORT
+        config.PORT = self.port
+        hub.bind_loop(asyncio.get_running_loop())
+        self.runner = await server.start_server()
+        self.http = aiohttp.ClientSession()
+
+    async def asyncTearDown(self):
+        await self.http.close()
+        await server.stop_server(self.runner)
+        config.PORT = self._old_port
+
+    async def test_rebound_host_is_refused_everywhere(self):
+        """A page on evil.test re-pointed at 127.0.0.1 sends its own Host and Origin; nothing answers it."""
+        bad = {"Host": f"evil.test:{self.port}", "Origin": f"http://evil.test:{self.port}"}
+        base = f"http://127.0.0.1:{self.port}"
+        for path in ("/api/settings", "/api/memory-graph", "/api/health"):
+            async with self.http.get(base + path, headers=bad) as r:
+                self.assertEqual(r.status, 403, path)
+        async with self.http.post(base + "/api/settings", headers=bad, json={"what": "ollama", "url": "http://x"}) as r:
+            self.assertEqual(r.status, 403)
+
+    async def test_right_host_but_foreign_origin_cannot_change_settings(self):
+        base = f"http://127.0.0.1:{self.port}"
+        async with self.http.post(base + "/api/settings", headers={"Origin": "http://evil.test"},
+                                  json={"what": "ollama", "url": "http://x"}) as r:
+            self.assertEqual(r.status, 403)
+        async with self.http.get(base + "/api/health") as r:
+            self.assertEqual(r.status, 200)
+

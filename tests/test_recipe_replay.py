@@ -82,3 +82,11 @@ def test_easy_requests_use_the_fast_model_hard_ones_the_main_one():
     assert b._model_for() == config.FAST_MODEL
     b._easy = False
     assert b._model_for() == config.MODEL
+
+
+def test_empty_recipe_file_does_not_break_requests(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    (tmp_path / "foo.md").write_text("", encoding="utf-8")
+    (tmp_path / "foo.calls.json").write_text('[{"tool":"open_app","input":{}}]', encoding="utf-8")
+    assert recipes.find_by_name("anything at all") is None
+    assert recipes.find_by_name("foo please") == "foo"

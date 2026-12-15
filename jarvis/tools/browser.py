@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema
@@ -73,9 +74,32 @@ async def browser_page() -> str:
     return f"{data['title']} ({data['url']})\n{data['text']}"
 
 
+RISKY_JS = ("/\\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|trash|discard|"
+            "submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe)\\b/")
+# Clicks that send, buy, pay or delete must be asked about, like send_mail is (ALWAYS_ASK).
+RISKY = re.compile(r"\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|"
+                   r"trash|discard|submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe)\b")
+LAST_CONTROLS: dict[int, str] = {}          # number -> label, from the last browser_controls read
+
+
+def risky(label: str) -> bool:
+    return bool(RISKY.search((label or "").lower()))
+
+
+def click_needs_ok(inp: dict) -> bool:
+    """Ask before a click whose words look like send/buy/pay/delete. A click by number whose label was never read
+    is asked about too, because its words are unknown."""
+    if inp.get("index"):
+        label = LAST_CONTROLS.get(int(inp["index"]))
+        return label is None or risky(label)
+    return risky(inp.get("target", ""))
+
+
 async def browser_controls() -> str:
     """Numbered list of the page's links, buttons and boxes, so a click can name one exactly."""
     items = json.loads(await _run_js(INDEX_JS))
+    LAST_CONTROLS.clear()
+    LAST_CONTROLS.update({int(x["i"]): str(x.get("label") or "") for x in items if "i" in x})
     if not items:
         return "This page has no links, buttons or boxes I can see yet."
     return "\n".join(f"{x['i']}. {x['kind']} {x['tag']}: {x['label'] or '(no name)'}" for x in items[:120])
@@ -95,15 +119,21 @@ async def browser_click(target: str = "", index: int = 0) -> str:
               "var r=e.getBoundingClientRect();if(r.width<2)return;"
               "var t=((e.getAttribute('aria-label')||'')+' '+(e.innerText||'')+' '+(e.value||'')+' '+(e.title||'')).toLowerCase().replace(/\\s+/g,' ');"
               "var s=t===w?3:(t.indexOf(w)>=0?2:0);if(s>score){score=s;best=e;}});"
-              "if(!best)return 'missing';best.scrollIntoView({block:'center'});best.click();return 'clicked';})()")
+              "if(!best)return 'missing';"
+              "var lab=((best.getAttribute('aria-label')||'')+' '+(best.innerText||'')+' '+(best.value||'')).trim();"
+              f"if({json.dumps(not risky(want))}&&{RISKY_JS}.test(lab.toLowerCase()))return 'risky:'+lab.slice(0,60);"
+              "best.scrollIntoView({block:'center'});best.click();return 'clicked';})()")
     res = await _run_js(js)
     if res == "missing":
         raise ToolError(f"I could not find {target or 'number ' + str(index)} on the page. Read the controls again.")
+    if str(res).startswith("risky:"):
+        raise ToolError(f"The closest match is '{res[6:]}', which sends, buys or deletes. Click it by that exact name "
+                        "so the user is asked first.")
     return f"Clicked {target or 'number ' + str(index)}."
 
 
 async def browser_type(text: str, box: str = "", send: bool = False) -> str:
-    """Type into a box on the front page (named by its words, or the main box), and optionally press Enter."""
+    """Type into a box on the front page (named by its words, or the main box), and optionally send it."""
     want = re.sub(r"\s+", " ", (box or "").lower()).strip()
     js = (f"(function(){{var w={json.dumps(want)};var boxes=[];"
           "document.querySelectorAll('textarea,input:not([type=hidden]),[contenteditable=true],[role=textbox]').forEach(function(e){"
@@ -111,30 +141,55 @@ async def browser_type(text: str, box: str = "", send: bool = False) -> str:
           "if(!boxes.length)return 'nobox';var pick=null;"
           "if(w){pick=boxes.find(function(e){var t=((e.getAttribute('aria-label')||'')+' '+(e.placeholder||'')+' '+(e.name||'')).toLowerCase();return t.indexOf(w)>=0;});}"
           "if(!pick){boxes.sort(function(a,b){return b.getBoundingClientRect().bottom-a.getBoundingClientRect().bottom;});pick=boxes[0];}"
-          "pick.focus();if(pick.isContentEditable){pick.innerText=" + json.dumps(text) + ";}else{"
-          "var p=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value')||Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value');"
-          "p.set.call(pick," + json.dumps(text) + ");}"
-          "pick.dispatchEvent(new Event('input',{bubbles:true}));return 'typed';})()")
+          "pick.focus();var v=" + json.dumps(text) + ";"
+          "if(pick.isContentEditable){pick.innerText=v;}"
+          "else if(pick instanceof HTMLTextAreaElement||pick instanceof HTMLInputElement){"
+          "var proto=pick instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;"
+          "Object.getOwnPropertyDescriptor(proto,'value').set.call(pick,v);}"
+          "else{return 'notabox';}"
+          "pick.setAttribute('data-jtyped','1');"
+          "pick.dispatchEvent(new Event('input',{bubbles:true}));pick.dispatchEvent(new Event('change',{bubbles:true}));"
+          "return 'typed';})()")
     res = await _run_js(js)
     if res == "nobox":
         raise ToolError("I cannot see a box to type in on this page.")
-    if send:
-        press = ("(function(){var e=document.activeElement;if(!e)return 'none';"
-                 "['keydown','keypress','keyup'].forEach(function(t){e.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}))});"
-                 "return 'sent';})()")
-        await _run_js(press)
+    if res == "notabox":
+        raise ToolError("That box does not take typing from the page. Click it and use type_text instead.")
+    if not send:
+        return "Typed it into the box. Not sent yet."
+    # Synthetic Enter key events are ignored by most pages, so submit the form, or press the nearest send button.
+    press = ("(function(){var e=document.querySelector('[data-jtyped]');if(!e)return 'none';"
+             "if(e.form&&e.form.requestSubmit){e.form.requestSubmit();return 'form';}"
+             "var root=e.closest('form,[role=form],[role=search],main,body')||document.body;"
+             "var b=Array.from(root.querySelectorAll('button,[role=button],input[type=submit]')).find(function(x){"
+             "var t=((x.getAttribute('aria-label')||'')+' '+(x.innerText||'')+' '+(x.value||'')+' '+(x.title||'')).toLowerCase();"
+             "return /\\b(send|submit|search|ask|go)\\b/.test(t)&&!x.disabled;});"
+             "if(b){b.click();return 'button';}"
+             "['keydown','keypress','keyup'].forEach(function(t){e.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}))});"
+             "return 'keys';})()")
+    how = await _run_js(press)
+    if how in ("form", "button"):
+        await asyncio.sleep(0.8)
+    check = ("(function(){var e=document.querySelector('[data-jtyped]');"
+             "if(!e)return 'gone';var v=e.isContentEditable?e.innerText:e.value;"
+             "e.removeAttribute('data-jtyped');return (v||'').trim()?'still':'cleared';})()")
+    after = await _run_js(check)
+    if how in ("form", "button") or after in ("gone", "cleared"):
         return "Typed it and sent it."
-    return "Typed it into the box. Not sent yet."
+    raise ToolError("Typed it, but the page did not take the send. Press return with press_keys.")
 
 
 async def wait_for(text: str, seconds: int = 10) -> str:
     """Wait until the words show on the front page (instead of guessing with a fixed pause)."""
     want = text.lower().strip()
     limit = max(1, min(30, int(seconds)))
-    for _ in range(limit * 2):
+    end = time.monotonic() + limit
+    while True:
         page = json.loads(await _run_js(PAGE_JS))
         if want and want in page["text"].lower():
             return f"Found {text} on the page."
+        if time.monotonic() >= end:
+            break
         await asyncio.sleep(0.5)
     raise ToolError(f"{text} did not appear on the page in {limit} seconds.")
 
@@ -146,11 +201,12 @@ register(Tool("browser_controls", "List the numbered links, buttons and text box
               "browser_click and browser_type can name one exactly.", schema(), "Web", 1, browser_controls,
               lambda i: "Looking at the page's controls"))
 register(Tool("browser_click", "Click something on the page in the browser: by its number from browser_controls, or by "
-              "its visible words. Clicks that buy, send, pay or delete still need the user's OK on the page.",
+              "its visible words. Clicks that buy, send, pay or delete ask the user first.",
               schema({"target": S, "index": {"type": "integer"}}), "Web", 2, browser_click,
-              lambda i: f"Clicking {i.get('target') or 'on the page'}"))
+              lambda i: f"Clicking {i.get('target') or LAST_CONTROLS.get(int(i.get('index') or 0)) or 'on the page'}",
+              ask=click_needs_ok))
 register(Tool("browser_type", "Type into a box on the page in the browser (named by its words, or leave empty for the "
-              "main box). send=true presses Enter; that asks the user first.",
+              "main box). send=true sends it; that asks the user first.",
               schema({"text": S, "box": S, "send": {"type": "boolean"}}, ["text"]), "Web", 2, browser_type,
               lambda i: f"Typing on the page into {i.get('box') or 'the box'}", ask=lambda i: bool(i.get("send"))))
 register(Tool("wait_for", "Wait until some words appear on the page in the browser (up to N seconds). Use after clicking "

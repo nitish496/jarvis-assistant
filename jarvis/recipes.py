@@ -63,13 +63,17 @@ def calls_for(slug: str) -> list | None:
 def find_by_name(text: str) -> str | None:
     """The recipe whose name is exactly what he said (ignoring case, punctuation and 'please')."""
     def norm(x: str) -> str:
-        return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", x.lower())).replace(" please", "").strip()
+        x = re.sub(r"[^a-z0-9 ]+", " ", x.lower())
+        return re.sub(r"\s+", " ", re.sub(r"\bplease\b", " ", x)).strip()
     want = norm(text)
     if not want or not DIR.exists():
         return None
     for f in DIR.glob("*.calls.json"):
         slug = f.name[:-len(".calls.json")]
-        head = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()[0] if (DIR / f"{slug}.md").exists() else ""
+        try:                                             # one damaged file must not break every request
+            head = ((DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines() or [""])[0]
+        except OSError:
+            head = ""
         if norm(slug.replace("-", " ")) == want or (head.startswith("# ") and norm(head[2:].split(":")[0].replace("-", " ")) == want):
             return slug
     return None
