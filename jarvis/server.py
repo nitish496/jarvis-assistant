@@ -325,7 +325,9 @@ def _make_app() -> web.Application:
             return n
 
         recent_errors = await asyncio.get_running_loop().run_in_executor(None, _count_errors)
+        from jarvis import __version__
         return web.json_response({
+            "version": __version__,
             "stats": st.last_stats,
             "listening": not hub.listening_paused,
             "mic_asleep": bool(getattr(hub, "mic_sleeping", False)),

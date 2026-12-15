@@ -28,6 +28,8 @@ def parse_args(argv=None):
     p.add_argument("--no-brief", action="store_true", help="skip the morning brief")
     p.add_argument("--open", action="store_true", help="open the dashboard window at start")
     p.add_argument("--port", type=int, default=None, help="dashboard port (default 8765 or JARVIS_PORT)")
+    from jarvis import __version__
+    p.add_argument("--version", action="version", version=f"Jarvis {__version__}")
     return p.parse_args(argv)
 
 

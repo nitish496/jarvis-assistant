@@ -1,4 +1,5 @@
 """Server failover, the provider chain, wake word in other scripts, and the risky-click gate."""
+import pytest
 import asyncio
 
 from jarvis import brain as B
@@ -274,7 +275,7 @@ def test_mail_that_needs_him(monkeypatch, tmp_path):
 
 
 def test_control_space_is_push_to_talk():
-    from pynput import keyboard
+    keyboard = pytest.importorskip("pynput.keyboard", reason="the hotkey needs pynput (installed on the Mac)")
 
     from jarvis import config
     from jarvis.voice.hotkey import key_token

@@ -141,7 +141,7 @@ def test_get_caps_the_body(monkeypatch):
         def __init__(self, *a, **k): pass
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
-        def get(self, url): return _Resp(b"x" * 3_000_000)
+        def get(self, url, **k): return _Resp(b"x" * 3_000_000)
     monkeypatch.setattr(aiohttp, "ClientSession", Sess)
     assert len(run(web._get("http://x"))) == 2_000_000
 

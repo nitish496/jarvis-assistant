@@ -1,4 +1,5 @@
 """Telugu and Hindi speech: the Gemini voice by default, streamed so it starts early; the Mac voice only as a rescue or by choice."""
+import shutil
 import time
 
 import pytest
@@ -18,6 +19,7 @@ def test_gemini_is_the_default_and_the_mac_voice_is_opt_in(monkeypatch):
     assert charon.indic_quick() is True
 
 
+@pytest.mark.skipif(shutil.which("say") is None, reason="needs the Mac's say command")
 def test_the_mac_voice_makes_real_sound_for_telugu_and_hindi():
     for text in ("రేపు మీకు ప్రత్యేకంగా ఏమీ లేవు.", "आज का मौसम धुंधला है।"):
         pcm = charon.mac_pcm(text)

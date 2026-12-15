@@ -3,6 +3,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -45,3 +46,68 @@ def test_temporary_env_copies_are_never_committed():
     assert r.returncode == 0
     r = subprocess.run(["git", "check-ignore", "-q", ".env.example"], cwd=REPO)
     assert r.returncode == 1
+
+
+def _voice_script(tmp_path):
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    shutil.copy(REPO / "scripts" / "get_voice.sh", tmp_path / "scripts" / "get_voice.sh")
+    return tmp_path / "scripts" / "get_voice.sh"
+
+
+def test_a_voice_download_that_does_not_match_its_checksum_is_thrown_away(tmp_path):
+    script = _voice_script(tmp_path)
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "kokoro-v1.0.onnx").write_bytes(b"not the model")
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True,
+                       env={**os.environ, "JARVIS_VOICE_URL": f"file://{src}"})
+    assert r.returncode != 0 and "checksum" in r.stderr
+    d = tmp_path / "models" / "kokoro"
+    assert not (d / "kokoro-v1.0.onnx").exists() and not list(d.glob("*.part"))
+
+
+def test_voice_files_already_in_place_are_not_downloaded_again(tmp_path, monkeypatch):
+    """With the right files there, nothing is fetched (the address given here does not exist)."""
+    script = _voice_script(tmp_path)
+    d = tmp_path / "models" / "kokoro"
+    d.mkdir(parents=True)
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    # Stand-in checksum tool: says every file is the expected one.
+    (fake / "shasum").write_text("#!/bin/bash\ncase \"$3\" in *.onnx) echo 7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5 x;;"
+                                 " *) echo bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d x;; esac\n")
+    (fake / "shasum").chmod(0o755)
+    (d / "kokoro-v1.0.onnx").write_bytes(b"m")
+    (d / "voices-v1.0.bin").write_bytes(b"v")
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True,
+                       env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "JARVIS_VOICE_URL": "file:///nowhere"})
+    assert r.returncode == 0 and r.stdout.count("already there") == 2
+
+
+def test_the_release_archive_needs_a_changelog_entry_and_has_no_secrets(tmp_path):
+    """scripts/release.sh builds from the last commit: tracked files only, so no .env; it stops without a changelog entry."""
+    repo = tmp_path / "r"
+    shutil.copytree(REPO, repo, ignore=shutil.ignore_patterns(".venv", "models", "dist", "__pycache__", ".git"))
+    (repo / ".env").write_text("ANTHROPIC_API_KEY=sk-secret\n")
+    git = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+    git("init", "-q")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    v = (repo / "VERSION").read_text().strip()
+    r = subprocess.run(["bash", "scripts/release.sh", "--no-tests"], cwd=repo, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    import tarfile
+    names = tarfile.open(repo / "dist" / f"jarvis-{v}.tar.gz").getnames()
+    assert f"jarvis-{v}/scripts/install.sh" in names and not any(n.endswith("/.env") for n in names)
+    assert "Install" in (repo / "dist" / "release-notes.md").read_text()
+    (repo / "VERSION").write_text("9.9.9\n")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "bump")
+    r = subprocess.run(["bash", "scripts/release.sh", "--no-tests"], cwd=repo, capture_output=True, text=True)
+    assert r.returncode != 0 and "CHANGELOG" in r.stderr
+
+
+def test_the_version_is_the_one_in_the_version_file():
+    import jarvis
+    assert jarvis.__version__ == (REPO / "VERSION").read_text().strip()
+    r = subprocess.run([sys.executable, "-m", "jarvis.app", "--version"], cwd=REPO, capture_output=True, text=True)
+    assert r.stdout.strip() == f"Jarvis {jarvis.__version__}"

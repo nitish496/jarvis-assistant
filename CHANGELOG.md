@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to Jarvis. Versions follow [semantic versioning](https://semver.org): the first number goes up
+when something you rely on changes, the second for new features, the third for fixes. The version is in `VERSION`.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-16
+
+The first version made to be installed by other people.
+
+### Install and release
+- One-step install: `scripts/install.sh` checks the Mac, makes the Python environment, installs the packages, asks
+  your first name and API key and writes `.env` (all at once, readable only by you; stopping half-way leaves
+  nothing behind, so it asks again next time), and offers to download the voice.
+- `scripts/get_voice.sh` downloads the Kokoro voice and checks each file against its known checksum.
+- `VERSION` file; `python -m jarvis.app --version`; the dashboard's diagnostics show the version; the app bundle
+  built by `scripts/make_app.sh` carries it.
+- `scripts/release.sh` builds the release archive and its checksum; pushing a `v*` tag builds it in GitHub Actions
+  and puts it on a draft release.
+- Continuous integration: every push runs the test suite on Linux; the full macOS run is started by hand or by a
+  release tag.
+
+### Safety
+- Reading web pages: public internet pages only. Addresses on the Mac itself, the home network (router, printer,
+  NAS), link-local and cloud metadata addresses are refused, also when a page redirects there or a name points there.
+- File tools never read files of keys or logins (`.env` files, GitHub and package tokens, private keys).
+- Creating or moving files never goes into `~/Library` or hidden folders, where a new file would run code at the
+  next login.
+- Viewing a file with Gemini has the same limits as the other file tools.
+- Browser: clicking an unnamed control asks first; anything uncertain after pressing send is reported as
+  "could not tell whether it was sent", so nothing is sent twice; the question before sending says what it sends.
+- Recipes are never replayed blind when a step clicks the screen, needs your OK or carries a date.
+- One held away-mode reply or prepared draft is never sent twice, however quickly it is approved again.
+
+### Fixes
+- About seventy fixes from repeated full reviews, among them: a server failover keeps the job it is doing; the
+  start-up briefing waits for your own request instead of cutting it off, and falls back to the short briefing
+  when the full one fails; recipes live in the data folder (an update never replaces them) and older ones are
+  moved there; long recipe names no longer overwrite each other; live voice mode runs what normal Jarvis runs
+  without asking; standing jobs and reminders keep what is still open when the lists are trimmed; the mail and
+  Instagram readers pick the right conversation; Claude Code watch says only the words of the turn that ended.

@@ -156,10 +156,10 @@ async def write_text_file(path: str, content: str) -> str:
 
 async def move_to_trash(path: str) -> str:
     p = _p(path)
-    if not p.exists():
-        raise ToolError(f"{path} does not exist.")
     if _is_protected(p):
         raise ToolError(f"{path} is a protected folder and cannot be deleted.")
+    if not p.exists():
+        raise ToolError(f"{path} does not exist.")
     code, out = await registry.osa(f'tell application "Finder" to delete POSIX file {aq(str(p.resolve()))}', timeout=20)
     if code != 0:
         raise ToolError(f"Could not move it to the Trash: {out}")

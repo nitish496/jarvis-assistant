@@ -28,6 +28,16 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 scripts/write_env.sh
 
+if [ -f models/kokoro/kokoro-v1.0.onnx ] && [ -f models/kokoro/voices-v1.0.bin ]; then
+  echo "The Kokoro voice is already installed."
+else
+  read -r -p "Download Jarvis's voice now (about 350 MB; without it the Mac voice is used)? [Y/n] " ANS || ANS=n
+  case "${ANS:-y}" in
+    [nN]*) echo "Skipped. Run scripts/get_voice.sh any time to add it." ;;
+    *) scripts/get_voice.sh || echo "The voice download failed; Jarvis uses the Mac voice. Run scripts/get_voice.sh to retry." ;;
+  esac
+fi
+
 echo
 echo "Done. Start Jarvis with:  scripts/run.sh"
 echo "The first start downloads the speech models (about 500 MB) and macOS asks for the microphone."

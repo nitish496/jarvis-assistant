@@ -18,10 +18,18 @@ live dashboard. It starts by itself when you log in.
 ```bash
 git clone https://github.com/nitish496/jarvis.git
 cd jarvis
-scripts/install.sh          # makes .venv, installs packages, asks your first name and API key, writes .env
+scripts/install.sh          # makes .venv, installs packages, asks your first name and API key, writes .env,
+                            # and offers to download the voice (about 350 MB)
 scripts/run.sh              # start Jarvis and open the dashboard
 ```
-The installer needs [uv](https://docs.astral.sh/uv/) (`brew install uv`). It never overwrites an existing `.env`.
+The installer needs [uv](https://docs.astral.sh/uv/) (`brew install uv`). It never overwrites an existing `.env`,
+and if you stop it half-way it leaves no `.env` behind, so running it again asks again. Run it again at any time
+after an update: it keeps your `.env` and only installs what changed. `scripts/get_voice.sh` downloads the voice
+later if you skipped it (each file is checked against its known checksum). `scripts/run.sh --version` shows the
+installed version; what changed between versions is in [CHANGELOG.md](CHANGELOG.md).
+
+Installing from a release instead of git: download `jarvis-<version>.tar.gz` from the releases page, check it with
+`shasum -a 256 -c jarvis-<version>.tar.gz.sha256`, unpack it and run `scripts/install.sh` inside.
 To do it by hand instead:
 ```bash
 uv venv --python 3.12 .venv
@@ -87,12 +95,12 @@ ask for each permission again after a rebuild.
 
 ### Learned tasks and feedback (from the NUS idea, made ours)
 
-- **Remember a job:** after a multi-step job that works, Jarvis asks "remember this for next time?". If you say yes, it is saved as a recipe in `skills/`. The first three runs are said step by step; after that only the result.
+- **Remember a job:** after a multi-step job that works, Jarvis asks "remember this for next time?". If you say yes, it is saved as a recipe in the data folder (`~/Library/Application Support/Jarvis/recipes`), so an update never replaces it. The first three runs are said step by step; after that only the result.
 - **Feedback:** the FEEDBACK button on the dashboard saves a note to `feedback.jsonl` on this Mac. Nothing is sent anywhere.
 
 ### Phone (Android)
 
-- **Notifications:** install the free **ntfy** app on the Android phone. Open `~/Jarvis/.env` and copy the two topic names from `JARVIS_NTFY_OUT` (Jarvis to you) and `JARVIS_NTFY_IN` (you to Jarvis) into the app as subscriptions. Treat them like passwords. Mail that needs you and reminders then also arrive on the phone. Jarvis can ask you a question on the phone; answer by publishing to the IN topic starting with the question code shown.
+- **Notifications:** install the free **ntfy** app on the Android phone. Open `.env` in the Jarvis folder and copy the two topic names from `JARVIS_NTFY_OUT` (Jarvis to you) and `JARVIS_NTFY_IN` (you to Jarvis) into the app as subscriptions. Treat them like passwords. Mail that needs you and reminders then also arrive on the phone. Jarvis can ask you a question on the phone; answer by publishing to the IN topic starting with the question code shown.
 - **Calls:** not included. A real phone call needs a paid service (for example Twilio), so Jarvis notifies you instead.
 - **Controlling the phone:** connect the phone with a cable, turn on Developer options and USB debugging, and tap Allow on the phone. Then Jarvis can read the screen, tap things by their text, type, open apps and press back/home. Sending a message is always asked first.
 - **Old chats:** every conversation is saved on this Mac (one file a day, kept a year). Ask "what did I say about ..." to search them.
@@ -185,7 +193,15 @@ Tests never touch your real data folder (`tests/conftest.py` sends habits, the s
 
 - Everything: `.venv/bin/python -m pytest tests -q` (about 4 minutes). Tests write to a scratch folder, never to your real data.
 - The real-time audio tests (barge-in over Jarvis's own voice) depend on how busy the Mac is, so they are a separate group, skipped by default: `.venv/bin/python -m pytest -m live_audio tests/test_barge.py`. Speech is cut in about 1.2 s on a quiet Mac and up to about 2.4 s when it is busy; in 2 of 16 runs under load the cut was missed. The "request is submitted" step is reported as a known limit (xfail): when Whisper drops the wake word from the mixed audio, the request is not guessed.
+- On every push, GitHub Actions runs the suite on Linux (the macOS-only tests skip themselves there). The full macOS
+  run is started by hand (Actions > tests > Run workflow) and runs for every release tag.
 - With the real model: `.venv/bin/python scripts/live_smoke.py` (ten read-only questions with timings; BAD means slower than 8 s or a false "cannot reach the internet").
+
+## Releasing a version
+1. Put the new number in `VERSION` and describe the changes under that number in `CHANGELOG.md`.
+2. Commit, then `scripts/release.sh`: runs the tests and builds `dist/jarvis-<version>.tar.gz` with its checksum.
+3. `git tag v<version> && git push origin v<version>`: GitHub Actions builds the same archive and puts it on a
+   draft release with the changelog entry, for you to check and publish.
 
 ## Known limits
 
@@ -210,6 +226,12 @@ Details and measured numbers are in "How the wake word and barge-in work" below.
 - **Level 3, ask first:** anything destructive or hard to undo, such as deleting or overwriting files. Jarvis
   says what it wants to do, the dashboard shows Allow/Deny, and you can answer "Jarvis, yes" or "Jarvis, no".
   No answer within 60 s counts as no.
+
+Some limits hold at every level:
+- Web pages are read from the public internet only; addresses on this Mac or the home network are refused.
+- File tools stay inside your home folder, never read files of keys or logins (`.env`, SSH keys, tokens), and never
+  create or move files into `~/Library` or hidden folders (a file there could run code at login).
+- Sending (mail, messages), deleting and shell commands always ask.
 
 ## Where things live
 - Data: `~/Library/Application Support/Jarvis` (tasks, settings, action log, window pid)
