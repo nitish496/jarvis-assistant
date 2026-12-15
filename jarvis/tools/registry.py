@@ -54,7 +54,21 @@ class Tool:
 
 REGISTRY: dict[str, Tool] = {}
 RECENT_OK: list[tuple[str, dict]] = []       # successful actions since the last turn began (for saving a recipe)
+LAST_TURN_OK: list[tuple[str, dict]] = []    # the previous turn's actions: "save that as a recipe" is usually said next
 RECENT_MAX = 12
+NOT_RECORDED = {"save_recipe", "save_routine"}   # saving is not part of the job being saved
+
+
+def new_turn() -> None:
+    """Called at the start of each request: keep the last turn's actions, start a fresh list."""
+    if RECENT_OK:
+        LAST_TURN_OK[:] = RECENT_OK
+    RECENT_OK.clear()
+
+
+def recorded_actions() -> list[tuple[str, dict]]:
+    """The actions a recipe saved now should replay: this turn's, or else the previous turn's."""
+    return list(RECENT_OK) or list(LAST_TURN_OK)
 
 
 def register(tool: Tool) -> Tool:
@@ -181,6 +195,9 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         hub.activity(f"Failed: {summary}", "error", level)
         return False, f"Error: {msg}"
     actionlog.log(name, inp, level, "ok", result)
+    if name not in NOT_RECORDED:
+        RECENT_OK.append((name, dict(inp)))
+        del RECENT_OK[:-RECENT_MAX]
     if job:
         jobs.log(job, f"Done: {summary}. {result[:140]}")
     hub.activity(summary, "tool", level)

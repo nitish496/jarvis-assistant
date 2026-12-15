@@ -11,7 +11,7 @@ async def save_recipe(name: str, description: str, steps: list[str]) -> str:
     try:
         slug = recipes.save(name, description, steps)
         from jarvis.tools import registry
-        recipes.save_calls(slug, list(registry.RECENT_OK))     # the exact actions, for replay
+        recipes.save_calls(slug, registry.recorded_actions())     # the exact actions, for replay
     except ValueError:
         from jarvis.tools.registry import ToolError
         raise ToolError("I need the actual steps, in words, to save a recipe.")

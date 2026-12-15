@@ -44,8 +44,12 @@ def save(name: str, description: str, steps: list[str]) -> str:
 def save_calls(slug: str, calls: list) -> None:
     """The exact actions that did the job, so the recipe can be replayed without the model."""
     clean = [{"tool": str(t), "input": dict(i)} for t, i in calls if isinstance(i, dict)]
+    path = DIR / f"{slug}.calls.json"
     if clean:
-        (DIR / f"{slug}.calls.json").write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
+        DIR.mkdir(exist_ok=True)
+        path.write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)         # re-saved with no actions: never replay the old ones
 
 
 def calls_for(slug: str) -> list | None:

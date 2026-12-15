@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import os
 import re
 import sys
@@ -422,10 +423,12 @@ class Brain:
         return self._client
 
     @staticmethod
-    def _fallbacks_on() -> bool:
+    def _fallbacks_on(model: str | None = None) -> bool:
+        """Server-side refusal fallbacks, for the model this request really uses. The small model (Haiku) has none,
+        so sending the beta with it would fail every easy request."""
         if os.getenv("JARVIS_FALLBACKS", "1").strip().lower() in ("0", "false", "no", "off"):
             return False
-        return config.MODEL.startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
+        return (model or config.MODEL).startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
 
     def _tool_list(self) -> list[dict]:
         tools = [dict(t) for t in self._params()]
@@ -446,7 +449,9 @@ class Brain:
         t = _norm(text)
         if not t or len(t.split()) > 8:
             return False
-        if re.search(r"\b(and|then|after|also|every|remind|write|explain|plan|research|compare|why|how do|summar|translate|code|fix|build)\b", t):
+        # Whole words, and word starts for the job words, so "reminder", "rewrite", "summarize" and "coding" count too.
+        if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or \
+                re.search(r"(remind|write|explain|plan|research|compar|summar|translat|code|coding|fix|build|brief|morning)", t):
             return False
         return True
 
@@ -504,7 +509,7 @@ class Brain:
         text = (text or "").strip()
         if not text:
             return
-        registry.RECENT_OK.clear()                    # what this request did, for a recipe to save
+        registry.new_turn()                           # what this request did, for a recipe to save
         self._easy = self.is_easy(text)              # chooses the small model for easy requests
         try:
             if await self._fast_path(text):
@@ -518,18 +523,25 @@ class Brain:
             if hub.state != "idle" and not self.quiet:
                 self._state("idle")
 
-    async def _replay(self, slug: str, calls: list) -> bool:
-        """Run a saved recipe's actions directly. Returns False (and the model takes over) if any step fails."""
+    async def _replay(self, slug: str, calls: list) -> tuple[bool, str]:
+        """Run a saved recipe's actions directly. Returns (finished, note). When a step fails the model takes over,
+        and the note tells it which steps already ran, so it does not do them a second time."""
         from jarvis import recipes
+        done: list[str] = []
         for c in calls:
             ok, out = await registry.execute(c["tool"], c.get("input") or {})
             if not ok:
                 hub.activity(f"Recipe {slug} did not finish: {out[:80]}", "warn")
-                return False
+                if not done:
+                    return False, ""
+                return False, ("(Jarvis note: the saved recipe '" + slug + "' already did these steps: "
+                               + "; ".join(done) + ". This step failed: " + c["tool"] + " ("
+                               + out[:120] + "). Do not repeat the steps that are done; finish the rest.)")
+            done.append(f"{c['tool']} {json.dumps(c.get('input') or {}, ensure_ascii=False)[:80]}")
         recipes.bump(slug)
         hub.activity(f"Ran recipe {slug}", "tool")
         await self._reply_short("Done, sir.")
-        return True
+        return True, ""
 
     async def _stop_playing(self) -> str:
         from jarvis.tools import media_control
@@ -626,8 +638,13 @@ class Brain:
         slug = recipes.find_by_name(text)
         if slug and not self.quiet:
             calls = recipes.calls_for(slug)
-            if calls and await self._replay(slug, calls):
-                return True                              # done with no model call
+            if calls:
+                finished, note = await self._replay(slug, calls)
+                if finished:
+                    return True                          # done with no model call
+                if note:
+                    await self._chat(f"{text}\n\n{note}")   # the model finishes it, knowing what already ran
+                    return True
         from jarvis import fastinfo
         quick = fastinfo.answer(text)                     # the time and the date: no model call needed
         if quick is not None:
@@ -723,6 +740,7 @@ class Brain:
                                 "on it and tell you when it finishes or needs you.")
 
     async def _morning(self) -> None:
+        self._easy = False                  # the briefing gathers mail, news and the calendar: the big model reads it
         """He said good morning. Gather the day (news, mail, calendar, tasks, weather) at once, here,
         and have the model tell it in a fixed order. Gathering it here, not through a tool call,
         makes it work the same on every brain, the small local one included."""
@@ -839,7 +857,7 @@ class Brain:
     async def _stream_once(self):
         client = self._get_client()
         kw = self._request()
-        if self._fallbacks_on():
+        if self._fallbacks_on(kw.get("model")):
             kw["betas"] = [FALLBACK_BETA]
             kw["fallbacks"] = "default"
             ctx = client.beta.messages.stream(**kw)
