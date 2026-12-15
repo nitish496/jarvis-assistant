@@ -85,7 +85,7 @@ def move_old() -> int:
     moved = 0
     if not BUILT_IN.exists():
         return 0
-    for md in BUILT_IN.glob("*.md"):
+    for md in list(BUILT_IN.glob("*.md")):
         try:
             head = md.read_text(encoding="utf-8").splitlines()[:3]
         except OSError:
@@ -94,8 +94,13 @@ def move_old() -> int:
             continue                          # a built-in skill
         DIR.mkdir(parents=True, exist_ok=True)
         for f in (md, md.with_suffix(".calls.json"), md.with_suffix(".count")):
-            if f.exists() and not (DIR / f.name).exists():
-                shutil.move(str(f), str(DIR / f.name))
+            if not f.exists():
+                continue
+            dest = DIR / f.name
+            if dest.exists() and dest.stat().st_mtime >= f.stat().st_mtime:
+                f.unlink()                    # the data folder already has it, newer: the old copy must not stay
+                continue                      # here, or the skills list (built-ins first) shows the stale one
+            shutil.move(str(f), str(dest))
         moved += 1
     return moved
 

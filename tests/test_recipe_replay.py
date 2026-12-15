@@ -238,6 +238,25 @@ def test_recipes_are_kept_in_the_data_folder_not_the_app(tmp_path, monkeypatch):
     assert {"research", "old-one", slug} <= set(skills.all_skills())
 
 
+def test_an_old_copy_never_hides_the_recipe_already_in_the_data_folder(tmp_path, monkeypatch):
+    """Both folders hold the same recipe (an older version ran after a newer one): the newer copy is kept and the app
+    folder is left with built-in skills only, so the skills list does not show the stale steps."""
+    import os
+    from jarvis import skills
+    built, data = tmp_path / "skills", tmp_path / "data" / "recipes"
+    built.mkdir()
+    data.mkdir(parents=True)
+    (data / "tea.md").write_text("# tea: make tea\nName: Tea\n\nSteps:\n1. new steps\n")
+    (built / "tea.md").write_text("# tea: make tea\nName: Tea\n\nSteps:\n1. old steps\n")
+    os.utime(built / "tea.md", (1, 1))                    # the app folder copy is the old one
+    monkeypatch.setattr(recipes, "BUILT_IN", built)
+    monkeypatch.setattr(recipes, "DIR", data)
+    monkeypatch.setattr(skills, "DIR", built)
+    recipes.move_old()
+    assert not (built / "tea.md").exists()
+    assert "new steps" in skills.all_skills()["tea"][1]
+
+
 def test_a_look_up_in_the_save_turn_does_not_hide_the_job_before_it():
     """'Save that': the model may first read something (list_tasks, recall) before saving; the job is still the one before."""
     _run_in_turn("open_app", "set_volume")
