@@ -89,10 +89,7 @@ async def needs_ok_refusal(name: str, args: dict) -> str | None:
     """Live mode cannot show or hear a permission question yet. Instead of waiting 60 seconds in silence for an
     answer that cannot come, a tool that needs the user's OK is refused at once, with a reason the model can say."""
     from jarvis.tools import registry
-    t = registry.REGISTRY.get(name)
-    if t is None:
-        return None
-    if name in registry.ALWAYS_ASK or await asyncio.to_thread(t.must_ask, args):
+    if await registry.needs_ok(name, args or {}):         # the same rule as normal Jarvis, learned yeses included
         return ("Could not do that: it needs the user's OK, and live voice cannot ask yet. Tell the user to ask "
                 "normal Jarvis for it.")
     return None

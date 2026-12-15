@@ -267,3 +267,16 @@ def test_a_tool_answer_that_fails_to_send_is_reported():
         await asyncio.sleep(0)
     asyncio.run(go())
     assert said and "ConnectionError" in said[0] and not sess._tools
+
+
+def test_live_mode_runs_what_normal_jarvis_runs_without_asking(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    from jarvis import approvals
+    from jarvis.voice import live_runner as lr
+    import jarvis.tools  # noqa: F401
+    monkeypatch.setattr(approvals, "FILE", tmp_path / "a.json")
+    assert asyncio.run(lr.needs_ok_refusal("quit_app", {"name": "Notes"}))          # asks: refused in live mode
+    for _ in range(approvals.AFTER):
+        approvals.record("quit_app", True)
+    assert asyncio.run(lr.needs_ok_refusal("quit_app", {"name": "Notes"})) is None  # learned yes: runs, as normally
+    assert asyncio.run(lr.needs_ok_refusal("send_mail", {}))                         # never learned

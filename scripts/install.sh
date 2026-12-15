@@ -26,29 +26,7 @@ fi
 echo "Installing packages (a few minutes the first time) ..."
 uv pip install --python .venv/bin/python -r requirements.txt
 
-if [ ! -f .env ]; then
-  cp .env.example .env
-  chmod 600 .env
-  read -r -p "Your first name (for signing drafted replies, Enter to skip): " NAME || true
-  read -r -s -p "Anthropic API key (Enter to skip, you can add it later in settings): " KEY || true
-  echo
-  [ -n "${NAME:-}" ] && printf '\nJARVIS_USER_NAME=%s\n' "$NAME" >> .env
-  if [ -n "${KEY:-}" ]; then
-    # Written by the shell itself, so the key never shows in the process list and any character in it is safe.
-    TMP="$(mktemp .env.XXXXXX)"
-    chmod 600 "$TMP"
-    while IFS= read -r LINE || [ -n "$LINE" ]; do
-      case "$LINE" in
-        ANTHROPIC_API_KEY=*) printf 'ANTHROPIC_API_KEY=%s\n' "$KEY" ;;
-        *) printf '%s\n' "$LINE" ;;
-      esac
-    done < .env > "$TMP"
-    mv "$TMP" .env
-  fi
-  echo "Wrote .env (only readable by you)."
-else
-  echo ".env already exists; left as it is."
-fi
+scripts/write_env.sh
 
 echo
 echo "Done. Start Jarvis with:  scripts/run.sh"

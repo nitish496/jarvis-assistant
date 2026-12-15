@@ -176,6 +176,7 @@ def test_a_background_job_started_in_a_request_is_not_recorded():
 def test_a_recipe_never_overwrites_a_built_in_skill(tmp_path, monkeypatch):
     """A recipe called 'Research' is saved beside the research skill, not over it; saving it again updates the recipe."""
     monkeypatch.setattr(recipes, "DIR", tmp_path)
+    monkeypatch.setattr(recipes, "BUILT_IN", tmp_path)
     skill = "# research: look into a question properly\n1. make_plan\n"
     (tmp_path / "research.md").write_text(skill)
     slug = recipes.save("Research", "Open my research apps.", ["open Notes", "open Safari"])
@@ -183,3 +184,62 @@ def test_a_recipe_never_overwrites_a_built_in_skill(tmp_path, monkeypatch):
     assert recipes.save("Research", "Open my research apps.", ["open Notes"]) == slug       # same recipe, updated
     assert recipes.save("My study set", "d", ["open Notes"]) == "my-study-set"
     assert recipes.save("My study set", "d", ["open Calendar"]) == "my-study-set"            # resaving keeps its name
+
+
+def test_an_old_calls_file_with_blind_steps_is_left_to_the_model(tmp_path, monkeypatch):
+    """Recipes saved before the replay check: their calls are checked before they run."""
+    import jarvis.tools  # noqa: F401
+    from jarvis.brain import Brain
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Post my status", "d", ["open notes", "type the status"])
+    (tmp_path / f"{slug}.calls.json").write_text(
+        '[{"tool":"open_app","input":{"name":"Notes"}},{"tool":"type_text","input":{"text":"hi"}}]')
+    ran, chats = [], []
+
+    async def fake_execute(name, inp=None):
+        ran.append(name)
+        return True, "ok"
+
+    async def chat(text):
+        chats.append(text)
+    monkeypatch.setattr(registry, "execute", fake_execute)
+    b = Brain(speak=lambda s: None)
+    b._chat = chat
+    assert asyncio.run(b._fast_path("post my status")) is False      # not replayed: the model follows the steps
+    assert ran == [] and chats == []
+
+
+def test_long_names_that_share_their_start_do_not_overwrite_each_other(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    a = "open my study set for the physics exam on monday morning"
+    b = "open my study set for the physics exam on friday evening"
+    sa, sb = recipes.save(a, "d", ["open notes"]), recipes.save(b, "d", ["open calendar"])
+    assert sa != sb
+    assert recipes.save(a, "d", ["open notes again"]) == sa          # the same recipe keeps its slug
+    assert "Name: " + a in (tmp_path / f"{sa}.md").read_text() and "Name: " + b in (tmp_path / f"{sb}.md").read_text()
+
+
+def test_recipes_are_kept_in_the_data_folder_not_the_app(tmp_path, monkeypatch):
+    from jarvis import config, skills
+    assert recipes.DIR.parent == config.DATA_DIR and recipes.DIR != recipes.BUILT_IN
+    built = tmp_path / "skills"
+    built.mkdir()
+    (built / "research.md").write_text("# research: look into a question\n1. read\n")
+    (built / "old-one.md").write_text("# old-one: saved\nName: Old one\n\nSteps:\n1. open notes\n")
+    (built / "old-one.calls.json").write_text('[{"tool":"open_app","input":{"name":"Notes"}}]')
+    monkeypatch.setattr(recipes, "BUILT_IN", built)
+    monkeypatch.setattr(recipes, "DIR", tmp_path / "data" / "recipes")
+    monkeypatch.setattr(skills, "DIR", built)
+    assert recipes.move_old() == 1
+    assert sorted(p.name for p in built.iterdir()) == ["research.md"]
+    assert (recipes.DIR / "old-one.calls.json").exists()
+    slug = recipes.save("Morning set", "d", ["open notes"])
+    assert not (built / f"{slug}.md").exists() and (recipes.DIR / f"{slug}.md").exists()
+    assert {"research", "old-one", slug} <= set(skills.all_skills())
+
+
+def test_a_look_up_in_the_save_turn_does_not_hide_the_job_before_it():
+    """'Save that': the model may first read something (list_tasks, recall) before saving; the job is still the one before."""
+    _run_in_turn("open_app", "set_volume")
+    _run_in_turn("list_tasks")                                # the save turn: one read, then save_recipe
+    assert registry.recorded_actions() == [("open_app", {}), ("set_volume", {})]

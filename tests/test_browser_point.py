@@ -213,3 +213,56 @@ def test_maximise_spelling_moves_the_window():
     from jarvis import fastinfo
     name, inp = fastinfo.action_for("move safari to maximise")
     assert name == "arrange_windows" and inp["placements"][0]["where"] == "maximize"
+
+
+def test_a_box_redrawn_before_the_press_is_not_reported_sent(monkeypatch):
+    _quick_sleep(monkeypatch)
+    monkeypatch.setattr(browser, "_run_js", _Page(press="none", box="gone"))
+    with pytest.raises(browser.SendUnclear) as e:
+        asyncio.run(browser.browser_type("hi", send=True))
+    assert "not sent" in str(e.value)
+
+
+def test_a_page_that_stops_answering_after_the_press_is_unclear_not_an_error(monkeypatch):
+    """ask_site falls back to typing on the keyboard after a plain ToolError: after a press that would send twice."""
+    _quick_sleep(monkeypatch)
+    page = _Page(press="form")
+
+    async def run_js(js):
+        if "'still':'cleared'" in js:
+            raise ToolError("The page did not answer: navigating")
+        return await page(js)
+    monkeypatch.setattr(browser, "_run_js", run_js)
+    with pytest.raises(browser.SendUnclear):
+        asyncio.run(browser.browser_type("hi", send=True))
+    # and ask_site, seeing that, does not type it a second time
+    from jarvis.tools import registry, web
+    import jarvis.tabs as tabs
+    monkeypatch.setattr(tabs, "open_page", lambda url: asyncio.sleep(0))
+
+    async def site(js):
+        return json.dumps([{"i": 1, "kind": "box"}]) if js == browser.INDEX_JS else await run_js(js)
+    monkeypatch.setattr(browser, "_run_js", site)
+    typed = []
+
+    async def execute(name, inp=None):
+        typed.append(name)
+        return True, "ok"
+    monkeypatch.setattr(registry, "execute", execute)
+    asyncio.run(web.ask_site(next(iter(web.TYPE_SITES)), "hello"))
+    assert typed == []
+
+
+def test_a_click_on_a_control_with_no_name_asks_first():
+    from jarvis.tools import registry
+    browser.LAST_CONTROLS.clear()
+    browser.LAST_CONTROLS.update({7: ""})
+    assert registry.REGISTRY["browser_click"].must_ask({"index": 7})
+
+
+def test_the_question_before_a_page_send_says_it_sends_and_what():
+    from jarvis.tools import registry
+    t = registry.REGISTRY["browser_type"]
+    asked = t.describe({"text": "See you at 6", "box": "message", "send": True})
+    assert asked.startswith("Send 'See you at 6'") and "message" in asked
+    assert not t.describe({"text": "x"}).startswith("Send")

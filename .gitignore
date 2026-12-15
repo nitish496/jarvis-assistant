@@ -8,3 +8,5 @@ dist/
 models/
 
 notch/JarvisNotch.app/
+.env.*
+!.env.example

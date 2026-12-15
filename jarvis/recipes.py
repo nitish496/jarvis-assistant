@@ -1,7 +1,8 @@
 """Learned recipes: a multi-step job that worked is saved as a skill, so next time Jarvis already knows the way.
 
 Also "guidance that fades": the first few times a recipe runs, Jarvis says each step; after that, a short
-hint. Recipes are plain skill files in ~/Jarvis/skills, the same format as the built-in skills.
+hint. Recipes are skill files in the same format as the built-in skills, kept in the data folder (never in the
+app's own skills folder, which an update replaces); the skills list reads both.
 """
 from __future__ import annotations
 
@@ -10,7 +11,8 @@ import re
 
 from jarvis import config
 
-DIR = config.ROOT / "skills"
+DIR = config.DATA_DIR / "recipes"
+BUILT_IN = config.ROOT / "skills"          # the app's own skills: a recipe never takes one of their names
 TELL_TIMES = 3                     # full explanation for the first runs, then a hint
 
 
@@ -26,12 +28,37 @@ def real_steps(steps) -> list[str]:
 
 
 def _taken_by_skill(slug: str) -> bool:
-    """A skill file of that name exists and is not a recipe (recipes carry a 'Name:' line and their own steps)."""
+    """A built-in skill has that name (a recipe left there by an older version, with its 'Name:' line, does not count)."""
     try:
-        head = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()[:3]
+        head = (BUILT_IN / f"{slug}.md").read_text(encoding="utf-8").splitlines()[:3]
     except OSError:
         return False
     return not any(x.startswith("Name: ") for x in head)
+
+
+def _name_of(slug: str) -> str | None:
+    """The full name a saved recipe was given, or None when there is no recipe under that slug."""
+    try:
+        head = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()[:3]
+    except OSError:
+        return None
+    return next((x[6:].strip() for x in head if x.startswith("Name: ")), "")
+
+
+def _free_slug(name: str) -> str:
+    """The slug for this name: the same recipe saved again keeps its slug; another recipe whose name only shares
+    the first 40 letters gets -2, -3 ... instead of overwriting it."""
+    base = _slug(name)
+    if _taken_by_skill(base):                # "Research" must not shadow the built-in research skill
+        base = base[:33] + "-recipe"
+    want = " ".join(name.split())
+    slug, n = base, 1
+    while True:
+        had = _name_of(slug)
+        if had is None or had.lower() == want.lower():
+            return slug
+        n += 1
+        slug = f"{base[:36]}-{n}"
 
 
 def save(name: str, description: str, steps: list[str]) -> str:
@@ -39,18 +66,38 @@ def save(name: str, description: str, steps: list[str]) -> str:
     steps = real_steps(steps)
     if not steps:
         raise ValueError("no real steps")
-    slug = _slug(name)
-    if _taken_by_skill(slug):                # "Research" must not overwrite the built-in research skill
-        slug = (slug[:33] + "-recipe")
+    slug = _free_slug(name)
     body = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
     text = (f"# {slug}: {' '.join(description.split())}\n"
             f"Name: {' '.join(name.split())}\n\n"
             f"Steps (do them in order; check the screen after each one):\n{body}\n")
-    DIR.mkdir(exist_ok=True)
+    DIR.mkdir(parents=True, exist_ok=True)
     tmp = DIR / f"{slug}.md.tmp"
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(DIR / f"{slug}.md")
     return slug
+
+
+def move_old() -> int:
+    """Recipes saved by older versions into the app's skills folder move to the data folder (once, at start).
+    Only recipe files are moved: a .md with a 'Name:' line, and its .calls.json and .count. Returns how many."""
+    import shutil
+    moved = 0
+    if not BUILT_IN.exists():
+        return 0
+    for md in BUILT_IN.glob("*.md"):
+        try:
+            head = md.read_text(encoding="utf-8").splitlines()[:3]
+        except OSError:
+            continue
+        if not any(x.startswith("Name: ") for x in head):
+            continue                          # a built-in skill
+        DIR.mkdir(parents=True, exist_ok=True)
+        for f in (md, md.with_suffix(".calls.json"), md.with_suffix(".count")):
+            if f.exists() and not (DIR / f.name).exists():
+                shutil.move(str(f), str(DIR / f.name))
+        moved += 1
+    return moved
 
 
 def save_calls(slug: str, calls: list) -> None:
@@ -58,7 +105,7 @@ def save_calls(slug: str, calls: list) -> None:
     clean = [{"tool": str(t), "input": dict(i)} for t, i in calls if isinstance(i, dict)]
     path = DIR / f"{slug}.calls.json"
     if clean:
-        DIR.mkdir(exist_ok=True)
+        DIR.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
     else:
         path.unlink(missing_ok=True)         # re-saved with no actions: never replay the old ones
@@ -104,6 +151,7 @@ def times_run(slug: str) -> int:
 
 def bump(slug: str) -> int:
     n = times_run(slug) + 1
+    DIR.mkdir(parents=True, exist_ok=True)
     (DIR / f"{slug}.count").write_text(str(n))
     return n
 

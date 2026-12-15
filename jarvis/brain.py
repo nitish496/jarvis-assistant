@@ -362,6 +362,22 @@ MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, mess
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
 
 
+# Models that reject output_config.effort (Haiku 4.5, Sonnet 4.5 and older): the setting is left out for them.
+_NO_EFFORT = re.compile(r"^claude-(3|haiku-4-5|sonnet-4-5|sonnet-4-0|sonnet-4-1|opus-4-0|opus-4-1|sonnet-4-20|opus-4-20)")
+
+
+def takes_effort(model: str) -> bool:
+    m = (model or "").lower().split("/")[-1].removeprefix("anthropic.").removeprefix("us.").removeprefix("global.")
+    return bool(m.startswith("claude-")) and not _NO_EFFORT.match(m)
+
+
+def effort_for(model: str, effort: str) -> str:
+    """Opus 4.5 takes only low, medium and high."""
+    if (model or "").lower().split("/")[-1].startswith("claude-opus-4-5") and effort in ("xhigh", "max"):
+        return "high"
+    return effort
+
+
 def _norm(text: str) -> str:
     from jarvis import textnorm
     return textnorm.clean(text, "'")
@@ -451,7 +467,7 @@ class Brain:
             return False
         # Whole words, and word starts for the job words, so "reminder", "rewrite", "summarize" and "coding" count too.
         if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or \
-                re.search(r"(remind|write|explain|plan|research|compar|summar|translat|code|coding|fix|build|brief|morning)", t):
+                re.search(r"\b(remind|write|explain|plan|research|compar|summar|translat|code|coding|fix|build|brief|morning)", t):
             return False
         return True
 
@@ -461,8 +477,10 @@ class Brain:
             max_tokens=MAX_TOKENS,
             system=[{"type": "text", "text": self._system(), "cache_control": {"type": "ephemeral"}}],
             messages=list(self.history),
-            output_config={"effort": config.EFFORT},
         )
+        model = kw["model"]
+        if takes_effort(model):
+            kw["output_config"] = {"effort": effort_for(model, config.EFFORT)}
         tools = self._tool_list()
         if tools:
             kw["tools"] = tools
@@ -509,7 +527,9 @@ class Brain:
         text = (text or "").strip()
         if not text:
             return
-        registry.new_turn()                           # what this request did, for a recipe to save
+        if not self.quiet and not getattr(self, "host_turn", False):
+            registry.new_turn()                       # what this request did, for a recipe to save (BrainHost does it
+            #                                           once itself, so a failover to the next server keeps the job)
         self._easy = self.is_easy(text)              # chooses the small model for easy requests
         try:
             if await self._fast_path(text):
@@ -638,6 +658,12 @@ class Brain:
         slug = recipes.find_by_name(text)
         if slug and not self.quiet:
             calls = recipes.calls_for(slug)
+            if calls:
+                # Files saved before the replay check existed can hold steps that must not run blind (screen
+                # clicks, steps that ask first): those recipes are left to the model, which follows the steps.
+                from jarvis.tools.recipe_tools import replayable
+                if not replayable([(c.get("tool", ""), c.get("input") or {}) for c in calls if isinstance(c, dict)]):
+                    calls = None
             if calls:
                 finished, note = await self._replay(slug, calls)
                 if finished:
@@ -1039,6 +1065,7 @@ class BrainHost:
 
     async def handle(self, text: str, source: str) -> None:
         import time
+        registry.new_turn()                          # once per request: a failover must not start a second turn
         order = self._order()
         for i, name in enumerate(order):
             if name == "local" and self.mode == "cloud":
@@ -1047,6 +1074,7 @@ class BrainHost:
                     name = order[0]                 # no local model: let the first server explain itself
                     i = len(order) - 1
             b = self._get(name)
+            b.host_turn = True
             b.failover = i < len(order) - 1
             b._parts = []
             if self._turns and (not b.history or self._last_by is not b):

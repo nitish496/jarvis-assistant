@@ -522,3 +522,47 @@ def test_local_model_is_not_a_silent_fallback(monkeypatch):
     h.mode, h._cool = "cloud", {}
     h._chain = lambda: ["gemini"]
     assert h._order() == ["gemini"]
+
+
+def test_a_failover_keeps_the_job_the_request_is_about(monkeypatch):
+    """"Save that" answered after the first server failed still sees the previous request's actions."""
+    monkeypatch.setenv("JARVIS_LOCAL_FALLBACK", "0")
+    monkeypatch.setattr(config, "cloud_chain", lambda: ["a", "b"])
+    seen = []
+
+    class Saver(Fake):
+        async def _loop(self):
+            if not self.fail:
+                seen.append(registry.recorded_actions())
+            await super()._loop()
+    monkeypatch.setattr(B, "make_brain", lambda name=None, **kw: Saver(name, name == "a", **kw))
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        registry.new_turn()                                   # the earlier request opened Notes
+        registry._record("open_app", {"name": "Notes"})
+        h = B.BrainHost()
+        h.mode = "cloud"
+        await h.handle("save that as my study set please", "typed")
+    asyncio.run(go())
+    assert seen == [[("open_app", {"name": "Notes"})]]
+
+
+def test_effort_goes_only_to_models_that_take_it(monkeypatch):
+    b = B.Brain(speak=lambda s: None)
+    b._tool_list = lambda: []
+    monkeypatch.setattr(config, "EFFORT", "low")
+    for model, sent in (("claude-haiku-5-5", True), ("claude-opus-5-5", True), ("claude-haiku-4-5", False),
+                        ("claude-sonnet-4-5", False), ("claude-3-5-haiku-latest", False)):
+        monkeypatch.setattr(config, "FAST_MODEL", model)
+        b._easy = True
+        assert ("output_config" in b._request()) is sent, model
+    monkeypatch.setattr(config, "FAST_MODEL", "claude-opus-4-5")
+    monkeypatch.setattr(config, "EFFORT", "max")
+    assert b._request()["output_config"] == {"effort": "high"}       # Opus 4.5 stops at high
+
+
+def test_easy_check_matches_job_words_only_at_a_word_start():
+    assert B.Brain.is_easy("book an airplane seat")                  # "plan" inside "airplane" is not a plan
+    assert B.Brain.is_easy("what is a prefix")                       # nor "fix" inside "prefix"
+    assert not B.Brain.is_easy("plan my weekend")

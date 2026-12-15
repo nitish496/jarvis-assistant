@@ -79,7 +79,8 @@ def new_turn() -> None:
 def recorded_actions() -> list[tuple[str, dict]]:
     """The actions a recipe saved now should replay: this turn's, or else the previous turn's. Empty when that list
     was cut short, because replaying part of a job and saying it is done would be wrong."""
-    if RECENT_OK:
+    from jarvis.tools.recipe_tools import READS
+    if any(not READS.search(n) for n, _ in RECENT_OK):      # this turn did something (a look-up alone is not a job)
         return [] if _cut["now"] else list(RECENT_OK)
     return [] if _cut["last"] else list(LAST_TURN_OK)
 
@@ -144,6 +145,23 @@ GLOW_TOOLS = {"look_at_screen", "click_on_screen", "click_menu", "status_item", 
               "current_page", "whatsapp_read", "whatsapp_send", "whatsapp_delete_last"}
 
 
+def learned_yes(t: "Tool") -> bool:
+    """He has said yes to this tool often enough that it no longer asks (see approvals). Never for ALWAYS_ASK
+    actions or phone actions, and only for tools that ask by level."""
+    from jarvis import approvals
+    return (t.name not in ALWAYS_ASK and t.level == 3 and not t.name.startswith("phone_")
+            and approvals.can_skip(t.name))
+
+
+async def needs_ok(name: str, inp: dict) -> bool:
+    """Would running this ask the user first? The same answer execute() acts on, for callers that cannot ask."""
+    t = REGISTRY.get(name)
+    if t is None:
+        return False
+    asks = name in ALWAYS_ASK or await asyncio.to_thread(t.must_ask, inp)
+    return asks and not learned_yes(t)
+
+
 async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
     """Run one tool through the gates. Returns (ok, text for Claude). Always logs."""
     if name not in GLOW_TOOLS:
@@ -189,13 +207,13 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         return False, OFF_MESSAGE
     asks = (await asyncio.to_thread(t.must_ask, inp) or name in ALWAYS_ASK) and not job_ok
     level = t.level if (asks or t.level < 3) else 2
-    from jarvis import approvals
-    if asks and name not in ALWAYS_ASK and t.level == 3 and not name.startswith("phone_") and approvals.can_skip(name):
+    if asks and learned_yes(t):
         asks = False                                   # you have said yes to this many times: no question
         hub.activity(f"Did without asking (you always said yes): {summary}", "tool", 2)
     if asks:
         allowed = await hub.ask_permission(summary, tool=name)
         if name not in ALWAYS_ASK:
+            from jarvis import approvals
             approvals.record(name, bool(allowed))
         if not allowed:
             actionlog.log(name, inp, level, "denied", DENIED_MESSAGE)

@@ -97,7 +97,7 @@ def click_needs_ok(inp: dict) -> bool:
     is asked about too, because its words are unknown."""
     if inp.get("index"):
         label = LAST_CONTROLS.get(int(inp["index"]))
-        return label is None or risky(label)
+        return not label or risky(label)            # no name (an icon button) is as unknown as never read
     return risky(inp.get("target", ""))
 
 
@@ -188,7 +188,24 @@ async def browser_type(text: str, box: str = "", send: bool = False) -> str:
              "if(b){b.click();return 'button';}"
              "['keydown','keypress','keyup'].forEach(function(t){e.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}))});"
              "return 'keys';})()")
+    try:
+        return await _press_and_check(press)
+    except SendUnclear:
+        raise
+    except ToolError as e:
+        # Anything going wrong after the press (the page moved on, stopped answering) leaves it unknown whether it
+        # went: never a plain error, or a caller would type and send it again.
+        raise SendUnclear(f"Typed it and pressed send, but then the page did not answer ({str(e)[:80]}), so I cannot "
+                          "tell whether it was sent. Look at the page before doing anything else.") from e
+
+
+async def _press_and_check(press: str) -> str:
     how = await _run_js(press)
+    if how == "none":
+        # The page drew the box again before the press, so nothing was pressed: not sent. The text may or may not
+        # still be in the new box, so it is not typed again blindly either.
+        raise SendUnclear("Typed it, but the page redrew the box before I could press send, so it was not sent. "
+                          "Look at the page before typing it again.")
     check = ("(function(){var e=document.querySelector('[data-jtyped]');"
              "if(!e)return 'gone';var v=e.isContentEditable?e.innerText:e.value;"
              "return (v||'').trim()?'still':'cleared';})()")
@@ -198,8 +215,11 @@ async def browser_type(text: str, box: str = "", send: bool = False) -> str:
         after = await _run_js(check)
         if after in ("gone", "cleared"):
             break
-    await _run_js("(function(){document.querySelectorAll('[data-jtyped]').forEach(function(e){"
-                  "e.removeAttribute('data-jtyped')});return 'ok';})()")
+    try:
+        await _run_js("(function(){document.querySelectorAll('[data-jtyped]').forEach(function(e){"
+                      "e.removeAttribute('data-jtyped')});return 'ok';})()")
+    except ToolError:
+        pass                                             # only tidying: the answer is already known
     if after in ("gone", "cleared"):
         return "Typed it and sent it."
     raise SendUnclear("Typed it, but I cannot tell whether it was sent: the text is still in the box. Look at the "
@@ -232,10 +252,18 @@ register(Tool("browser_click", "Click something on the page in the browser: by i
               schema({"target": S, "index": {"type": "integer"}}), "Web", 2, browser_click,
               lambda i: f"Clicking {i.get('target') or LAST_CONTROLS.get(int(i.get('index') or 0)) or 'on the page'}",
               ask=click_needs_ok))
+def _type_summary(i: dict) -> str:
+    """What the action does, in the words the permission question uses: a send says it sends, and what."""
+    box = i.get("box") or "the main box"
+    if i.get("send"):
+        return f"Send '{str(i.get('text', ''))[:120]}' from {box} on the page"
+    return f"Typing on the page into {box}"
+
+
 register(Tool("browser_type", "Type into a box on the page in the browser (named by its words, or leave empty for the "
               "main box). send=true sends it; that asks the user first.",
               schema({"text": S, "box": S, "send": {"type": "boolean"}}, ["text"]), "Web", 2, browser_type,
-              lambda i: f"Typing on the page into {i.get('box') or 'the box'}", ask=lambda i: bool(i.get("send"))))
+              _type_summary, ask=lambda i: bool(i.get("send"))))
 register(Tool("wait_for", "Wait until some words appear on the page in the browser (up to N seconds). Use after clicking "
               "or sending, instead of waiting a fixed time.",
               schema({"text": S, "seconds": {"type": "integer"}}, ["text"]), "Web", 1, wait_for,

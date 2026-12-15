@@ -211,6 +211,12 @@ class JarvisApp:
         self.loop = asyncio.get_running_loop()
         hub.bind_loop(self.loop)
         self._stop_async = asyncio.Event()
+        try:
+            from jarvis import recipes
+            if recipes.move_old():                   # recipes an older version saved in the app's skills folder
+                log.info("Moved saved recipes to %s", recipes.DIR)
+        except OSError as e:
+            log.warning("Could not move old recipes: %r", e)
         await self._start_parts()
         print("Jarvis ready", flush=True)
         log.info("Jarvis ready (%s)", self.started)
