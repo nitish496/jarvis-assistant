@@ -26,8 +26,13 @@ def _load() -> list[dict]:
         return []
 
 
+KEEP = 300
+
+
 def _save(items: list[dict]) -> None:
-    config.save_text(FILE, json.dumps(items[-300:], indent=1))
+    # Only reminders already said are trimmed: one still waiting is never dropped, however many spoken ones
+    # (a daily reminder adds one each day) came after it.
+    config.save_text(FILE, json.dumps(config.trim_finished(items, KEEP, lambda x: x.get("done")), indent=1))
 
 
 def add(title: str, when: dt.datetime, repeat: str = "") -> dict:

@@ -167,3 +167,26 @@ def test_instagram_send_non_json_200_is_a_clear_error(monkeypatch):
     monkeypatch.setattr(inbox, "_safari_js", js)
     with pytest.raises(ToolError, match="could not be read"):
         run(inbox.instagram_send("maya", "hi"))
+
+
+def test_instagram_send_never_guesses_between_two_chats_that_match(monkeypatch):
+    threads = [{"thread_id": "1", "thread_title": "Samantha", "users": [{"username": "samantha.k"}]},
+               {"thread_id": "2", "thread_title": "Sam Reddy", "users": [{"username": "sreddy"}]},
+               {"thread_id": "3", "thread_title": "Sam", "users": [{"username": "sam_x"}]}]
+    opened = []
+
+    async def js(url, script, **k):
+        if "direct/t/" in url:
+            opened.append(url)
+            return "OK"
+        return "200 " + json.dumps({"inbox": {"threads": threads}})
+
+    async def osa(*a, **k):
+        return 0, ""
+    monkeypatch.setattr(inbox, "_safari_js", js)
+    monkeypatch.setattr(registry, "osa", osa)
+    with pytest.raises(ToolError, match="More than one"):
+        run(inbox.instagram_send("sa", "hi"))
+    assert opened == []
+    run(inbox.instagram_send("Sam", "hi"))                           # an exact name wins
+    assert opened == ["https://www.instagram.com/direct/t/3/"]

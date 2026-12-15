@@ -182,3 +182,13 @@ def save_text(path, text: str, mode: int | None = None) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
     tmp.replace(path)
+
+
+def trim_finished(items: list, keep: int, finished) -> list:
+    """At most `keep` items, by dropping the oldest finished ones (finished(item) is true) first. Items still
+    waiting are never dropped to make room."""
+    over = len(items) - keep
+    if over <= 0:
+        return list(items)
+    drop = {id(x) for x in [x for x in items if finished(x)][:over]}
+    return [x for x in items if id(x) not in drop]

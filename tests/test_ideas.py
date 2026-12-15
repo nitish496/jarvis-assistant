@@ -56,3 +56,15 @@ def test_card_line_and_morning_rows():
     from jarvis import brain
     rows = brain.briefing_rows("## Open tasks\n(not available)\n")
     assert {"label": "MAKE NEXT", "value": "The bridge that sang (+1 more)"} in rows
+
+
+def test_a_full_idea_box_drops_made_ideas_not_waiting_ones():
+    from jarvis.tools import ideas as box
+    first = box.add("The very first idea, still waiting")
+    for i in range(box.MAX):
+        box.add(f"idea number {i}")
+        box.mark_used(f"idea number {i}")
+    box.add("one more")
+    left = box._load()
+    assert len(left) <= box.MAX
+    assert box.waiting()[0]["id"] == first["id"]

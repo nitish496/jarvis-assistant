@@ -22,7 +22,9 @@ def _load() -> list[dict]:
 
 
 def _save(items: list[dict]) -> None:
-    config.save_text(FILE, json.dumps(items[-MAX:], ensure_ascii=False, indent=1))
+    # Ideas already made go first when the box is full; a waiting one (the oldest is picked next) is never dropped.
+    config.save_text(FILE, json.dumps(config.trim_finished(items, MAX, lambda x: x.get("used")),
+                                      ensure_ascii=False, indent=1))
 
 
 def add(text: str) -> dict | None:
