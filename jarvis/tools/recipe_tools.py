@@ -7,11 +7,28 @@ from jarvis.tools.registry import Tool, register, schema
 S = {"type": "string"}
 
 
+# Steps that depend on what is on the screen at the time, or that hand work to another model, cannot be replayed
+# blind: the recipe says "check the screen after each one". Neither can steps that need the user's OK.
+SCREEN_OR_MODEL = {"click_on_screen", "type_text", "type_into_box", "press_keys", "click_menu", "point_at",
+                   "browser_click", "browser_type", "phone_type", "phone_key", "ask_claude_app", "run_steps", "delegate"}
+
+
+def replayable(calls: list) -> list:
+    """The calls to replay without the model, or none at all when any step must not be done blind (half a recipe
+    replayed and then 'Done' would be worse than letting the model follow the written steps)."""
+    from jarvis.tools import registry
+    for name, inp in calls:
+        t = registry.REGISTRY.get(name)
+        if t is None or name in SCREEN_OR_MODEL or name in registry.ALWAYS_ASK or t.must_ask(dict(inp)):
+            return []
+    return list(calls)
+
+
 async def save_recipe(name: str, description: str, steps: list[str]) -> str:
     try:
         slug = recipes.save(name, description, steps)
         from jarvis.tools import registry
-        recipes.save_calls(slug, registry.recorded_actions())     # the exact actions, for replay
+        recipes.save_calls(slug, replayable(registry.recorded_actions()))     # the exact actions, for replay
     except ValueError:
         from jarvis.tools.registry import ToolError
         raise ToolError("I need the actual steps, in words, to save a recipe.")

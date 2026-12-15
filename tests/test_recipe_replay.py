@@ -90,3 +90,19 @@ def test_empty_recipe_file_does_not_break_requests(tmp_path, monkeypatch):
     (tmp_path / "foo.calls.json").write_text('[{"tool":"open_app","input":{}}]', encoding="utf-8")
     assert recipes.find_by_name("anything at all") is None
     assert recipes.find_by_name("foo please") == "foo"
+
+
+def test_screen_steps_or_steps_needing_an_ok_are_never_replayed_blind():
+    import jarvis.tools  # noqa: F401
+    from jarvis.tools.recipe_tools import replayable
+    assert replayable([("open_app", {"name": "Notes"})]) == [("open_app", {"name": "Notes"})]
+    assert replayable([("open_app", {"name": "Notes"}), ("type_text", {"text": "plan"})]) == []
+    assert replayable([("open_app", {"name": "Mail"}), ("send_mail", {"to": "a@b.c"})]) == []
+
+
+def test_long_recipe_names_still_match(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    name = "open my study set with notes calendar and music"
+    slug = recipes.save(name, "d", ["open notes"])
+    recipes.save_calls(slug, [("open_app", {"name": "Notes"})])
+    assert recipes.find_by_name(name) == slug and recipes.find_by_name("Please " + name) == slug

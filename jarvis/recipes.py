@@ -32,7 +32,8 @@ def save(name: str, description: str, steps: list[str]) -> str:
         raise ValueError("no real steps")
     slug = _slug(name)
     body = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
-    text = (f"# {slug}: {' '.join(description.split())}\n\n"
+    text = (f"# {slug}: {' '.join(description.split())}\n"
+            f"Name: {' '.join(name.split())}\n\n"
             f"Steps (do them in order; check the screen after each one):\n{body}\n")
     DIR.mkdir(exist_ok=True)
     tmp = DIR / f"{slug}.md.tmp"
@@ -71,10 +72,13 @@ def find_by_name(text: str) -> str | None:
     for f in DIR.glob("*.calls.json"):
         slug = f.name[:-len(".calls.json")]
         try:                                             # one damaged file must not break every request
-            head = ((DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines() or [""])[0]
+            lines = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()
         except OSError:
-            head = ""
-        if norm(slug.replace("-", " ")) == want or (head.startswith("# ") and norm(head[2:].split(":")[0].replace("-", " ")) == want):
+            lines = []
+        head = (lines or [""])[0]
+        full = next((x[5:] for x in lines[:3] if x.startswith("Name: ")), "")   # the whole name; the slug is cut at 40
+        if (norm(slug.replace("-", " ")) == want or (full and norm(full) == want)
+                or (head.startswith("# ") and norm(head[2:].split(":")[0].replace("-", " ")) == want)):
             return slug
     return None
 
