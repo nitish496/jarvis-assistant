@@ -33,19 +33,82 @@ TYPE_SITES = {"gemini": "https://gemini.google.com/app", "copilot": "https://cop
 _MAX_BODY = 2_000_000
 
 
-async def _get(url: str, timeout: float = 12.0, headers: dict | None = None) -> str:
+_MAX_REDIRECTS = 5
+
+
+def _public_ip(addr: str) -> bool:
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(addr.split("%")[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+class _PublicResolver:
+    """Resolves names to public internet addresses only. read_webpage takes any address the model gives it, so
+    without this a page (or a redirect) could make Jarvis read the router, a service on this Mac or a cloud
+    metadata address. The check is on the address the connection really uses, so a name that later points at a
+    home-network address is refused too."""
+
+    def __init__(self):
+        from aiohttp.resolver import DefaultResolver
+        self._inner = DefaultResolver()
+
+    async def resolve(self, host, port=0, family=0):
+        out = [r for r in await self._inner.resolve(host, port, family) if _public_ip(r["host"])]
+        if not out:
+            raise ToolError("I only read public web pages, not addresses on this Mac or the home network.")
+        return out
+
+    async def close(self):
+        await self._inner.close()
+
+
+def _check_public_url(url: str) -> str:
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ToolError("I can only read http and https pages.")
+    import ipaddress
+    host = u.hostname.strip("[]")
+    try:
+        ipaddress.ip_address(host.split("%")[0])
+        literal = True
+    except ValueError:
+        literal = bool(re.fullmatch(r"[0-9.]+|0x[0-9a-f.x]+", host.lower()))   # 127.1, 2130706433, 0x7f.1: never public
+    if literal and not _public_ip(host):
+        raise ToolError("I only read public web pages, not addresses on this Mac or the home network.")
+    if host.lower() == "localhost" or host.lower().endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
+        raise ToolError("I only read public web pages, not addresses on this Mac or the home network.")
+    return url
+
+
+async def _get(url: str, timeout: float = 12.0, headers: dict | None = None, public_only: bool = False) -> str:
+    """Fetch a page's text. public_only: for addresses that come from the model or a page (read_webpage): every
+    hop, redirects included, must be a public internet address."""
     import aiohttp
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), headers=headers or UA) as s:
-        async with s.get(url) as r:
-            if r.status >= 400:
-                raise ToolError(f"The site answered with error {r.status}.")
-            raw = b""                                     # a page's text is in its first MB: never buffer a huge file
-            while len(raw) < _MAX_BODY:
-                chunk = await r.content.read(_MAX_BODY - len(raw))
-                if not chunk:
-                    break
-                raw += chunk
-            return raw.decode(r.charset or "utf-8", errors="replace")
+    connector = aiohttp.TCPConnector(resolver=_PublicResolver()) if public_only else None
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), headers=headers or UA,
+                                     connector=connector) as s:
+        for _ in range(_MAX_REDIRECTS + 1):
+            if public_only:
+                _check_public_url(url)
+            async with s.get(url, allow_redirects=not public_only) as r:
+                if public_only and r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                    url = urllib.parse.urljoin(str(r.url), r.headers["Location"])
+                    continue
+                if r.status >= 400:
+                    raise ToolError(f"The site answered with error {r.status}.")
+                raw = b""                                     # a page's text is in its first MB: never buffer a huge file
+                while len(raw) < _MAX_BODY:
+                    chunk = await r.content.read(_MAX_BODY - len(raw))
+                    if not chunk:
+                        break
+                    raw += chunk
+                return raw.decode(r.charset or "utf-8", errors="replace")
+        raise ToolError("That page sent me round too many redirects.")
 
 
 def _text(page: str) -> str:
@@ -81,7 +144,7 @@ async def search_web(query: str) -> str:
 async def read_webpage(url: str) -> str:
     if not re.match(r"https?://", url):
         url = "https://" + url
-    text = _text(await _get(url))
+    text = _text(await _get(url, public_only=True))
     if len(text) < 80:
         raise ToolError("That page has no readable text (it may need a login or a real browser).")
     return text[:3500]

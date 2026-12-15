@@ -351,7 +351,8 @@ INLINE_MAX = 18 * 1024 * 1024
 
 
 async def view_file(path: str, question: str = "") -> str:
-    p = os.path.expanduser(path)
+    from jarvis.tools.files import _p
+    p = str(_p(path))                     # the same limits as the other file tools: it is uploaded to Gemini
     if not os.path.isfile(p):
         raise ToolError(f"There is no file at {path}.")
     mime = MIME.get(os.path.splitext(p)[1].lower())

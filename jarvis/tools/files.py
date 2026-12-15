@@ -24,9 +24,20 @@ SECRET_DIRS = [HOME / ".ssh", HOME / ".aws", HOME / ".gnupg", HOME / ".config" /
                HOME / ".docker", HOME / ".kube", HOME / ".npmrc", HOME / ".netrc"]
 
 
-def _p(path: str) -> Path:
-    """The path he named, checked: file tools stay inside his home folder and never touch secret folders
-    (SSH keys, cloud logins, Keychain). Anything else is refused with a plain reason."""
+# Single files that hold keys or logins, wherever they are: API keys in .env files (Jarvis's own too), the GitHub
+# and package-registry tokens, private keys and certificates.
+SECRET_FILE = re.compile(r"^(\.env(\..*)?|\.git-credentials|\.pypirc|\.pgpass|\.npmrc|\.netrc|credentials(\.json)?|"
+                         r"id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|p12|pfx|keychain-db|kdbx))$", re.I)
+SECRET_DIRS += [HOME / ".config" / "gh", HOME / ".config" / "anthropic", HOME / ".claude", HOME / ".azure",
+                HOME / ".password-store"]
+_EXAMPLE = re.compile(r"\.(example|sample|template)$", re.I)
+
+
+def _p(path: str, write: bool = False) -> Path:
+    """The path he named, checked: file tools stay inside his home folder and never touch secrets (SSH keys,
+    cloud logins, Keychain, files of API keys). write=True (creating, moving into): never into ~/Library or a
+    hidden file or folder, where a new file runs code at the next login (LaunchAgents, .zshrc) or changes how
+    apps behave. Anything else is refused with a plain reason."""
     p = Path(os.path.expanduser(path)).expanduser()
     try:
         real = p.resolve()
@@ -37,6 +48,13 @@ def _p(path: str) -> Path:
     for s in SECRET_DIRS:
         if real == s or s in real.parents:
             raise ToolError("That holds secrets (keys or logins), so I will not touch it.")
+    if SECRET_FILE.match(real.name) and not _EXAMPLE.search(real.name):
+        raise ToolError("That file holds secrets (keys or logins), so I will not touch it.")
+    if write:
+        parts = real.relative_to(HOME).parts
+        if parts and (parts[0] == "Library" or any(x.startswith(".") for x in parts)):
+            raise ToolError("I do not create or move files into Library or hidden folders: a file there can run "
+                            "code or change how apps behave. Do that one yourself.")
     return p
 
 
@@ -114,7 +132,7 @@ async def find_files(name: str, folder: str = "") -> str:
 
 
 async def create_folder(path: str) -> str:
-    p = _p(path)
+    p = _p(path, write=True)
     if p.exists():
         raise ToolError(f"{path} already exists.")
     try:
@@ -125,7 +143,7 @@ async def create_folder(path: str) -> str:
 
 
 async def write_text_file(path: str, content: str) -> str:
-    p = _p(path)
+    p = _p(path, write=True)
     if p.exists():
         raise ToolError(f"{path} already exists. I only create new files.")
     try:
@@ -149,13 +167,13 @@ async def move_to_trash(path: str) -> str:
 
 
 async def move_or_rename(source: str, destination: str) -> str:
-    s, d = _p(source), _p(destination)
+    s, d = _p(source), _p(destination, write=True)
     if not s.exists():
         raise ToolError(f"{source} does not exist.")
     if _is_protected(s):
         raise ToolError(f"{source} is a protected folder and cannot be moved.")
     if d.is_dir():
-        d = d / s.name
+        d = _p(str(d / s.name), write=True)        # the name it lands under is checked too (~/.zshrc)
     if d.exists():
         raise ToolError(f"{d} already exists. I will not overwrite it.")
     try:
