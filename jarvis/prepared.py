@@ -19,11 +19,17 @@ FILE = config.DATA_DIR / "prepared.json"
 KEEP = 60
 NO_REPLY = re.compile(r"no-?reply|do-?not-?reply|donotreply|notification|newsletter|mailer-daemon|marketing", re.I)
 NOTE = ("\n\nYou are preparing a draft reply for the user to approve. Write only the body of the reply, in plain English, "
-        "as the user would write it: short, polite, specific. Sign off with the user's first name. Do not invent facts, dates, "
+        "as the user would write it: short, polite, specific. {signoff} Do not invent facts, dates, "
         "amounts, progress, status or promises (for example never say a thing is 'on track' or 'done' unless the email says so); "
         "use a short bracketed placeholder such as [date] or [status] where one is needed. Do not use any tools. "
         "Output only the reply text.")
 _tasks: set = set()
+
+
+def note() -> str:
+    """The drafting instructions, signed with the name from JARVIS_USER_NAME (set by scripts/install.sh)."""
+    name = config.USER_NAME
+    return NOTE.format(signoff=f"Sign off with '{name}'." if name else "End without a name; the user signs it.")
 
 
 def _load() -> list[dict]:
@@ -115,7 +121,7 @@ async def _draft_mail_reply(row: dict) -> None:
     goal = (f"Write the reply to this email.\nFrom: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\n"
             f"Received: {row.get('date', '')}")
     try:
-        body = await agents.run_on_any(NOTE, goal, 120, talk_only=True)
+        body = await agents.run_on_any(note(), goal, 120, talk_only=True)
     except Exception as e:  # noqa: BLE001 - every server failed: nothing is queued, nothing is sent
         print(f"[prepared] draft failed: {e!r}")
         return

@@ -1,4 +1,4 @@
-"""Jarvis settings. Values come from ~/Jarvis/.env (KEY=VALUE lines) or the environment."""
+"""Jarvis settings. Values come from the .env file in the project folder (KEY=VALUE lines) or the environment."""
 from __future__ import annotations
 
 import os
@@ -21,6 +21,9 @@ def _load_env() -> None:
 
 
 _load_env()
+
+# The user's first name, for sign-offs on drafted replies. Empty: no name is written.
+USER_NAME = os.getenv("JARVIS_USER_NAME", "").strip()
 
 HOST = "127.0.0.1"
 PORT = int(os.getenv("JARVIS_PORT", "8765"))

@@ -104,3 +104,11 @@ def test_voice_sends_or_dismisses_the_latest_draft(monkeypatch):
     assert sent == ["second"] and prepared.open_items()[0]["id"] == a["id"]
     assert asyncio.run(B.Brain._fast_path(h, "dismiss the draft")) is True
     assert prepared.open_items() == [] and "Dismissed" in spoken[-1]
+
+
+def test_sign_off_uses_the_name_from_settings(monkeypatch):
+    from jarvis import config, prepared
+    monkeypatch.setattr(config, "USER_NAME", "Sam")
+    assert "Sign off with 'Sam'." in prepared.note()
+    monkeypatch.setattr(config, "USER_NAME", "")
+    assert "without a name" in prepared.note() and "{signoff}" not in prepared.note()

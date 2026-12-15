@@ -10,17 +10,25 @@ live dashboard. It starts by itself when you log in.
 
 ## Requirements
 - Mac with Apple Silicon, macOS 13 or newer (developed on macOS 27)
-- Python 3.12 and [uv](https://github.com/astral-sh/uv)
-- An Anthropic API key
+- Python 3.12 and [uv](https://docs.astral.sh/uv/)
+- An Anthropic API key (or a Gemini key; see `.env.example`)
 - A microphone
 
-## Setup
+## Install
 ```bash
-cd ~/Jarvis
+git clone https://github.com/nitish496/jarvis.git
+cd jarvis
+scripts/install.sh          # makes .venv, installs packages, asks your first name and API key, writes .env
+scripts/run.sh              # start Jarvis and open the dashboard
+```
+The installer needs [uv](https://docs.astral.sh/uv/) (`brew install uv`). It never overwrites an existing `.env`.
+To do it by hand instead:
+```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-cp .env.example .env        # then put your key in:  ANTHROPIC_API_KEY=sk-ant-...
+cp .env.example .env        # then fill in ANTHROPIC_API_KEY=... and JARVIS_USER_NAME=YourName
 ```
+The folder can live anywhere; nothing assumes `~/Jarvis`.
 
 First run downloads models (needs internet once, then works offline apart from Claude):
 - openWakeWord models: a few MB, stored in `models/`.
