@@ -238,8 +238,10 @@ def test_a_restore_that_fails_half_way_says_where_the_old_data_is(data, monkeypa
 def test_jarvis_is_found_by_the_command_line_it_recorded_even_with_another_launcher(tmp_path, monkeypatch):
     import subprocess as sp
     import sys
-    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "some-other-launcher"])
+    child = sp.Popen([sys.executable, "-c", "import time; print('up', flush=True); time.sleep(30)",
+                      "some-other-launcher"], stdout=sp.PIPE, text=True)
     try:
+        child.stdout.readline()          # wait until the child is really running, so its command line is final
         line = backup._command_line(child.pid).strip()
         (tmp_path / f"app.{child.pid}.pid").write_text(f"{child.pid}\n{line}")
         assert backup._app_alive(tmp_path)               # no 'jarvis.app' in it, but it said it was Jarvis
@@ -247,6 +249,7 @@ def test_jarvis_is_found_by_the_command_line_it_recorded_even_with_another_launc
     finally:
         child.kill()
         child.wait()
+        child.stdout.close()
 
 
 def test_starting_sweeps_the_pid_files_of_jarvises_that_died(tmp_path):
