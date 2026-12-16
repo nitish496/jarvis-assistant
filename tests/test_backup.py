@@ -112,3 +112,18 @@ def test_the_app_marks_itself_running_and_clears_it(tmp_path):
     f = tmp_path / "app.pid"
     app._mark_running(f)
     assert f.read_text() == str(os.getpid())
+
+
+def test_a_long_python_path_does_not_hide_jarvis(monkeypatch):
+    """ps cuts the command line at 80 columns when piped; the check must still see the word jarvis."""
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        class R:
+            stdout = "/" + "x" * 90 + "/python -m jarvis.app"
+        return R()
+    monkeypatch.setattr(backup.subprocess, "run", fake_run)
+    monkeypatch.setattr(backup.Path, "read_bytes", lambda self: (_ for _ in ()).throw(OSError()))
+    assert "jarvis" in backup._command_line(12345)
+    assert "-ww" in calls[0]
