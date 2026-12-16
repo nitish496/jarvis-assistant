@@ -179,3 +179,8 @@ def test_view_file_never_uploads_text_or_data_files_from_the_temp_folder(tmp_pat
         f.write_text("secret")
         with pytest.raises(ToolError, match="images, PDFs"):
             asyncio.run(screen.view_file(str(f)))
+
+
+def test_view_file_does_not_look_into_the_shared_var_folders():
+    with pytest.raises(ToolError, match="home folder"):
+        files._view_path("/private/var/folders/xx/yyyy/C/other.app/shot.png")

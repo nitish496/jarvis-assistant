@@ -295,3 +295,34 @@ def test_an_unreadable_command_line_counts_as_running_and_keeps_the_file(tmp_pat
     finally:
         child.kill()
         child.wait()
+
+
+def test_a_damaged_zip_says_nothing_was_changed(data, tmp_path):
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w", zipfile.ZIP_STORED) as z:
+        z.writestr(backup.MARK, "x")
+        z.writestr("memory.json", '{"notes": ["from the zip"]}')
+    raw = bytearray(bad.read_bytes())
+    k = raw.find(b"from the zip")                          # inside the stored member: its checksum no longer matches
+    raw[k:k + 4] = b"XXXX"
+    bad.write_bytes(bytes(raw))
+    before_text = (data / "memory.json").read_text()
+    with pytest.raises(RuntimeError, match="Nothing was changed"):
+        backup.restore(bad)
+    assert (data / "memory.json").read_text() == before_text
+
+
+def test_a_zombie_with_no_command_line_does_not_block_a_restore(tmp_path, monkeypatch):
+    import subprocess as sp
+    import sys
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "x"])
+    try:
+        f = tmp_path / f"app.{child.pid}.pid"
+        f.write_text(str(child.pid))
+        monkeypatch.setattr(backup, "_command_line", lambda pid: "")
+        monkeypatch.setattr(backup, "_zombie", lambda pid: True)
+        assert not backup._app_alive(tmp_path)
+        assert not f.exists()
+    finally:
+        child.kill()
+        child.wait()

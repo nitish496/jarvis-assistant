@@ -71,8 +71,7 @@ def _view_path(path: str) -> Path:
     if real == HOME or HOME in real.parents:
         _p(path)
         return real                       # open what was checked: a link swapped in afterwards is not followed
-    roots = [Path("/Volumes"), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(),
-             Path("/private/var/folders")]
+    roots = [Path("/Volumes"), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()]    # his own temp only
     if not any(r in real.parents for r in roots):
         raise ToolError("That is outside your home folder. I only look at files there, on external drives or "
                         "attached ones.")

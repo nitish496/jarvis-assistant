@@ -230,7 +230,7 @@ class Hub:
     def quiet(self) -> bool:
         """Nothing going on that a request Jarvis makes himself should wait for: no request running, nothing being
         said, no question waiting for his answer."""
-        return not self.busy and self.state == "idle" and not self._pending
+        return not self.busy and self.state in ("idle", "listening") and not self._pending
 
     @property
     def busy(self) -> bool:
