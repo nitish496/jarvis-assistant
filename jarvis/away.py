@@ -122,6 +122,9 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         # (only once mail was really read: with Mail closed there is nothing to move yet)
         # Once, after mail keys gained the message id: the mails handled under the old key are marked handled
         # under the new one. Later mails with the same sender and subject are new messages and are drafted.
+        # Gathering took seconds: a reply sent or "I'm back" said meanwhile is in the file, not in this copy.
+        d = _load()
+        have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
         moved = [key(r) for r in rows if r.get("id") and old_key(r) in have]
         d["seen"] = (d.get("seen", []) + moved)[-SEEN_CAP:]
         d["key_version"] = 2

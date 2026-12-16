@@ -211,11 +211,12 @@ def test_mail_handled_under_the_old_key_is_not_drafted_again(monkeypatch):
     assert asyncio.run(away.check(hub, rows=[row])) == 0 and written == []
 
 
-# 15. "by friday" said on a Friday means today; "next friday" means a week on
+# 15. "by friday" said on a Friday means today; "next friday" means a week on.
+# Changed in pass 8: a bare "friday" said on a Friday means next week, as reminders and calendar events read it.
 def test_same_weekday_means_today_unless_next():
     from jarvis import tasks
     friday = dt.date(2026, 12, 18)
-    assert tasks.parse_due("friday", friday) == "2026-12-18"
+    assert tasks.parse_due("friday", friday) == "2026-12-25"
     assert tasks.parse_due("by friday", friday) == "2026-12-18"
     assert tasks.parse_due("next friday", friday) == "2026-12-25"
     assert tasks.parse_due("friday", dt.date(2026, 12, 16)) == "2026-12-18"

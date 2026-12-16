@@ -48,11 +48,20 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
             raise                                  # out of time or stopped: not a server problem
         except Exception as e:  # noqa: BLE001
             last = e
-            if b is not None and getattr(b, "_turn_steps", None):
+            if b is not None and any(ok and step not in READ_ONLY for step, _inp, ok in getattr(b, "_turn_steps", [])):
                 # Steps already ran (notes made, tasks added): starting the goal again elsewhere would repeat them.
+                # A step that failed or only read something changed nothing, so the next server may start afresh.
                 raise RuntimeError(f"stopped partway: {str(e)[:160]}") from e
             hub.activity(f"{name or 'server'} could not do the job ({type(e).__name__}); trying the next one", "warn")
     raise RuntimeError(f"no server could do the job: {str(last)[:160]}")
+
+
+# Tools that only look: running them again on the next server repeats nothing he would notice.
+READ_ONLY = {"search_web", "read_webpage", "read_text_file", "list_folder", "find_files", "view_file", "check_mail",
+             "read_mail", "mail_attention", "recall", "list_facts", "list_tasks", "list_reminders", "calendar_events",
+             "search_notes", "find_contact", "get_time", "weather", "news", "system_stats", "search_content",
+             "current_page", "browser_page", "now_playing", "list_running_apps", "whatsapp_unread", "instagram_unread",
+             "search_chats", "list_standing_jobs", "list_drafts", "claude_task_status", "usage_report", "phone_status"}
 
 
 async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bool:

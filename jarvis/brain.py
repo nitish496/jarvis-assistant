@@ -819,6 +819,16 @@ class Brain:
             if re.match(lst + r"\s*[:,\-]", raw, re.I) or (
                     re.search(r"\btask\s+(?:to|on|in)\s+(?:my|the) (?:to-?do |task )?list\b(?!\s+of\b)", text, re.I)):
                 raw = re.sub(lst + r"\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
+            else:
+                # The "to" or "for" the pattern took off may belong to the title: "a task for John: review PR",
+                # "a task to the project board". It goes only before a verb ("to buy milk") or a date ("for tomorrow:").
+                conn = re.search(r"\b(to|for)\s+$", text.strip()[:m.start(1)], re.I)
+                head = re.match(r"^([^:]{1,30}):", raw)
+                if conn and conn.group(1).lower() == "for" and not (head and tasks.parse_due(head.group(1))):
+                    raw = "for " + raw
+                elif conn and conn.group(1).lower() == "to" and \
+                        re.match(r"(?:the|a|an|this|that|my|his|her|our|their|your)\b", raw, re.I):
+                    raw = "to " + raw
             head = re.match(r"^([^:]{1,30}):\s*(.+)$", raw)       # "create a task for tomorrow: call mom"
             if head and tasks.parse_due(head.group(1)):
                 title, due = head.group(2).strip(), tasks.parse_due(head.group(1))

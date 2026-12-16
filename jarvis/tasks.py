@@ -116,7 +116,10 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
         return None
     today = today or date.today()
     s = text.strip().lower()
+    # "by friday" / "this friday" said on a Friday: today. A bare "friday" then means next week, as reminders read it.
+    same_day = bool(re.match(r"(?:by|due|before|until|this)\s", s))
     s = re.sub(r"^(by|due|on|before|until)\s+", "", s)
+    same_day = same_day or bool(re.match(r"this\s", s))
     nxt = bool(re.match(r"next\s", s))
     s = re.sub(r"^(this|next|coming)\s+(?=(mon|tue|wed|thu|fri|sat|sun))", "", s)
     m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
@@ -136,7 +139,7 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
         return (today + timedelta(days=int(m[1]))).isoformat()
     for i, d in enumerate(_DAYS):
         if s == d or s == d[:3]:
-            delta = (i - today.weekday()) % 7 or (7 if nxt else 0)   # "by friday" on a Friday: today
+            delta = (i - today.weekday()) % 7 or (0 if same_day and not nxt else 7)
             return (today + timedelta(days=delta)).isoformat()
     m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})", s) or \
         re.fullmatch(r"([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?", s)

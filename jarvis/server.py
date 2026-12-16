@@ -538,13 +538,22 @@ async def _approve_draft(item_id: str) -> None:
     hub.say("jarvis", await prepared.approve(item_id))
 
 
+_switch_clicks = 0
+
+
 async def _switch_provider(mode: str) -> None:
     """The dashboard's Local/Cloud switch. Checking (and maybe starting) Ollama blocks for seconds, so it runs off
-    the event loop and its answer is handed to the switch."""
+    the event loop and its answer is handed to the switch. His last click wins: a switch still checking Ollama
+    when he clicks again is dropped."""
+    global _switch_clicks
+    _switch_clicks += 1
+    mine = _switch_clicks
     ready = None
     if mode == "local" and hub.provider != "local":
         from .ollama_brain import ollama_ready
         ready = await asyncio.to_thread(ollama_ready, True)
+        if mine != _switch_clicks:
+            return
     hub.say("jarvis", hub.set_provider(mode, ready=ready))
 
 

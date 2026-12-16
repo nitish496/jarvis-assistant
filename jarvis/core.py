@@ -46,6 +46,10 @@ NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "den
             "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "ఆపు", "క్యాన్సిల్", "नहीं", "मत करो", "रहने दो", "कैंसल"}
 _NEGATIVE = {"no", "nope", "not"}
 _NOT_AFTER_OK = {"thanks", "thank", "you", "jarvis"}
+# Words that say yes. After a no they make the reply mixed ("no, go ahead", "never mind, send it"), unless the
+# reply also negates them ("no, don't send it").
+_YES_AFTER_NO = {"sure", "ok", "okay", "yes", "yeah", "allow", "confirm", "go", "ahead", "send", "proceed"}
+_NEGATORS = {"don't", "dont", "not"}
 _EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir",
              "i", "i'm", "im", "am", "do", "let's", "lets", "why-not"}     # "yes, I'm sure", "sure, why not"
 
@@ -81,9 +85,32 @@ def answer_of(text: str) -> Optional[bool]:
         for x in words:
             # "ok thanks" closes a chat and "ok jarvis" calls him: only a real yes or no may be followed by them
             allowed = filler - _NOT_AFTER_OK if x in ("ok", "okay", "sure") else filler
-            if said.startswith(x + " ") and all(w in allowed for w in said[len(x):].split()):
+            rest = said[len(x):].split()
+            if said.startswith(x + " ") and all(w in allowed for w in rest):
+                if not value and _YES_AFTER_NO & set(rest) and not _NEGATORS & set(said.split()):
+                    return None                 # "no, go ahead": both at once is no clear answer
                 return value
     return None
+
+ASK_AGAIN = "Sorry, sir, was that a yes or a no?"
+
+
+def unclear_answer(text: str) -> bool:
+    """A reply made only of answer words that is still not a clear yes or no ("ok thanks", "no, go ahead"): the
+    question is asked again rather than refused, as a new request would refuse it."""
+    if answer_of(text) is not None:
+        return False
+    c = answer_word(text)
+    words = ANSWER_FILLER | _EMPHASIS | _NOT_AFTER_OK | _YES_AFTER_NO | _tokens_of(YES_WORDS) | _tokens_of(NO_WORDS)
+    return any(c.startswith(x + " ") and all(w in words for w in c[len(x):].split()) for x in YES_WORDS | NO_WORDS)
+
+
+def stops_too(text: str) -> bool:
+    """A refusal that also says to stop what is running: "stop it", "cancel that" (not a bare "stop" or "cancel",
+    which only answer the question)."""
+    c = answer_word(text)
+    return bool(c) and c not in NO_WORDS and c.split()[0] in ("stop", "cancel", "ఆపు")
+
 
 Listener = Callable[[dict], None]
 CommandHandler = Callable[[str, str], Awaitable[None]]      # (text, source)
@@ -236,10 +263,14 @@ class Hub:
             if answer is not None:
                 self.say("user", text, source)
                 self.resolve_permission(None, answer)
-                c = answer_word(text)
-                if answer is False and c not in NO_WORDS and c.split()[0] in ("stop", "cancel", "ఆపు"):
+                if answer is False and stops_too(text):
                     self.interrupt(announce=False)      # "stop it", "cancel that": stop what is running too
                 return None
+            if unclear_answer(text):
+                self.say("user", text, source)
+                self.say("jarvis", ASK_AGAIN)
+                self.emit("announce", text=ASK_AGAIN)
+                return None                             # the question keeps waiting
         if self._command_handler is None:
             return None
         if not show and self._pending:

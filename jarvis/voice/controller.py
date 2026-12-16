@@ -950,6 +950,10 @@ class VoiceController:
             if said is False:
                 hub.loop.call_soon_threadsafe(hub.resolve_permission, None, False)
                 self._decide("permission-no", text)
+                from jarvis.core import stops_too
+                if stops_too(text):                     # "stop it": stop what is running too, as typing it does
+                    self.speaker.stop()
+                    hub.interrupt_threadsafe()
                 return
         if is_stop(text):
             self._convo_turn = False                    # a stop ends the talk: do not open the mic again for more
