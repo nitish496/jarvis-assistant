@@ -406,7 +406,7 @@ def main(argv=None) -> int:
             log.error("could not open window: %r", e)
         return 0
 
-    _mark_running(config.DATA_DIR / "app.pid")
+    _mark_running(config.DATA_DIR)
     app = JarvisApp(args)
 
     def _sig(signum, _frame):
@@ -445,19 +445,18 @@ def main(argv=None) -> int:
     return 0
 
 
-def _mark_running(pid_file: Path) -> None:
-    """Leave our pid where `backup restore` can see that Jarvis is running, whatever port it uses."""
+def _mark_running(folder: Path) -> None:
+    """Leave our pid (app.<pid>.pid: one file per Jarvis, whatever port it uses) where `backup restore` can see
+    that Jarvis is running."""
     import atexit
     global _PID_FILE
-    from jarvis import backup
-    if backup._app_alive(pid_file):
-        return                          # another Jarvis (another port) owns the file: it must not lose it
+    f = Path(folder) / f"app.{os.getpid()}.pid"
     try:
-        pid_file.parent.mkdir(parents=True, exist_ok=True)
-        pid_file.write_text(str(os.getpid()))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(str(os.getpid()))
     except OSError:
         return
-    _PID_FILE = pid_file
+    _PID_FILE = f
     atexit.register(_clear_pid)
 
 
@@ -467,7 +466,7 @@ _PID_FILE: Path | None = None
 def _clear_pid() -> None:
     """Quitting from the menu bar ends the process without running atexit, so _shutdown calls this too."""
     try:
-        if _PID_FILE is not None and _PID_FILE.read_text().strip() == str(os.getpid()):
+        if _PID_FILE is not None:
             _PID_FILE.unlink()
     except OSError:
         pass

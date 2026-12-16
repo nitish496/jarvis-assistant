@@ -112,6 +112,8 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
     # Drafting takes a while; a reply may have been sent meanwhile. Add to the file as it is now, so a sent reply
     # is not saved back as held (and sent twice).
     d = _load()
+    if not d.get("away"):
+        return 0                        # he said he is back while the replies were being written: hold nothing
     have = {x.get("key") for x in d.get("drafts", [])}
     new = [x for x in new if x["key"] not in have]
     added = len(new)

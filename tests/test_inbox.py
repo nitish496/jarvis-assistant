@@ -222,3 +222,16 @@ def test_old_held_replies_are_never_dropped_to_make_room(tmp_path, monkeypatch):
     away._save({"away": True, "drafts": drafts})
     kept = away._load()["drafts"]
     assert len(kept) == away.KEEP and kept[0]["key"] == "held"
+
+
+def test_nothing_is_held_when_he_said_he_is_back_while_replies_were_written(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def back_meanwhile(row):
+        await away.set_away(False)
+        return "late reply"
+    monkeypatch.setattr(away, "write_draft", back_meanwhile)
+    asyncio.run(away.set_away(True))
+    assert asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["hi"]}])) == 0
+    assert "No replies are waiting" in away.drafts_text()

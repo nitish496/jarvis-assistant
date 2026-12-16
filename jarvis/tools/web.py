@@ -88,7 +88,6 @@ def _check_public_url(url: str) -> str:
 async def _get(url: str, timeout: float = 12.0, headers: dict | None = None, public_only: bool = False) -> str:
     """Fetch a page's text. public_only: for addresses that come from the model or a page (read_webpage): every
     hop, redirects included, must be a public internet address."""
-    import aiohttp
     resolver = _PublicResolver() if public_only else None
     try:
         return await _fetch(url, timeout, headers, resolver)

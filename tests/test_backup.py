@@ -107,7 +107,7 @@ def test_restore_sees_jarvis_running_on_another_port(data, monkeypatch):
     monkeypatch.setattr(backup, "APP_COMMAND", ("fake-jarvis-marker",))
     child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "fake-jarvis-marker"])
     try:
-        (Path(config.DATA_DIR) / "app.pid").write_text(str(child.pid))
+        (Path(config.DATA_DIR) / f"app.{child.pid}.pid").write_text(str(child.pid))
         assert backup._app_alive()
         monkeypatch.undo()                       # the real _running, not the fixture's stub
         monkeypatch.setattr(config, "DATA_DIR", data)
@@ -121,9 +121,11 @@ def test_restore_sees_jarvis_running_on_another_port(data, monkeypatch):
 
 def test_the_app_marks_itself_running_and_clears_it(tmp_path):
     from jarvis import app
-    f = tmp_path / "app.pid"
-    app._mark_running(f)
+    app._mark_running(tmp_path)
+    f = tmp_path / f"app.{os.getpid()}.pid"
     assert f.read_text() == str(os.getpid())
+    app._clear_pid()
+    assert not f.exists()
 
 
 def test_a_pid_reused_by_another_program_is_not_jarvis(data, monkeypatch):
@@ -132,7 +134,7 @@ def test_a_pid_reused_by_another_program_is_not_jarvis(data, monkeypatch):
     import sys
     child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "jarvis_tests_only"])
     try:
-        (Path(config.DATA_DIR) / "app.pid").write_text(str(child.pid))
+        (Path(config.DATA_DIR) / f"app.{child.pid}.pid").write_text(str(child.pid))
         assert not backup._app_alive()
     finally:
         child.kill()
@@ -141,10 +143,9 @@ def test_a_pid_reused_by_another_program_is_not_jarvis(data, monkeypatch):
 
 def test_shutdown_removes_the_pid_file(tmp_path):
     from jarvis import app
-    f = tmp_path / "app.pid"
-    app._mark_running(f)
+    app._mark_running(tmp_path)
     app._clear_pid()
-    assert not f.exists()
+    assert not list(tmp_path.glob("app.*.pid"))
 
 
 def test_a_long_python_path_does_not_hide_jarvis(monkeypatch):
@@ -162,20 +163,36 @@ def test_a_long_python_path_does_not_hide_jarvis(monkeypatch):
     assert "-ww" in calls[0]
 
 
-def test_a_second_jarvis_does_not_take_over_the_pid_file(tmp_path, monkeypatch):
+def test_two_jarvises_each_keep_their_own_pid_file(tmp_path, monkeypatch):
+    """A on the default port, B on --port 9999: B quitting must not hide A, and A quitting must not hide B."""
     import subprocess as sp
     import sys
     from jarvis import app
     monkeypatch.setattr(backup, "APP_COMMAND", ("fake-jarvis-marker",))
     first = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "fake-jarvis-marker"])
     try:
-        f = tmp_path / "app.pid"
-        f.write_text(str(first.pid))
-        app._mark_running(f)                  # a second Jarvis, another port
-        assert f.read_text() == str(first.pid)
+        (tmp_path / f"app.{first.pid}.pid").write_text(str(first.pid))
+        app._mark_running(tmp_path)               # the second Jarvis
+        app._clear_pid()                          # ... quits
+        assert backup._app_alive(tmp_path)        # the first is still seen
     finally:
         first.kill()
         first.wait()
+    assert not backup._app_alive(tmp_path)
+
+
+def test_pid_files_are_never_backed_up(data):
+    (data / "app.4242.pid").write_text("4242")
+    import zipfile as zf
+    assert not any("app." in n and n.endswith(".pid") for n in zf.ZipFile(backup.create()).namelist())
+
+
+def test_when_the_process_list_cannot_be_read_jarvis_counts_as_running(monkeypatch):
+    def broken(*a, **k):
+        raise OSError("no ps")
+    monkeypatch.setattr(backup.subprocess, "run", broken)
+    monkeypatch.setattr(backup.Path, "read_bytes", lambda self: (_ for _ in ()).throw(OSError()))
+    assert any(x in backup._command_line(12345) for x in backup.APP_COMMAND)
 
 
 def test_the_pid_file_goes_last_in_shutdown():

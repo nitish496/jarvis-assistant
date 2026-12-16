@@ -7,6 +7,7 @@ restore them) and first backs up what is there now, so a restore can itself be u
 """
 from __future__ import annotations
 
+import fnmatch
 import os
 import socket
 import subprocess
@@ -31,7 +32,7 @@ def _files(root: Path) -> list[Path]:
     out = []
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
-        if not p.is_file() or p.is_symlink() or rel.parts[0] in SKIP_DIRS or p.name in SKIP \
+        if not p.is_file() or p.is_symlink() or rel.parts[0] in SKIP_DIRS or p.name in SKIP or _is_pid_file(p.name) \
                 or p.name.endswith((".tmp", ".part")) or p.name.startswith("."):
             continue
         out.append(p)
@@ -59,21 +60,30 @@ def create(dest: Path | None = None) -> Path:
     return out
 
 
-def _app_alive(pid_file: Path | None = None) -> bool:
-    """True when the pid in app.pid is a live Jarvis (it may be on another port than the default)."""
-    try:
-        pid = int((pid_file or Path(config.DATA_DIR) / "app.pid").read_text().strip())
-    except (OSError, ValueError):
-        return False
-    if pid == os.getpid():
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return any(x in _command_line(pid) for x in APP_COMMAND)
+def _is_pid_file(name: str) -> bool:
+    return fnmatch.fnmatch(name, "app.*.pid") or name == "app.pid"
+
+
+def _app_alive(folder: Path | None = None) -> bool:
+    """True when a live Jarvis has left its pid file in the data folder (one file per Jarvis, so one on another
+    port is seen too)."""
+    folder = Path(folder) if folder else Path(config.DATA_DIR)
+    for f in sorted(folder.glob("app.*.pid")) + [folder / "app.pid"]:
+        try:
+            pid = int(f.read_text().strip())
+        except (OSError, ValueError):
+            continue
+        if pid == os.getpid():
+            continue
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            pass
+        if any(x in _command_line(pid) for x in APP_COMMAND):
+            return True
+    return False
 
 
 def _command_line(pid: int) -> str:
@@ -87,7 +97,7 @@ def _command_line(pid: int) -> str:
         return subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
                               timeout=5).stdout
     except Exception:
-        return "jarvis"                 # cannot tell: be careful and treat it as running
+        return APP_COMMAND[0]           # cannot tell: be careful and treat it as running
 
 
 def _running() -> bool:
@@ -121,7 +131,7 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
             if (name.startswith("/") or ".." in parts or "\\" in name
                     or (info.external_attr >> 16) & 0o170000 == 0o120000):        # no links, nothing outside
                 raise ValueError(f"That backup holds an unsafe entry ({name}); I will not restore it.")
-            if parts[0] in SKIP_DIRS or Path(name).name in SKIP:
+            if parts[0] in SKIP_DIRS or Path(name).name in SKIP or _is_pid_file(Path(name).name):
                 continue
             members.append(info)
         if not members:

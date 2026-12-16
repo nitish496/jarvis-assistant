@@ -31,10 +31,11 @@ class Watch:
         self.auto = False           # True while the local model is in use because the internet went
         self.online = True
 
-    def step(self, ok: bool | None = None) -> None:
+    def step(self, ok: bool | None = None, readiness: tuple[bool, str] | None = None) -> None:
         """One check and whatever follows from it. ok: the probe's answer, when it was taken elsewhere (the probe
         blocks, so run() takes it off the loop and calls this back on the loop: the dashboard events and the model
-        switch must happen there, not on a worker thread)."""
+        switch must happen there, not on a worker thread). readiness: the local model's (ok, why), likewise asked
+        elsewhere, for this step only."""
         global online
         ok = self.probe() if ok is None else ok
         self.fails = 0 if ok else self.fails + 1
@@ -47,9 +48,12 @@ class Watch:
         if not ok:
             self.hub.activity("No internet", "warn")
             if self.hub.provider == "cloud":
-                good, why = self.ready()
+                good, why = self.ready() if readiness is None else readiness
                 if good:
-                    self.switch("local", False)
+                    if readiness is None:
+                        self.switch("local", False)
+                    else:
+                        self.switch("local", False, ready=readiness)     # not asked a second time
                     self.auto = True
                     self._say("No internet, sir. I am on the local model until it comes back.")
                 else:
@@ -76,16 +80,15 @@ async def run(hub, switch, ready, say) -> None:
     while True:
         try:
             ok = await loop.run_in_executor(None, w.probe)
+            r = None
             if not ok and w.online and w.fails + 1 >= GONE_AFTER and w.hub.provider == "cloud":
-                # Only when about to switch (not on every failed check of a long outage). Whether the local model is ready is a blocking call to Ollama (slow or hanging exactly when things
-                # go wrong): asked here, off the loop, and handed to step() and the switch, which run on the loop.
+                # Only when about to switch (not on every failed check of a long outage). Whether the local model is ready is a blocking call to Ollama (slow or hanging
+                # exactly when things go wrong): asked here, off the loop, and handed to this one step().
                 try:
                     r = await loop.run_in_executor(None, ready)
                 except Exception as e:  # noqa: BLE001 - the outage must still be recorded, with the local model "not ready"
                     r = (False, str(e))
-                w.ready = lambda r=r: r
-                w.switch = (lambda m, p, r=r: switch(m, p, ready=r) if m == "local" else switch(m, p))
-            w.step(ok)
+            w.step(ok, r)
         except Exception:  # noqa: BLE001
             pass
         await asyncio.sleep(EVERY)

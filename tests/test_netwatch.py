@@ -16,7 +16,7 @@ class Hub:
 def make(provider="cloud", ready=(True, ""), probes=()):
     hub, said, sw = Hub(provider), [], []
 
-    def switch(mode, persist=True):
+    def switch(mode, persist=True, ready=None):
         sw.append((mode, persist))
         hub.provider = mode
         return mode, "m", "line"
@@ -220,3 +220,15 @@ def test_an_outage_is_recorded_even_when_the_local_model_check_fails(monkeypatch
         t.cancel()
     asyncio.run(go())
     assert ("net", {"online": False}) in events
+
+
+def test_a_readiness_answer_is_used_once_and_not_kept_for_the_next_outage():
+    w, hub, said, sw = make(probes=[False, False])
+    w.step(False, (False, "stopped"))
+    w.step(False, (False, "stopped"))
+    assert sw == []                                          # the answer given was "not ready"
+    assert w.ready is not None and w.switch is not None      # the watch's own functions are untouched
+    w2, hub2, said2, sw2 = make(probes=[False, False])
+    w2.step(False, (True, ""))
+    w2.step(False, (True, ""))
+    assert len(sw2) == 1
