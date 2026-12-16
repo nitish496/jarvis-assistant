@@ -199,6 +199,29 @@ async def instagram_unread() -> str:
     return chats_text(await instagram_rows(), "Instagram")
 
 
+def _pick_thread(threads: list, to: str) -> dict:
+    """The one existing chat meant by `to`. An exact name wins; two different chats that only partly
+    match (Sam and Samantha) is a question, not a guess, as it is for WhatsApp."""
+    want = " ".join(to.lower().lstrip("@").split())
+
+    def names(t: dict) -> list[str]:
+        out = [str(t.get("thread_title") or "")]
+        for u in t.get("users") or []:
+            out += [str(u.get("username") or ""), str(u.get("full_name") or "")]
+        return [" ".join(n.lower().split()) for n in out if n.strip()]
+
+    hits = [t for t in threads if want and any(want in n for n in names(t))]
+    exact = [t for t in hits if want in names(t)]
+    if exact:
+        return exact[0]
+    if len({str(t.get("thread_id")) for t in hits}) > 1:
+        shown = ", ".join(str(t.get("thread_title") or names(t)[0]) for t in hits[:4])
+        raise ToolError(f"More than one Instagram chat matches {to}: {shown}. Which one did you mean?")
+    if not hits:
+        raise ToolError(f"I cannot find an Instagram chat with {to}. I only reply in chats that already exist.")
+    return hits[0]
+
+
 async def instagram_send(to: str, text: str) -> str:
     """Send a DM in an existing Instagram chat: the chat is opened in Safari, the text is put in
     its message box, checked, and sent. Asks first (level 3)."""
@@ -212,12 +235,7 @@ async def instagram_send(to: str, text: str) -> str:
         threads = (json.loads(body).get("inbox") or {}).get("threads") or []
     except json.JSONDecodeError as e:
         raise ToolError("Instagram's answer could not be read.") from e
-    want = to.strip().lower().lstrip("@")
-    hit = next((t for t in threads if want and (want in str(t.get("thread_title", "")).lower() or any(
-        want in str(u.get("username", "")).lower() or want in str(u.get("full_name", "")).lower()
-        for u in t.get("users") or []))), None)
-    if not hit:
-        raise ToolError(f"I cannot find an Instagram chat with {to}. I only reply in chats that already exist.")
+    hit = _pick_thread(threads, to)
     msg = json.dumps(" ".join(text.split()))
     fill = ("(function(){var b=document.querySelector('div[role=\"textbox\"][contenteditable=\"true\"]');"
             "if(!b)return 'NOBOX';b.focus();document.execCommand('insertText',false," + msg + ");"

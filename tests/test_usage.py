@@ -1,0 +1,93 @@
+"""The cost meter: tokens become dollars per model, a month adds up, the budget warns once and then saves money."""
+import time
+from types import SimpleNamespace as NS
+
+import pytest
+
+from jarvis import config, usage
+
+NOW = time.mktime((2026, 12, 15, 12, 0, 0, 0, 0, -1))
+
+
+@pytest.fixture(autouse=True)
+def tmp_usage(tmp_path, monkeypatch):
+    monkeypatch.setattr(usage, "FILE", tmp_path / "usage.json")
+    monkeypatch.setattr(usage, "_warned", {"month": "", "level": 0})
+    monkeypatch.delenv("JARVIS_MONTHLY_BUDGET", raising=False)
+
+
+def test_tokens_become_dollars_at_each_models_price():
+    usage.record("claude-opus-5-5", NS(input_tokens=1_000_000, output_tokens=100_000, cache_read_input_tokens=0,
+                                       cache_creation_input_tokens=0), now=NOW)
+    assert usage.spent("month", NOW) == pytest.approx(4.0 + 2.0)
+    usage.record("claude-haiku-5-5", {"input_tokens": 2_000_000, "output_tokens": 0,
+                                      "cache_read_input_tokens": 1_000_000}, now=NOW)
+    assert usage.spent("day", NOW) == pytest.approx(6.0 + 0.2 + 0.01)
+
+
+def test_cache_writes_and_dated_or_prefixed_ids_are_priced():
+    assert usage.cost("claude-haiku-4-5-20251001", {"in": 1_000_000}) == pytest.approx(1.0)
+    assert usage.cost("us.anthropic.claude-sonnet-5-5", {"cache_write": 1_000_000}) == pytest.approx(2.5)
+    assert usage.cost("claude-opus-5", {"out": 1_000_000}) == pytest.approx(25.0)    # not taken for opus-5-5
+    assert usage.cost("some-other-model", {"in": 5}) is None
+
+
+def test_the_month_adds_up_and_last_month_is_left_out():
+    last_month = time.mktime((2026, 11, 30, 12, 0, 0, 0, 0, -1))
+    usage.record("claude-opus-5-5", {"input_tokens": 1_000_000}, now=last_month)
+    usage.record("claude-opus-5-5", {"input_tokens": 500_000}, now=NOW)
+    assert usage.spent("month", NOW) == pytest.approx(2.0)
+    out = usage.report(NOW)
+    assert "This month: $2.00" in out and "Today: $2.00" in out
+
+
+def test_unknown_models_are_said_to_be_missing_from_the_total():
+    usage.record("claude-future-9", {"input_tokens": 1000}, now=NOW)
+    assert "no price" in usage.report(NOW)
+
+
+def test_the_budget_warns_once_at_80_percent_then_switches_to_the_small_model(monkeypatch):
+    from jarvis import brain as B
+    from jarvis.core import hub
+    said = []
+    monkeypatch.setattr(hub, "say", lambda role, text, *a, **k: said.append(text))
+    monkeypatch.setenv("JARVIS_MONTHLY_BUDGET", "10")
+    b = B.Brain(speak=lambda s: None)
+    b._easy = False
+    monkeypatch.setattr(usage.time, "time", lambda: NOW)
+    usage.record("claude-opus-5-5", {"input_tokens": 2_000_000}, now=NOW)        # $8: 80%
+    usage.record("claude-opus-5-5", {"input_tokens": 100_000}, now=NOW)          # $8.40: still 80-100%
+    assert len(said) == 1 and "80%" in said[0]
+    assert b._model_for() == config.MODEL
+    usage.record("claude-opus-5-5", {"input_tokens": 500_000}, now=NOW)          # $10.40
+    assert len(said) == 2 and "budget" in said[1]
+    assert b._model_for() == config.FAST_MODEL
+    assert "Over budget" in usage.report(NOW)
+
+
+def test_no_budget_means_no_warning_and_no_switch(monkeypatch):
+    from jarvis import brain as B
+    usage.record("claude-opus-5-5", {"input_tokens": 100_000_000}, now=NOW)
+    b = B.Brain(speak=lambda s: None)
+    b._easy = False
+    assert b._model_for() == config.MODEL and not usage.over_budget(NOW)
+
+
+def test_each_answer_is_counted(isolated_brain=None):
+    """The brain records the usage of every response it gets, under the model that really answered."""
+    import asyncio
+    from jarvis import brain as B
+
+    class Final:
+        stop_reason = "end_turn"
+        model = "claude-sonnet-5-5"
+        usage = NS(input_tokens=1_000_000, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+        content = []
+    b = B.Brain(speak=lambda s: None)
+
+    async def once():
+        return Final()
+    b._stream_once = once
+    b.history = [{"role": "user", "content": "hi"}]
+    asyncio.run(b._loop())
+    assert usage.spent("month") == pytest.approx(2.0)

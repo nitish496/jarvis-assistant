@@ -18,7 +18,7 @@ PROMPT = (
     "the user stated about THEMSELVES or the people and things in their life: name, age, studies, job, home or city, "
     "family and friends, routines, lasting preferences, ongoing projects. Skip questions, commands, chit-chat, "
     "opinions about the moment, and anything the assistant said. Each fact is one short sentence starting with "
-    "\"He\" or the subject, e.g. \"He lives in Warangal.\". Return ONLY a JSON array of strings, or [] if none.\n\n"
+    "\"He\" or the subject, e.g. \"He lives in Pune.\". Return ONLY a JSON array of strings, or [] if none.\n\n"
     "User's message: {said}\nAssistant's reply: {reply}"
 )
 MAX_FACTS = 3

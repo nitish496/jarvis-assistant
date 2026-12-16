@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shlex
 import shutil
 import xml.etree.ElementTree as ET
 
@@ -84,20 +85,31 @@ async def phone_screen_text() -> str:
 async def phone_tap(text: str) -> str:
     dev = await _device()
     want = text.strip().lower()
+    if not want:
+        raise ToolError("Say what to tap.")
+    hits = []
     for n in await _screen_nodes(dev):
-        t = (n.get("text") or n.get("content-desc") or "").strip().lower()
-        if t and want in t:
-            c = _center(n.get("bounds", ""))
-            if c:
-                await _adb("-s", dev, "shell", "input", "tap", str(c[0]), str(c[1]))
-                return f"Tapped {text} on the phone."
-    raise ToolError(f"I cannot see {text} on the phone screen.")
+        t = (n.get("text") or n.get("content-desc") or "").strip()
+        c = _center(n.get("bounds", ""))
+        if t and c and want in t.lower():
+            hits.append((t.lower() != want, t, c))          # an exact label first
+    if not hits:
+        raise ToolError(f"I cannot see {text} on the phone screen.")
+    _, label, c = min(hits, key=lambda h: h[0])
+    # The question is decided by the words asked for; the tap lands on the whole label. "Proceed" must not
+    # tap "Proceed to pay" without asking.
+    if PAY_WORDS.search(label) and not PAY_WORDS.search(text):
+        raise ToolError(f"The closest match is '{label[:60]}', which pays, orders or sends. Tap it by that exact "
+                        "name so he is asked first.")
+    await _adb("-s", dev, "shell", "input", "tap", str(c[0]), str(c[1]))
+    return f"Tapped {label[:60]} on the phone."
 
 
 async def phone_type(text: str) -> str:
     dev = await _device()
-    safe = text.replace(" ", "%s").replace("'", "")
-    await _adb("-s", dev, "shell", "input", "text", safe)
+    # adb hands the words to the phone's shell, so the text is quoted for it: "&", ";", "$" or "(" in a
+    # message are typed, never run. `input text` itself reads %s as a space.
+    await _adb("-s", dev, "shell", "input", "text", shlex.quote(text.replace(" ", "%s")))
     return "Typed on the phone. Not sent yet."
 
 

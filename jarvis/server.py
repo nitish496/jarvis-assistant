@@ -135,6 +135,19 @@ def _origin_ok(request: web.Request) -> bool:
     return origin in (f"http://127.0.0.1:{config.PORT}", f"http://localhost:{config.PORT}")
 
 
+def _host_ok(request: web.Request) -> bool:
+    """Only this Mac's own names. A web page that re-points its own domain at 127.0.0.1 (DNS rebinding) still sends
+    its own name as Host, so it is refused here before any route runs."""
+    return request.host in (f"127.0.0.1:{config.PORT}", f"localhost:{config.PORT}")
+
+
+@web.middleware
+async def _only_this_mac(request: web.Request, handler):
+    if not _host_ok(request):
+        return web.json_response({"ok": False, "error": "wrong host"}, status=403)
+    return await handler(request)
+
+
 async def _send(ws: web.WebSocketResponse, payload: dict) -> None:
     try:
         await ws.send_str(json.dumps(payload, default=str))
@@ -228,7 +241,7 @@ def _make_app() -> web.Application:
             st.clients.discard(ws)
         return ws
 
-    app = web.Application()
+    app = web.Application(middlewares=[_only_this_mac])
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/", index)
@@ -312,7 +325,10 @@ def _make_app() -> web.Application:
             return n
 
         recent_errors = await asyncio.get_running_loop().run_in_executor(None, _count_errors)
+        from jarvis import __version__
         return web.json_response({
+            "version": __version__,
+            "usage": _usage(),
             "stats": st.last_stats,
             "listening": not hub.listening_paused,
             "mic_asleep": bool(getattr(hub, "mic_sleeping", False)),
@@ -336,8 +352,7 @@ def _make_app() -> web.Application:
 
     async def voice_pick(request: web.Request) -> web.Response:
         from jarvis import voices
-        o = request.headers.get("Origin")
-        if o is not None and o.split("://", 1)[-1] != request.host:
+        if not _origin_ok(request):
             return web.json_response({"ok": False, "error": "not from here"}, status=403)
         try:
             body = await request.json()
@@ -349,9 +364,9 @@ def _make_app() -> web.Application:
         return web.json_response({"ok": True, "voice": v})
 
     def _local_only(request: web.Request) -> bool:
-        """Settings change keys, so a page on another site must not be able to call them."""
-        o = request.headers.get("Origin")
-        return o is None or o.split("://", 1)[-1] == request.host
+        """Settings change keys, so a page on another site must not be able to call them. The Origin is checked
+        against this Mac's own fixed names, never against the request's Host, which the caller chooses."""
+        return _origin_ok(request)
 
     async def settings_get(request: web.Request) -> web.Response:
         from jarvis import keystore, voices
@@ -433,6 +448,14 @@ def _make_app() -> web.Application:
     return app
 
 
+def _usage() -> dict:
+    try:
+        from jarvis import usage
+        return usage.summary()
+    except Exception:  # noqa: BLE001 - the panel shows the rest
+        return {}
+
+
 def _status() -> dict:
     from jarvis import status
     return status.summary()
@@ -467,7 +490,7 @@ def _handle(d: dict) -> None:
         from jarvis import prepared
         item = str(d.get("id", ""))
         if d.get("allow"):
-            asyncio.ensure_future(prepared.approve(item))
+            keep(asyncio.ensure_future(prepared.approve(item)))   # held until it ends: a dropped task could stop mid-send
         else:
             prepared.dismiss(item)
         return

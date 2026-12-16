@@ -9,6 +9,9 @@ from jarvis import config
 
 FILE = config.DATA_DIR / "approvals.json"
 AFTER = 5
+# Never learned: a standing job works by itself on a schedule from then on, so making or removing one is
+# asked every time (as standing.py promises).
+NEVER = {"add_standing_job", "remove_standing_job"}
 
 
 def _load() -> dict:
@@ -33,6 +36,8 @@ def record(tool: str, allowed: bool) -> None:
 
 
 def can_skip(tool: str) -> bool:
+    if tool in NEVER:
+        return False
     row = _load().get(tool, {})
     return row.get("yes", 0) >= AFTER and row.get("no", 0) == 0
 

@@ -71,3 +71,24 @@ def test_context_fraction_reads_the_last_answer(tmp_path, monkeypatch):
     _add(log, {"type": "assistant", "message": {"usage": {"input_tokens": 2, "cache_read_input_tokens": 390,
                                                           "cache_creation_input_tokens": 8}}})
     assert abs(cw.context_fraction(meta, projects=tmp_path / "projects") - 0.40) < 1e-9
+
+
+def test_a_turn_that_ends_without_new_words_does_not_repeat_the_old_question(tmp_path, monkeypatch):
+    mf, meta, log = _setup(tmp_path)
+    monkeypatch.setattr(cw, "find_session", lambda t, root=None: (mf, json.loads(mf.read_text())))
+    monkeypatch.setattr(cw, "log_path", lambda m, projects=None: log)
+    monkeypatch.setattr(cw._hub, "activity", lambda *a, **k: None)
+    w = cw.Watch("script and animation", "the video")
+    assert w.baseline()
+    _add(log, {"type": "assistant", "message": {"content": [{"type": "text", "text": "Which one, A or B?"}]}})
+    meta["completedTurns"] = 6
+    mf.write_text(json.dumps(meta))
+    assert "It asks: Which one, A or B?" in w.poll()
+    # He answered; the next turn only runs steps and ends without saying anything new.
+    _add(log, {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": {"description": "Render it"}}]}})
+    meta["completedTurns"] = 7
+    mf.write_text(json.dumps(meta))
+    line = w.poll()
+    assert line == "Sir, Claude Code has stopped working on the video." and w.state == "paused"
+    assert "A or B" in w.status()                           # its last words are still there when asked

@@ -55,6 +55,7 @@ class LiveSession:
         self.tool_calls = 0
         self._user: list[str] = []
         self._jarvis: list[str] = []
+        self._tools: set[asyncio.Task] = set()
 
     async def _send_mic(self) -> None:
         from google.genai import types
@@ -79,10 +80,28 @@ class LiveSession:
             self.say(who, "".join(buf).strip())
             buf.clear()
 
+    def _start_tools(self, calls) -> None:
+        """Tools run beside the call, so a slow one (or one waiting for an OK) never stops the socket being read."""
+        t = asyncio.create_task(self._answer_tools(calls))
+        self._tools.add(t)
+        t.add_done_callback(self._tool_done)
+
+    def _tool_done(self, t: asyncio.Task) -> None:
+        self._tools.discard(t)
+        if not t.cancelled() and t.exception() is not None:   # e.g. the answer could not be sent: say so, once
+            self.say("jarvis", f"(A tool answer was not delivered: {type(t.exception()).__name__})")
+
     async def _receive(self) -> None:
-        # One pass of receive() is one model turn; it ends by itself, so loop to keep listening.
+        # One pass of receive() is one model turn; it ends by itself, so loop to keep listening. A pass that brings
+        # nothing means the socket is closed (hang-up, network drop, time limit): then the call is over.
         while True:
+            got = 0
             async for msg in self.s.receive():
+                got += 1
+                if getattr(msg, "go_away", None) is not None:
+                    self._flush("user")
+                    self._flush("jarvis")
+                    return                                  # the server is about to close the session
                 sc = getattr(msg, "server_content", None)
                 if sc is not None:
                     if getattr(sc, "interrupted", False):
@@ -106,15 +125,34 @@ class LiveSession:
                 tc = getattr(msg, "tool_call", None)
                 if tc and tc.function_calls:
                     self.on_state("thinking")
-                    await self._answer_tools(tc.function_calls)
+                    self._start_tools(tc.function_calls)
+            if not got:
+                self._flush("user")
+                self._flush("jarvis")
+                return
 
     async def run(self) -> None:
+        """Runs until the socket closes, the server says go away, or the mic fails (that error is raised, so the
+        call never goes on deaf)."""
         self.on_state("listening")
         sender = asyncio.create_task(self._send_mic())
+        receiver = asyncio.create_task(self._receive())
         try:
-            await self._receive()
+            done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+            if receiver in done:
+                receiver.result()
+            elif not sender.cancelled() and sender.exception() is not None:
+                raise sender.exception()
         finally:
-            sender.cancel()
+            for t in (sender, receiver):
+                t.cancel()
+            await asyncio.gather(sender, receiver, return_exceptions=True)
+            if self._tools:                                  # let answers already on their way finish
+                _, late = await asyncio.wait(set(self._tools), timeout=5)
+                for t in late:
+                    t.cancel()
+                if late:
+                    await asyncio.gather(*late, return_exceptions=True)
             self.on_state("closed")
 
 

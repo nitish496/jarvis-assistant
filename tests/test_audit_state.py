@@ -74,3 +74,16 @@ def test_swap_voice_uses_hub(monkeypatch):
 def test_dashboard_today_is_local():
     js = (config.ROOT / "jarvis" / "web" / "app.js").read_text()
     assert "toISOString().slice(0, 10)" not in js.split("function setTasks")[1].split("}")[0]
+
+
+def test_every_store_lives_in_the_data_folder():
+    """Each file Jarvis keeps goes under config.DATA_DIR (a scratch folder in tests). Some were fixed to
+    ~/Library/Application Support/Jarvis, so the test run wrote fake chats into his real chat history and fake
+    pages into the list of tabs the real Jarvis later closes."""
+    import importlib
+    import pathlib
+
+    from jarvis import away, chatlog, config, mailwatch, reminders, tabs
+    fresh = importlib.reload(reminders)                    # its file is swapped for a scratch one by conftest
+    for p in (away.STATE, chatlog.DIR, mailwatch.SEEN, tabs.FILE, fresh.FILE):
+        assert config.DATA_DIR in pathlib.Path(p).parents, p

@@ -24,9 +24,19 @@ async def list_standing_jobs() -> str:
 
 
 async def remove_standing_job(goal: str) -> str:
-    if not standing.remove(goal):
+    """By its id, its whole goal, or a part of the goal that only one job has."""
+    want = " ".join(goal.lower().split())
+    items = standing.list_standing()
+    hit = next((x for x in items if want and want in (x["id"].lower(), x["goal"].lower())), None)
+    if hit is None:
+        part = [x for x in items if want and want in x["goal"].lower()]
+        if len(part) > 1:
+            raise ToolError("More than one standing job matches that: "
+                            + "; ".join(x["goal"][:60] for x in part[:4]) + ". Which one?")
+        hit = part[0] if part else None
+    if hit is None or not standing.remove(hit["id"]):
         raise ToolError("No standing job matches that.")
-    return "Standing job removed."
+    return f"Standing job removed: {hit['goal'][:80]}."
 
 
 register(Tool("add_standing_job", "Give Jarvis a standing job: a goal he works on by himself every so many hours, "

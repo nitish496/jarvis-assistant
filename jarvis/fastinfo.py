@@ -176,7 +176,7 @@ def action_for(text: str) -> tuple[str, dict] | None:
     m = _WINDOW.match(t)
     if m:
         app = m.group(1).strip()
-        where = (m.group(2) or "full").strip()
+        where = (m.group(2) or "full").strip().replace("maximise", "maximize")
         if app and app not in ("it", "this", "that", "them", "these", "those") and where in ("left", "right", "top", "bottom", "full", "maximize", "center"):
             return "arrange_windows", {"placements": [{"app": app, "where": where}]}   # no model: direct window move
     m = _WIFI.match(t)

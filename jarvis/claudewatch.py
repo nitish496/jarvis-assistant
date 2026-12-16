@@ -157,6 +157,7 @@ class Watch:
         self.path: Path | None = None
         self.steps: list[str] = []
         self.last_text = ""
+        self.turn_text = ""                             # what it said in the turn still going (not an older one)
         self.errors = 0
         self.done_at = 0.0
         self.pending = ""                               # a line still to be said when he is free
@@ -194,14 +195,17 @@ class Watch:
                 _hub.activity(f"{self.label.capitalize()}: {s}", "tool")
             self.errors += d["errors"]
             if d["last_text"]:
-                self.last_text = d["last_text"]
+                self.last_text = self.turn_text = d["last_text"]
         if self.steps or self.last_text:
             self.state = "working"
         turns = int(meta.get("completedTurns") or 0)
         if self.turns0 is not None and turns > self.turns0:
             self.turns0 = turns
             self.done_at = time.time()
-            said = _say_short(self.last_text) if self.last_text else ""
+            # Only words from this turn: a turn that ends with no new text must not repeat the last one
+            # (an old question would make it sound as if it were still waiting for him).
+            said = _say_short(self.turn_text) if self.turn_text else ""
+            self.turn_text = ""
             if said.rstrip().endswith("?") or meta.get("interruptedAwaitingPerson"):
                 self.state = "asking"
                 return f"Sir, Claude Code is waiting for you on {self.label}. It asks: {said}"

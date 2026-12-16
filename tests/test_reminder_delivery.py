@@ -61,3 +61,15 @@ def test_busy_jarvis_keeps_the_reminder_due(monkeypatch):
         state = "thinking"
     assert asyncio.run(reminders.fire_due(Hub())) == 0
     assert marked == []
+
+
+def test_a_waiting_reminder_survives_a_long_run_of_daily_ones():
+    import datetime as dt
+    far = reminders.add("Renew the passport", dt.datetime.now() + dt.timedelta(days=200))
+    daily = reminders.add("Drink water", dt.datetime.now() - dt.timedelta(seconds=5), repeat="day")
+    for _ in range(reminders.KEEP + 20):                  # each day it is spoken and the next one is queued
+        nxt = [x for x in reminders._load() if not x.get("done") and x["title"] == "Drink water"][0]
+        reminders.mark_done([nxt["id"]])
+    left = reminders._load()
+    assert any(x["id"] == far["id"] and not x.get("done") for x in left)
+    assert len(left) <= reminders.KEEP and daily["id"] not in {x["id"] for x in left}

@@ -32,7 +32,7 @@ def test_wake_word_with_telugu_and_hindi_lead_ins():
 
 def test_reply_language_note_follows_the_letters_not_the_topic():
     n = textnorm.reply_language_note
-    assert "English" in n("tell me about my day in Warangal, any weather")
+    assert "English" in n("tell me about my day in Pune, any weather")
     assert "English" in n("What's the weather like in Hyderabad?")
     assert "Telugu" in n("హైదరాబాద్‌లో వాతావరణం ఎలా ఉంది")
     assert "Telugu" in n("what is the time అని అడుగు")            # any Telugu letters: he is speaking Telugu

@@ -12,6 +12,7 @@ from jarvis.voice.stt import STT
 
 
 def test_stt_keeps_both_models(monkeypatch):
+    pytest.importorskip("mlx", reason="speech-to-text runs on Apple Silicon only")
     loads = []
 
     class MH:

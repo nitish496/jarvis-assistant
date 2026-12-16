@@ -62,3 +62,27 @@ def test_ollama_url_normalised(monkeypatch, tmp_path):
     assert config.OLLAMA_URL == "http://192.168.1.5:11434"
     config.OLLAMA_URL = old
     monkeypatch.delenv("JARVIS_OLLAMA_URL", raising=False)
+
+
+def test_the_key_file_is_never_readable_by_others_even_while_saving(tmp_path, monkeypatch):
+    """The new .env is swapped in already private: there is no moment where the keys sit in a world-readable file."""
+    import os
+    import pathlib
+    import stat
+    f = tmp_path / ".env"
+    monkeypatch.setattr(keystore, "ENV", f)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)              # unset again after the test
+    old_umask = os.umask(0o022)
+    modes = []
+    real = pathlib.Path.replace
+
+    def spy(self, target):
+        modes.append(stat.S_IMODE(os.stat(self).st_mode))
+        return real(self, target)
+    monkeypatch.setattr(pathlib.Path, "replace", spy)
+    keystore.set_key("groq", "gsk-secret")
+    (tmp_path / ".env.tmp").write_text("old")                      # a stale tmp with the default mode
+    keystore.set_key("groq", "gsk-secret2")
+    assert modes == [0o600, 0o600]
+    os.umask(old_umask)
+    assert stat.S_IMODE(os.stat(f).st_mode) == 0o600

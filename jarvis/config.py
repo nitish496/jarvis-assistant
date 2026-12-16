@@ -1,4 +1,4 @@
-"""Jarvis settings. Values come from ~/Jarvis/.env (KEY=VALUE lines) or the environment."""
+"""Jarvis settings. Values come from the .env file in the project folder (KEY=VALUE lines) or the environment."""
 from __future__ import annotations
 
 import os
@@ -21,6 +21,9 @@ def _load_env() -> None:
 
 
 _load_env()
+
+# The user's first name, for sign-offs on drafted replies. Empty: no name is written.
+USER_NAME = os.getenv("JARVIS_USER_NAME", "").strip()
 
 HOST = "127.0.0.1"
 PORT = int(os.getenv("JARVIS_PORT", "8765"))
@@ -165,10 +168,27 @@ SETTINGS_FILE = Path(os.getenv("JARVIS_SETTINGS_FILE", "") or DATA_DIR / "settin
 MEMORY_FILE = Path(os.getenv("JARVIS_MEMORY_FILE", "") or DATA_DIR / "memory.json")
 
 
-def save_text(path, text: str) -> None:
-    """Save a small file whole or not at all: written beside the old one, then swapped in."""
+def save_text(path, text: str, mode: int | None = None) -> None:
+    """Save a small file whole or not at all: written beside the old one, then swapped in. mode (e.g. 0o600 for the
+    file with the keys) is set on the new file before any text goes in, so it is never readable by others."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    if mode is None:
+        tmp.write_text(text, encoding="utf-8")
+    else:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        os.fchmod(fd, mode)                      # a .tmp left from before keeps its old mode otherwise
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
     tmp.replace(path)
+
+
+def trim_finished(items: list, keep: int, finished) -> list:
+    """At most `keep` items, by dropping the oldest finished ones (finished(item) is true) first. Items still
+    waiting are never dropped to make room."""
+    over = len(items) - keep
+    if over <= 0:
+        return list(items)
+    drop = {id(x) for x in [x for x in items if finished(x)][:over]}
+    return [x for x in items if id(x) not in drop]

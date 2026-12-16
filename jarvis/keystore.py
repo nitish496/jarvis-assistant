@@ -33,11 +33,7 @@ def write_env(name: str, value: str) -> None:
         out.append(line)
     if value and not done:
         out.append(f"{name}={value}")
-    config.save_text(ENV, "\n".join(out) + "\n")
-    try:
-        os.chmod(ENV, 0o600)
-    except OSError:
-        pass
+    config.save_text(ENV, "\n".join(out) + "\n", mode=0o600)   # keys: never readable by others, not even briefly
     if value:
         os.environ[name] = value
     else:

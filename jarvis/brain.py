@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import os
 import re
 import sys
@@ -361,6 +362,29 @@ MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, mess
 _ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
 
 
+# Models that reject output_config.effort (Haiku 4.5, Sonnet 4.5 and older): the setting is left out for them.
+_NO_EFFORT = re.compile(r"^claude-(3|haiku-4-5|sonnet-4-5|sonnet-4-0|sonnet-4-1|opus-4-0|opus-4-1|sonnet-4-20|opus-4-20)")
+
+
+def _model_id(model: str) -> str:
+    """The bare Claude model id: without a path, a region prefix (us., eu., global. ...) or 'anthropic.'."""
+    m = (model or "").lower().split("/")[-1]
+    m = re.sub(r"^(?:[a-z]{2,6}\.)?anthropic\.", "", m)
+    return m
+
+
+def takes_effort(model: str) -> bool:
+    m = _model_id(model)
+    return m.startswith("claude-") and not _NO_EFFORT.match(m)
+
+
+def effort_for(model: str, effort: str) -> str:
+    """Opus 4.5 takes only low, medium and high."""
+    if _model_id(model).startswith("claude-opus-4-5") and effort in ("xhigh", "max"):
+        return "high"
+    return effort
+
+
 def _norm(text: str) -> str:
     from jarvis import textnorm
     return textnorm.clean(text, "'")
@@ -422,10 +446,12 @@ class Brain:
         return self._client
 
     @staticmethod
-    def _fallbacks_on() -> bool:
+    def _fallbacks_on(model: str | None = None) -> bool:
+        """Server-side refusal fallbacks, for the model this request really uses. The small model (Haiku) has none,
+        so sending the beta with it would fail every easy request."""
         if os.getenv("JARVIS_FALLBACKS", "1").strip().lower() in ("0", "false", "no", "off"):
             return False
-        return config.MODEL.startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
+        return (model or config.MODEL).startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
 
     def _tool_list(self) -> list[dict]:
         tools = [dict(t) for t in self._params()]
@@ -436,9 +462,13 @@ class Brain:
         return tools
 
     _easy = False                        # set per request by route_request()
+    failed = False                       # the last request ended in an error instead of an answer (see handle)
 
     def _model_for(self) -> str:
-        return config.FAST_MODEL if self._easy else config.MODEL
+        if self._easy:
+            return config.FAST_MODEL
+        from jarvis import usage
+        return config.FAST_MODEL if usage.over_budget() else config.MODEL   # past the monthly budget: the cheap one
 
     @staticmethod
     def is_easy(text: str) -> bool:
@@ -446,7 +476,12 @@ class Brain:
         t = _norm(text)
         if not t or len(t.split()) > 8:
             return False
-        if re.search(r"\b(and|then|after|also|every|remind|write|explain|plan|research|compare|why|how do|summar|translate|code|fix|build)\b", t):
+        # Job words match from their start ("reminder", "summarization", "explanation", "codebase" all count), except
+        # the few ordinary words that only begin the same way.
+        t2 = re.sub(r"\b((planet|plane|plant)s?|fixtures?|briefly|codes|codespaces?|plantations?)\b", " ", t)
+        if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or re.search(
+                r"\b(remind|writ|wrote|rewr|explain|explanation|plan(?![etk])|research"
+                r"|compar|summar|translat|code|coding|fix|build|brief|morning)", t2):
             return False
         return True
 
@@ -456,8 +491,10 @@ class Brain:
             max_tokens=MAX_TOKENS,
             system=[{"type": "text", "text": self._system(), "cache_control": {"type": "ephemeral"}}],
             messages=list(self.history),
-            output_config={"effort": config.EFFORT},
         )
+        model = kw["model"]
+        if takes_effort(model):
+            kw["output_config"] = {"effort": effort_for(model, config.EFFORT)}
         tools = self._tool_list()
         if tools:
             kw["tools"] = tools
@@ -504,7 +541,10 @@ class Brain:
         text = (text or "").strip()
         if not text:
             return
-        registry.RECENT_OK.clear()                    # what this request did, for a recipe to save
+        self.failed = False                           # set when this request ends in an error instead of an answer
+        if not self.quiet and not getattr(self, "host_turn", False):
+            registry.new_turn()                       # what this request did, for a recipe to save (BrainHost does it
+            #                                           once itself, so a failover to the next server keeps the job)
         self._easy = self.is_easy(text)              # chooses the small model for easy requests
         try:
             if await self._fast_path(text):
@@ -518,18 +558,25 @@ class Brain:
             if hub.state != "idle" and not self.quiet:
                 self._state("idle")
 
-    async def _replay(self, slug: str, calls: list) -> bool:
-        """Run a saved recipe's actions directly. Returns False (and the model takes over) if any step fails."""
+    async def _replay(self, slug: str, calls: list) -> tuple[bool, str]:
+        """Run a saved recipe's actions directly. Returns (finished, note). When a step fails the model takes over,
+        and the note tells it which steps already ran, so it does not do them a second time."""
         from jarvis import recipes
+        done: list[str] = []
         for c in calls:
             ok, out = await registry.execute(c["tool"], c.get("input") or {})
             if not ok:
                 hub.activity(f"Recipe {slug} did not finish: {out[:80]}", "warn")
-                return False
+                if not done:
+                    return False, ""
+                return False, ("(Jarvis note: the saved recipe '" + slug + "' already did these steps: "
+                               + "; ".join(done) + ". This step failed: " + c["tool"] + " ("
+                               + out[:120] + "). Do not repeat the steps that are done; finish the rest.)")
+            done.append(f"{c['tool']} {json.dumps(c.get('input') or {}, ensure_ascii=False)[:80]}")
         recipes.bump(slug)
         hub.activity(f"Ran recipe {slug}", "tool")
         await self._reply_short("Done, sir.")
-        return True
+        return True, ""
 
     async def _stop_playing(self) -> str:
         from jarvis.tools import media_control
@@ -626,8 +673,19 @@ class Brain:
         slug = recipes.find_by_name(text)
         if slug and not self.quiet:
             calls = recipes.calls_for(slug)
-            if calls and await self._replay(slug, calls):
-                return True                              # done with no model call
+            if calls:
+                # Files saved before the replay check existed can hold steps that must not run blind (screen
+                # clicks, steps that ask first): those recipes are left to the model, which follows the steps.
+                from jarvis.tools.recipe_tools import replayable
+                if not replayable([(c.get("tool", ""), c.get("input") or {}) for c in calls if isinstance(c, dict)]):
+                    calls = None
+            if calls:
+                finished, note = await self._replay(slug, calls)
+                if finished:
+                    return True                          # done with no model call
+                if note:
+                    await self._chat(f"{text}\n\n{note}")   # the model finishes it, knowing what already ran
+                    return True
         from jarvis import fastinfo
         quick = fastinfo.answer(text)                     # the time and the date: no model call needed
         if quick is not None:
@@ -726,6 +784,7 @@ class Brain:
         """He said good morning. Gather the day (news, mail, calendar, tasks, weather) at once, here,
         and have the model tell it in a fixed order. Gathering it here, not through a tool call,
         makes it work the same on every brain, the small local one included."""
+        self._easy = False                  # the briefing gathers mail, news and the calendar: the big model reads it
         from .tools.briefing import daily_briefing
         hub.activity("Morning briefing", "info")
         self._state("thinking", "gathering your day")
@@ -772,10 +831,12 @@ class Brain:
             raise
         except _Refused:
             del self.history[self._safe_len:]
+            self.failed = True
             await self._reply_short("I can't help with that one.")
             return
         except _Truncated:
             del self.history[self._safe_len:]
+            self.failed = True
             await self._reply_short("That got cut off. Please ask again.")
             return
         except Exception as e:  # noqa: BLE001
@@ -785,6 +846,7 @@ class Brain:
             # Nothing said and nothing done yet: let the next server answer instead of apologising.
             if self.failover and self._safe_len == start and not self._said.strip():
                 raise _Failover(f"{type(e).__name__}: {str(e)[:80]}") from e
+            self.failed = True
             await self._explain_error(e)
             return
         self._safe_len = len(self.history)
@@ -811,6 +873,11 @@ class Brain:
         for _ in range(MAX_STEPS):
             self._state("thinking")
             final = await self._stream_once()
+            try:
+                from jarvis import usage
+                usage.record(getattr(final, "model", "") or self._model_for(), getattr(final, "usage", None))
+            except Exception as e:  # noqa: BLE001 - counting must never break an answer
+                print(f"[brain] usage not counted: {e!r}")
             stop = getattr(final, "stop_reason", None)
             if stop == "refusal":
                 raise _Refused()
@@ -839,7 +906,7 @@ class Brain:
     async def _stream_once(self):
         client = self._get_client()
         kw = self._request()
-        if self._fallbacks_on():
+        if self._fallbacks_on(kw.get("model")):
             kw["betas"] = [FALLBACK_BETA]
             kw["fallbacks"] = "default"
             ctx = client.beta.messages.stream(**kw)
@@ -1019,8 +1086,14 @@ class BrainHost:
         last = ["local"] if os.getenv("JARVIS_LOCAL_FALLBACK", "0").lower() in ("1", "yes", "on", "true") else []
         return ready + tail + last
 
+    @property
+    def failed(self) -> bool:
+        """The last request ended in an error (no key, no internet, a refusal) instead of an answer."""
+        return bool(getattr(self.brain, "failed", False))
+
     async def handle(self, text: str, source: str) -> None:
         import time
+        registry.new_turn()                          # once per request: a failover must not start a second turn
         order = self._order()
         for i, name in enumerate(order):
             if name == "local" and self.mode == "cloud":
@@ -1029,6 +1102,7 @@ class BrainHost:
                     name = order[0]                 # no local model: let the first server explain itself
                     i = len(order) - 1
             b = self._get(name)
+            b.host_turn = True
             b.failover = i < len(order) - 1
             b._parts = []
             if self._turns and (not b.history or self._last_by is not b):
@@ -1065,16 +1139,17 @@ class BrainHost:
         except RuntimeError:
             pass
 
-    def switch(self, mode: str, persist: bool = True) -> tuple[str, str, str]:
+    def switch(self, mode: str, persist: bool = True, ready: tuple[bool, str] | None = None) -> tuple[str, str, str]:
         """Returns (mode now in use, model label, one spoken line). persist=False: a temporary switch (no internet)
-        that is not remembered for the next start."""
+        that is not remembered for the next start. ready: the local model's readiness, already checked off the
+        event loop by the caller (the check is a blocking call to Ollama)."""
         from jarvis import settings
         mode = "local" if mode == "local" else "cloud"
         if mode == self.mode:
             return self.mode, self.label(), f"Already on the {mode} model."
         if mode == "local":
             from .ollama_brain import ollama_ready
-            ok, why = ollama_ready(start=persist)      # a temporary switch (no internet) never starts Ollama
+            ok, why = ready if ready is not None else ollama_ready(start=persist)   # a temporary switch never starts Ollama
             if not ok:
                 return self.mode, self.label(), why
         self.mode = mode

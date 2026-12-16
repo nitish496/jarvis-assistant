@@ -11,17 +11,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 import time
-from pathlib import Path
 
 from . import config
 from .core import hub as _hub, keep
 from .tools.registry import Tool, ToolError, register, schema
 
-DIR = Path(os.path.expanduser("~/Library/Application Support/Jarvis"))
+DIR = config.DATA_DIR
 STATE = DIR / "away.json"
 EVERY = 5 * 60                       # seconds between checks while away
+HARD_CAP = 500                       # even replies still held: days away with a busy inbox must not grow the file for ever
+SEEN_CAP = 3000                      # keys of handled messages whose drafts were trimmed
 KEEP = 50                            # drafts kept at most
 
 DRAFT_PROMPT = """You write a short reply to a message, on behalf of the user (he is away right now). Write it the way he would text: first person, casual, warm, short, in the same language as the message. You are not Jarvis in this reply; you are him.
@@ -40,7 +40,11 @@ def _load() -> dict:
 
 
 def _save(d: dict) -> None:
-    d["drafts"] = d.get("drafts", [])[-KEEP:]
+    kept = config.trim_finished(d.get("drafts", []), KEEP, lambda x: x.get("status") != "held")[-HARD_CAP:]
+    gone = [x["key"] for x in d.get("drafts", []) if x not in kept and x.get("key")]
+    if gone:                           # a trimmed reply is still handled: its message must not be drafted again
+        d["seen"] = (d.get("seen", []) + gone)[-SEEN_CAP:]
+    d["drafts"] = kept
     config.save_text(STATE, json.dumps(d, indent=1))
 
 
@@ -102,17 +106,25 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
     if not d.get("away"):
         return 0
     rows = await gather() if rows is None else rows
-    have = {x["key"] for x in d.get("drafts", [])}
-    added = 0
+    have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
+    new = []
     for row in rows:
         k = key(row)
         if k in have:
             continue
         draft = await write_draft(row)
-        d.setdefault("drafts", []).append({**row, "key": k, "draft": draft, "at": time.time(), "status": "held"})
+        new.append({**row, "key": k, "draft": draft, "at": time.time(), "status": "held"})
         have.add(k)
-        added += 1
+    # Drafting takes a while; a reply may have been sent meanwhile. Add to the file as it is now, so a sent reply
+    # is not saved back as held (and sent twice).
+    d = _load()
+    if not d.get("away"):
+        return 0                        # he said he is back while the replies were being written: hold nothing
+    have = {x.get("key") for x in d.get("drafts", [])} | set(d.get("seen", []))
+    new = [x for x in new if x["key"] not in have]
+    added = len(new)
     if added:
+        d.setdefault("drafts", []).extend(new)
         _save(d)
         (hub or _hub).activity(f"Away: {added} new message{'s' if added != 1 else ''}, reply drafted and held", "info")
     return added
@@ -172,8 +184,26 @@ def _pick(n: int) -> tuple[dict, dict]:
     return d, held[n - 1]
 
 
+_SENDING: set = set()          # held replies being sent right now: a second send must not send one twice
+
+
+def _send_key(x: dict) -> str:
+    return str(x.get("key") or (x.get("source"), x.get("who"), x.get("draft")))
+
+
 async def send_draft(number: int, text: str = "") -> str:
     d, x = _pick(int(number))
+    k = _send_key(x)
+    if k in _SENDING:
+        raise ToolError(f"The reply to {x['who']} is being sent right now; it goes once.")
+    _SENDING.add(k)
+    try:
+        return await _send(x, text)
+    finally:
+        _SENDING.discard(k)
+
+
+async def _send(x: dict, text: str) -> str:
     body = text.strip() or x["draft"]
     if x["source"] == "whatsapp":
         from jarvis.tools.whatsapp import whatsapp_send
@@ -186,7 +216,13 @@ async def send_draft(number: int, text: str = "") -> str:
         out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body)
     else:
         raise ToolError("I do not know how to send that one.")
-    x["status"], x["sent"] = "sent", body
+    # Sending takes seconds; the away check may have saved new drafts meanwhile. Mark this one on the file as it
+    # is now, so those are not written over by the copy read before the send.
+    d = _load()
+    for y in d.get("drafts", []):
+        if y.get("key") == x.get("key") and y.get("status") == "held":
+            y["status"], y["sent"] = "sent", body
+            break
     _save(d)
     return out
 

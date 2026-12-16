@@ -27,7 +27,7 @@ def test_feedback_is_saved_locally(tmp_path, monkeypatch):
 
     async def go():
         app = S._make_app()
-        async with TestClient(TestServer(app)) as c:
+        async with TestClient(TestServer(app, port=_test_port(monkeypatch))) as c:
             r = await c.post("/api/feedback", json={"text": "the mic dot stays on"})
             assert (await r.json())["ok"] is True
             r = await c.post("/api/feedback", json={"text": "   "})
@@ -52,3 +52,15 @@ def test_symbols_are_not_steps_and_nothing_is_saved_for_them(tmp_path, monkeypat
     assert list(tmp_path.glob("*.md")) == []
     name = recipes.save("good one", "d", ["[", "open the app", "click save"])
     assert "1. open the app" in (tmp_path / f"{name}.md").read_text() and "[" not in (tmp_path / f"{name}.md").read_text()
+
+
+def _test_port(monkeypatch) -> int:
+    """The server only answers its own port (a guard against DNS rebinding), so the test server uses config.PORT."""
+    import socket
+    from jarvis import config
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    monkeypatch.setattr(config, "PORT", port)
+    return port

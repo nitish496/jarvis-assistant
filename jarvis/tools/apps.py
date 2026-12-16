@@ -159,7 +159,9 @@ def _front_url(app: str) -> str:
 
 def is_self(app: str, url: str = "") -> bool:
     """Is the window in front Jarvis's own dashboard? Typing there talks to Jarvis, not to the app he meant."""
-    return any(app.startswith(a) for a in SELF_APPS) or any(h in url for h in ("127.0.0.1:8765", "localhost:8765"))
+    from jarvis import config
+    return any(app.startswith(a) for a in SELF_APPS) or any(
+        h in url for h in (f"127.0.0.1:{config.PORT}", f"localhost:{config.PORT}"))   # JARVIS_PORT or --port
 
 
 async def _guard_front() -> str:

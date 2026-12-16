@@ -8,16 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import time
-from pathlib import Path
 from urllib.parse import urlparse
 
 from jarvis import config
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema
 
-FILE = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "tabs.json"
+FILE = config.DATA_DIR / "tabs.json"
 TAB_TTL = 20 * 60          # seconds a tab Jarvis opened may stay
 SWEEP_EVERY = 120
 

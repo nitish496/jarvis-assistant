@@ -1,4 +1,5 @@
 """Server failover, the provider chain, wake word in other scripts, and the risky-click gate."""
+import pytest
 import asyncio
 
 from jarvis import brain as B
@@ -274,7 +275,7 @@ def test_mail_that_needs_him(monkeypatch, tmp_path):
 
 
 def test_control_space_is_push_to_talk():
-    from pynput import keyboard
+    keyboard = pytest.importorskip("pynput.keyboard", reason="the hotkey needs pynput (installed on the Mac)")
 
     from jarvis import config
     from jarvis.voice.hotkey import key_token
@@ -365,6 +366,15 @@ def test_never_types_into_its_own_dashboard():
     assert not is_self("claude") and not is_self("safari", "https://claude.ai/new")
 
 
+def test_its_own_dashboard_is_known_on_another_port(monkeypatch):
+    """With JARVIS_PORT (or --port) the dashboard is not on 8765; typing there must still be refused."""
+    from jarvis import config
+    from jarvis.tools.apps import is_self
+    monkeypatch.setattr(config, "PORT", 9100)
+    assert is_self("safari", "http://127.0.0.1:9100/") and is_self("google chrome", "http://localhost:9100/#chat")
+    assert not is_self("safari", "http://127.0.0.1:8765/")
+
+
 def test_same_text_typed_again_is_stopped():
     from jarvis.tools import registry
     registry._recent.clear()
@@ -426,8 +436,8 @@ def test_weather_uses_his_city(monkeypatch):
     from jarvis import config, memory
     from jarvis.tools import web
     monkeypatch.setattr(config, "HOME_CITY", "")
-    monkeypatch.setattr(memory, "facts", lambda: ["He is a university student.", "He lives in Warangal."])
-    assert web.home_city() == "Warangal"
+    monkeypatch.setattr(memory, "facts", lambda: ["He is a university student.", "He lives in Pune."])
+    assert web.home_city() == "Pune"
     monkeypatch.setattr(config, "HOME_CITY", "Hyderabad")
     assert web.home_city() == "Hyderabad"
 
@@ -513,3 +523,74 @@ def test_local_model_is_not_a_silent_fallback(monkeypatch):
     h.mode, h._cool = "cloud", {}
     h._chain = lambda: ["gemini"]
     assert h._order() == ["gemini"]
+
+
+def test_a_failover_keeps_the_job_the_request_is_about(monkeypatch):
+    """"Save that" answered after the first server failed still sees the previous request's actions."""
+    monkeypatch.setenv("JARVIS_LOCAL_FALLBACK", "0")
+    monkeypatch.setattr(config, "cloud_chain", lambda: ["a", "b"])
+    seen = []
+
+    class Saver(Fake):
+        async def _loop(self):
+            if not self.fail:
+                seen.append(registry.recorded_actions())
+            await super()._loop()
+    monkeypatch.setattr(B, "make_brain", lambda name=None, **kw: Saver(name, name == "a", **kw))
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        registry.new_turn()                                   # the earlier request opened Notes
+        registry._record("open_app", {"name": "Notes"})
+        h = B.BrainHost()
+        h.mode = "cloud"
+        await h.handle("save that as my study set please", "typed")
+    asyncio.run(go())
+    assert seen == [[("open_app", {"name": "Notes"})]]
+
+
+def test_effort_goes_only_to_models_that_take_it(monkeypatch):
+    b = B.Brain(speak=lambda s: None)
+    b._tool_list = lambda: []
+    monkeypatch.setattr(config, "EFFORT", "low")
+    for model, sent in (("claude-haiku-5-5", True), ("claude-opus-5-5", True), ("claude-haiku-4-5", False),
+                        ("claude-sonnet-4-5", False), ("claude-3-5-haiku-latest", False)):
+        monkeypatch.setattr(config, "FAST_MODEL", model)
+        b._easy = True
+        assert ("output_config" in b._request()) is sent, model
+    monkeypatch.setattr(config, "FAST_MODEL", "claude-opus-4-5")
+    monkeypatch.setattr(config, "EFFORT", "max")
+    assert b._request()["output_config"] == {"effort": "high"}       # Opus 4.5 stops at high
+
+
+def test_easy_check_matches_job_words_only_at_a_word_start():
+    assert B.Brain.is_easy("book an airplane seat")                  # "plan" inside "airplane" is not a plan
+    assert B.Brain.is_easy("what is a prefix")                       # nor "fix" inside "prefix"
+    assert not B.Brain.is_easy("plan my weekend")
+
+
+def test_easy_check_matches_whole_job_words_with_their_endings():
+    for easy in ("how far is the nearest planet", "what is a light fixture", "answer briefly",
+                 "what are codes of conduct", "open my codespace", "a banana plantation", "what is a plant"):
+        assert B.Brain.is_easy(easy), easy
+    for hard in ("set a reminder for six", "rewrite this", "summarize this page", "coding help",
+                 "translate hello", "compare two phones", "fixing my wifi", "my morning briefing",
+                 "an explanation of this contract", "summarization of my inbox", "comparisons of phones",
+                 "translations please", "explain the codebase", "he reminds me", "review my code",
+                 "debug the code", "check this code", "coder help", "plan the trip", "fix my laptop", "a written reply to this", "two briefs", "rewrote this email please", "my planner",
+                 "planners for kids"):
+        assert not B.Brain.is_easy(hard), hard
+
+
+def test_effort_is_kept_for_model_ids_with_a_region_prefix(monkeypatch):
+    b = B.Brain(speak=lambda s: None)
+    b._tool_list = lambda: []
+    monkeypatch.setattr(config, "EFFORT", "max")
+    b._easy = True
+    for model, out in (("us.anthropic.claude-opus-5-5", {"effort": "max"}),
+                       ("global.anthropic.claude-sonnet-5-5", {"effort": "max"}),
+                       ("anthropic.claude-haiku-5-5", {"effort": "max"}),
+                       ("us.anthropic.claude-opus-4-5", {"effort": "high"}),
+                       ("eu.anthropic.claude-sonnet-4-5", None)):
+        monkeypatch.setattr(config, "FAST_MODEL", model)
+        assert b._request().get("output_config") == out, model

@@ -30,7 +30,7 @@ def _existing_pid() -> int | None:
         return None
     if pid != os.getpid() and _alive(pid):
         try:
-            cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+            cmd = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
             if "jarvis.window" in cmd:
                 return pid
         except Exception:

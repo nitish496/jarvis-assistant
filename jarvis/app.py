@@ -28,6 +28,8 @@ def parse_args(argv=None):
     p.add_argument("--no-brief", action="store_true", help="skip the morning brief")
     p.add_argument("--open", action="store_true", help="open the dashboard window at start")
     p.add_argument("--port", type=int, default=None, help="dashboard port (default 8765 or JARVIS_PORT)")
+    from jarvis import __version__
+    p.add_argument("--version", action="version", version=f"Jarvis {__version__}")
     return p.parse_args(argv)
 
 
@@ -145,7 +147,8 @@ class JarvisApp:
         except Exception as e:
             log.error("brief part missing: %r", e)
             return
-        marker = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "brief.stamp"
+        from jarvis import config
+        marker = config.DATA_DIR / "brief.stamp"
         try:  # once per login session: skip if a brief was given since this boot
             boot = _boot_time()
             if marker.exists() and marker.stat().st_mtime > boot:
@@ -156,13 +159,10 @@ class JarvisApp:
         # The full briefing (calendar, mail, weather, world and AI news) comes from the model.
         # If that is not possible, fall back to the short offline one built from the task list.
         if self.brain is not None and not os.getenv("JARVIS_SHORT_BRIEF"):
-            try:
-                marker.write_text(str(time.time()))
-                hub.activity("Daily briefing")
-                await self.brain.handle("Give me my daily briefing.", "system")
+            outcome = await self._full_brief(hub, marker)
+            if outcome != "failed":
                 return
-            except Exception as e:
-                log.error("full briefing failed, using the short one: %r", e)
+            log.error("full briefing failed, using the short one")
         try:
             text = await morning_brief()
         except Exception as e:
@@ -181,6 +181,50 @@ class JarvisApp:
                 self.voice.speaker.speak(text)
             except Exception as e:
                 log.error("could not speak brief: %r", e)
+
+    BRIEF_WAIT = 1800                     # seconds to wait for his own request to finish before briefing
+    BRIEF_TRIES = 2                       # a briefing his command replaced is given again once, afterwards
+
+    async def _full_brief(self, hub, marker) -> str:
+        """The model's briefing, as an ordinary hub request: Stop ends it, and a command he gives meanwhile replaces it
+        instead of running beside it on the same conversation. Returns 'done', 'skipped' or 'failed'. The marker is
+        written only once the briefing is over (given, or stopped by him), never before."""
+        for _ in range(self.BRIEF_TRIES):
+            for _ in range(self.BRIEF_WAIT):       # he is already asking for something: brief after it, never over it
+                if hub.quiet:                       # also never over a reminder being said or a question waiting
+                    break
+                await asyncio.sleep(1)
+            else:
+                log.info("brief: still busy, skipped")
+                return "skipped"
+            hub.activity("Daily briefing")
+            task = hub.submit("Give me my daily briefing.", "system", show=False)
+            if task is None:
+                return "failed"
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if not task.cancelled():
+                    raise                           # Jarvis itself is shutting down
+            except Exception:  # noqa: BLE001 - the hub reports it; the short brief takes over
+                return "failed"
+            if task.cancelled() or getattr(task, "cut", False):
+                if hub.busy:
+                    continue                        # his command replaced it: give it after that one
+                self._stamp(marker)                 # he said stop: he does not want it now
+                return "done"
+            if getattr(self.brain, "failed", False) or getattr(task, "error", None) is not None:
+                return "failed"
+            self._stamp(marker)
+            return "done"
+        return "skipped"
+
+    @staticmethod
+    def _stamp(marker) -> None:
+        try:
+            marker.write_text(str(time.time()))
+        except OSError:
+            pass
 
     def _swap_voice(self) -> None:
         """A new voice was picked: replace the speaker now, no restart."""
@@ -204,6 +248,12 @@ class JarvisApp:
         self.loop = asyncio.get_running_loop()
         hub.bind_loop(self.loop)
         self._stop_async = asyncio.Event()
+        try:
+            from jarvis import recipes
+            if recipes.move_old():                   # recipes an older version saved in the app's skills folder
+                log.info("Moved saved recipes to %s", recipes.DIR)
+        except Exception as e:                       # never let old files stop Jarvis from starting
+            log.warning("Could not move old recipes: %r", e)
         await self._start_parts()
         print("Jarvis ready", flush=True)
         log.info("Jarvis ready (%s)", self.started)
@@ -262,6 +312,7 @@ class JarvisApp:
                 await asyncio.wait_for(stop_server(self.runner), 2.0)
             except Exception as e:
                 log.error("stop_server: %r", e)
+        _clear_pid()
         self.stopped.set()
 
     # ---------------------------------------------------------------- controls (thread-safe)
@@ -355,6 +406,7 @@ def main(argv=None) -> int:
             log.error("could not open window: %r", e)
         return 0
 
+    _mark_running(config.DATA_DIR)
     app = JarvisApp(args)
 
     def _sig(signum, _frame):
@@ -391,6 +443,36 @@ def main(argv=None) -> int:
     app.request_stop()
     app.stopped.wait(4)
     return 0
+
+
+def _mark_running(folder: Path) -> None:
+    """Leave our pid (app.<pid>.pid: one file per Jarvis, whatever port it uses) where `backup restore` can see
+    that Jarvis is running."""
+    import atexit
+    global _PID_FILE
+    from jarvis import backup
+    f = Path(folder) / f"app.{os.getpid()}.pid"
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        backup._app_alive(folder)          # sweeps the files of Jarvises that died without cleaning up
+        f.write_text(f"{os.getpid()}\n{backup._command_line(os.getpid()).strip()}")
+    except OSError as e:
+        log.warning("Could not write %s (%r): a restore of a backup cannot tell that Jarvis is running", f, e)
+        return
+    _PID_FILE = f
+    atexit.register(_clear_pid)
+
+
+_PID_FILE: Path | None = None
+
+
+def _clear_pid() -> None:
+    """Quitting from the menu bar ends the process without running atexit, so _shutdown calls this too."""
+    try:
+        if _PID_FILE is not None:
+            _PID_FILE.unlink()
+    except OSError:
+        pass
 
 
 def _wait_headless(app: JarvisApp) -> int:

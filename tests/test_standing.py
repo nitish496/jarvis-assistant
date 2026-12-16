@@ -87,3 +87,31 @@ def test_morning_summary_only_in_the_morning_and_once_a_day(tmp_path, monkeypatc
     assert S.MORNING_HOUR <= 9 < S.MORNING_END and not (S.MORNING_HOUR <= 21 < S.MORNING_END)
     S.MARK.write_text(_t.strftime("%Y-%m-%d"))
     assert S.MARK.read_text().strip() == _t.strftime("%Y-%m-%d")
+
+
+def test_a_standing_job_is_removed_by_part_of_its_goal_as_the_tool_says():
+    from jarvis.tools import standing_tools
+    from jarvis.tools.registry import ToolError
+    standing.add("Check the Bitcoin price and note big moves", 6)
+    standing.add("Check the gold price", 12)
+    with pytest.raises(ToolError, match="More than one"):
+        asyncio.run(standing_tools.remove_standing_job("price"))
+    assert len(standing.list_standing()) == 2
+    assert "Bitcoin" in asyncio.run(standing_tools.remove_standing_job("bitcoin"))
+    assert [x["goal"] for x in standing.list_standing()] == ["Check the gold price"]
+
+
+def test_making_a_standing_job_is_asked_every_time_even_after_many_yeses(tmp_path, monkeypatch):
+    from jarvis import approvals
+    from jarvis.tools import registry, standing_tools  # noqa: F401
+    monkeypatch.setattr(approvals, "FILE", tmp_path / "approvals.json")
+    asked = []
+
+    async def ask(summary, tool=None):
+        asked.append(tool)
+        return True
+    monkeypatch.setattr(hub, "ask_permission", ask)
+    for i in range(approvals.AFTER + 2):
+        ok, _ = asyncio.run(registry.execute("add_standing_job", {"goal": f"Check thing {i}", "every_hours": 6}))
+        assert ok
+    assert asked.count("add_standing_job") == approvals.AFTER + 2

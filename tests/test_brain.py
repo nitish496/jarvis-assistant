@@ -134,7 +134,15 @@ def test_request_shape(isolated):
     assert req["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert req["tools"][-1]["name"] == "web_search" and req["tools"][-1]["type"] == "web_search_20260209"
     assert req["tools"][-1]["cache_control"] == {"type": "ephemeral"}
-    # opus-5 default: server-side fallback on, through the beta namespace
+    # the fast model (Haiku) has no server-side fallback, so none is asked for
+    assert req["beta"] is False and "fallbacks" not in req and "betas" not in req
+
+
+def test_hard_request_on_main_model_gets_fallbacks(isolated):
+    b, _ = make([{"chunks": ["Ok."], "content": [text_block("Ok.")]}])
+    go(b.handle("explain how the moon makes tides and then plan my week", "typed"))
+    req = b._client.requests[0]
+    assert req["model"] == config.MODEL
     assert req["beta"] is True and req["fallbacks"] == "default"
     assert req["betas"] == ["server-side-fallback-2026-07-01"]
 
@@ -222,6 +230,7 @@ def test_missing_key_message(isolated):
     b = Brain(client=BadClient(), speak=spoken.append)
     go(b.handle("hello", "typed"))
     assert spoken == [brain_mod.MISSING_KEY] and b.history == []
+    assert b.failed                                   # the start-up briefing uses the short one after this
 
 
 # ---------------------------------------------------------------- fast path
@@ -373,3 +382,23 @@ def test_attach_registers_handler(isolated):
     b = Brain(client=ExplodingClient())
     b.attach()
     assert hub._command_handler == b.handle
+
+
+def test_morning_briefing_keeps_its_description():
+    from jarvis.brain import Brain
+    assert (Brain._morning.__doc__ or "").startswith("He said good morning")
+
+
+def test_a_question_asked_when_nothing_runs_leaves_jarvis_idle(isolated):
+    """A standing job's question, once answered, must not leave the hub 'thinking' with no request (it would
+    keep the start-up briefing waiting for ever)."""
+    async def scenario():
+        hub.bind_loop(asyncio.get_running_loop())
+        hub.set_state("idle")
+        b = Brain(client=ExplodingClient())
+        fut = asyncio.ensure_future(hub.ask_permission("do a thing", tool="x"))
+        await asyncio.sleep(0)
+        hub.resolve_permission(None, True)
+        await fut
+        return hub.state
+    assert go(scenario()) == "idle"

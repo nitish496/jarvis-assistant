@@ -17,13 +17,21 @@ from jarvis.core import hub
 
 FILE = config.DATA_DIR / "prepared.json"
 KEEP = 60
+HARD_CAP = 600                        # even drafts still waiting: the file must not grow for ever
 NO_REPLY = re.compile(r"no-?reply|do-?not-?reply|donotreply|notification|newsletter|mailer-daemon|marketing", re.I)
 NOTE = ("\n\nYou are preparing a draft reply for the user to approve. Write only the body of the reply, in plain English, "
-        "as the user would write it: short, polite, specific. Sign off with the user's first name. Do not invent facts, dates, "
+        "as the user would write it: short, polite, specific. {signoff} Do not invent facts, dates, "
         "amounts, progress, status or promises (for example never say a thing is 'on track' or 'done' unless the email says so); "
         "use a short bracketed placeholder such as [date] or [status] where one is needed. Do not use any tools. "
         "Output only the reply text.")
 _tasks: set = set()
+_sending: set = set()          # drafts being sent right now: a second approve must not send the same reply twice
+
+
+def note() -> str:
+    """The drafting instructions, signed with the name from JARVIS_USER_NAME (set by scripts/install.sh)."""
+    name = config.USER_NAME
+    return NOTE.format(signoff=f"Sign off with '{name}'." if name else "End without a name; the user signs it.")
 
 
 def _load() -> list[dict]:
@@ -36,7 +44,7 @@ def _load() -> list[dict]:
 
 def _save(items: list[dict]) -> None:
     try:
-        config.save_text(FILE, json.dumps(items[-KEEP:], indent=1, ensure_ascii=False))
+        config.save_text(FILE, json.dumps(config.trim_finished(items, KEEP, lambda x: x.get("state") != "awaiting")[-HARD_CAP:], indent=1, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001
         print(f"[prepared] could not save: {e!r}")
     _publish()
@@ -90,15 +98,18 @@ async def approve(item_id: str) -> str:
     """The user said yes. Send it through the mail send tool, then mark it sent."""
     items = _load()
     item = next((x for x in items if x["id"] == item_id and x.get("state") == "awaiting"), None)
-    if item is None:
+    if item is None or item_id in _sending:
         return "That draft is no longer waiting."
     if item["kind"] == "mail_reply":
         from jarvis.tools import mail
+        _sending.add(item_id)
         try:
             out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"])
         except Exception as e:  # noqa: BLE001 - keep it waiting so it can be tried again
             _set(item_id, last_error=str(e)[:160])
             return f"I could not send it, sir: {str(e)[:120]}"
+        finally:
+            _sending.discard(item_id)
         _set(item_id, state="sent", sent_at=time.time())
         hub.say("jarvis", f"Sent, sir. {out}")
         return out
@@ -115,7 +126,7 @@ async def _draft_mail_reply(row: dict) -> None:
     goal = (f"Write the reply to this email.\nFrom: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\n"
             f"Received: {row.get('date', '')}")
     try:
-        body = await agents.run_on_any(NOTE, goal, 120, talk_only=True)
+        body = await agents.run_on_any(note(), goal, 120, talk_only=True)
     except Exception as e:  # noqa: BLE001 - every server failed: nothing is queued, nothing is sent
         print(f"[prepared] draft failed: {e!r}")
         return

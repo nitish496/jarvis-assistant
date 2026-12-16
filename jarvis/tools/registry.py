@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import subprocess
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
@@ -53,8 +54,47 @@ class Tool:
 
 
 REGISTRY: dict[str, Tool] = {}
-RECENT_OK: list[tuple[str, dict]] = []       # successful actions since the last turn began (for saving a recipe)
-RECENT_MAX = 12
+RECENT_OK: list[tuple[str, dict]] = []       # successful actions in this turn (for saving a recipe)
+LAST_TURN_OK: list[tuple[str, dict]] = []    # the previous turn's actions: "save that as a recipe" is usually said next
+RECENT_MAX = 40
+NOT_RECORDED = {"save_recipe", "save_routine"}   # saving is not part of the job being saved
+_TURN = contextvars.ContextVar("jarvis_turn", default=0)   # which request a tool call belongs to (0: none)
+_turn_id = 0
+_cut = {"now": False, "last": False}         # a list that grew past RECENT_MAX is not the whole job
+
+
+def new_turn() -> None:
+    """Called at the start of each request. The previous turn's actions become LAST_TURN_OK even when there were
+    none, so "save that" never reaches back past a turn that did nothing. Only tool calls made while this request
+    runs are recorded, not those of background jobs or tasks left over from an earlier request."""
+    global _turn_id
+    LAST_TURN_OK[:] = RECENT_OK
+    _cut["last"] = _cut["now"]
+    RECENT_OK.clear()
+    _cut["now"] = False
+    _turn_id += 1
+    _TURN.set(_turn_id)
+
+
+def recorded_actions() -> list[tuple[str, dict]]:
+    """The actions a recipe saved now should replay: this turn's, or else the previous turn's. Empty when that list
+    was cut short, because replaying part of a job and saying it is done would be wrong."""
+    from jarvis.tools.recipe_tools import READS
+    if any(not READS.search(n) for n, _ in RECENT_OK):      # this turn did something (a look-up alone is not a job)
+        return [] if _cut["now"] else list(RECENT_OK)
+    return [] if _cut["last"] else list(LAST_TURN_OK)
+
+
+def _record(name: str, inp: dict) -> None:
+    if name in NOT_RECORDED or _TURN.get() != _turn_id or not _turn_id:
+        return
+    from jarvis import jobs
+    if jobs.current_job():                 # a background job started during this request is not part of its work
+        return
+    RECENT_OK.append((name, dict(inp)))
+    if len(RECENT_OK) > RECENT_MAX:
+        _cut["now"] = True
+        del RECENT_OK[:-RECENT_MAX]
 
 
 def register(tool: Tool) -> Tool:
@@ -105,6 +145,23 @@ GLOW_TOOLS = {"look_at_screen", "click_on_screen", "click_menu", "status_item", 
               "current_page", "whatsapp_read", "whatsapp_send", "whatsapp_delete_last"}
 
 
+def learned_yes(t: "Tool") -> bool:
+    """He has said yes to this tool often enough that it no longer asks (see approvals). Never for ALWAYS_ASK
+    actions or phone actions, and only for tools that ask by level."""
+    from jarvis import approvals
+    return (t.name not in ALWAYS_ASK and t.level == 3 and not t.name.startswith("phone_")
+            and approvals.can_skip(t.name))
+
+
+async def needs_ok(name: str, inp: dict) -> bool:
+    """Would running this ask the user first? The same answer execute() acts on, for callers that cannot ask."""
+    t = REGISTRY.get(name)
+    if t is None:
+        return False
+    asks = name in ALWAYS_ASK or await asyncio.to_thread(t.must_ask, inp)
+    return asks and not learned_yes(t)
+
+
 async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
     """Run one tool through the gates. Returns (ok, text for Claude). Always logs."""
     if name not in GLOW_TOOLS:
@@ -150,13 +207,13 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         return False, OFF_MESSAGE
     asks = (await asyncio.to_thread(t.must_ask, inp) or name in ALWAYS_ASK) and not job_ok
     level = t.level if (asks or t.level < 3) else 2
-    from jarvis import approvals
-    if asks and name not in ALWAYS_ASK and t.level == 3 and not name.startswith("phone_") and approvals.can_skip(name):
+    if asks and learned_yes(t):
         asks = False                                   # you have said yes to this many times: no question
         hub.activity(f"Did without asking (you always said yes): {summary}", "tool", 2)
     if asks:
         allowed = await hub.ask_permission(summary, tool=name)
         if name not in ALWAYS_ASK:
+            from jarvis import approvals
             approvals.record(name, bool(allowed))
         if not allowed:
             actionlog.log(name, inp, level, "denied", DENIED_MESSAGE)
@@ -181,6 +238,7 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         hub.activity(f"Failed: {summary}", "error", level)
         return False, f"Error: {msg}"
     actionlog.log(name, inp, level, "ok", result)
+    _record(name, inp)
     if job:
         jobs.log(job, f"Done: {summary}. {result[:140]}")
     hub.activity(summary, "tool", level)

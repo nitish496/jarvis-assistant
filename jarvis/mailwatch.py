@@ -9,13 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-from pathlib import Path
 
 from . import config
 from .core import hub as _hub
 
-SEEN = Path(os.path.expanduser("~/Library/Application Support/Jarvis")) / "mail_seen.json"
+SEEN = config.DATA_DIR / "mail_seen.json"
 KEEP = 600
 
 

@@ -17,8 +17,8 @@ def _own_files(tmp_path, monkeypatch):
 
 
 def test_conversation_survives_a_restart():
-    conversation.save([("hi jarvis", "Hello, sir."), ("what is my city", "Warangal, sir.")])
-    assert conversation.load() == [("hi jarvis", "Hello, sir."), ("what is my city", "Warangal, sir.")]
+    conversation.save([("hi jarvis", "Hello, sir."), ("what is my city", "Pune, sir.")])
+    assert conversation.load() == [("hi jarvis", "Hello, sir."), ("what is my city", "Pune, sir.")]
     h = B.BrainHost(restore=True)
     assert h._turns == conversation.load()
 
@@ -44,8 +44,8 @@ def test_system_prompt_has_the_real_date():
 
 
 def test_parse_facts_reads_a_model_reply():
-    raw = '```json\n["He lives in Warangal.", "He lives in Warangal.", "x", "His mom is called Lakshmi."]\n```'
-    assert learn.parse_facts(raw) == ["He lives in Warangal.", "His mom is called Lakshmi."]
+    raw = '```json\n["He lives in Pune.", "He lives in Pune.", "x", "His mom is called Meera."]\n```'
+    assert learn.parse_facts(raw) == ["He lives in Pune.", "His mom is called Meera."]
     assert learn.parse_facts("no list here") == [] and learn.parse_facts("[oops") == []
 
 

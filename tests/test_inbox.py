@@ -102,6 +102,27 @@ def test_away_mode_drafts_and_holds(tmp_path, monkeypatch):
     assert asyncio.run(away.list_drafts()) == "No replies are waiting."
 
 
+def test_a_draft_written_while_another_is_sending_is_kept(tmp_path, monkeypatch):
+    """Sending a held reply takes seconds. A new message drafted meanwhile must survive the save after the send."""
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def fake_draft(row):
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", fake_draft)
+    asyncio.run(away.set_away(True))
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["are you coming?"]}]))
+
+    async def slow_send(to, text):
+        await away.check(rows=[{"source": "whatsapp", "who": "Asha", "texts": ["call me"]}])   # arrives mid-send
+        return f"Sent to {to}."
+    import jarvis.tools.whatsapp as wa
+    monkeypatch.setattr(wa, "whatsapp_send", slow_send)
+    asyncio.run(away.send_draft(1))
+    left = away.drafts_text()
+    assert "Asha" in left and "Ravi" not in left
+
+
 def test_away_send_asks_first():
     from jarvis.tools.registry import REGISTRY
     import jarvis.tools  # noqa: F401
@@ -135,3 +156,113 @@ def test_find_contact_by_name_in_whatsapp_file(tmp_path):
     con.commit(); con.close()
     with pytest.raises(ToolError):                                              # two different people: ask, do not guess
         whatsapp.find_contact("sai", db)
+
+
+def test_two_quick_sends_of_one_held_reply_send_it_once(tmp_path, monkeypatch):
+    """'Send reply 1' twice in a row (or the model repeating the call): both see it still held while the first sends."""
+    from jarvis import away
+    from jarvis.tools.registry import ToolError
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def fake_draft(row):
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", fake_draft)
+    asyncio.run(away.set_away(True))
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["are you coming?"]}]))
+    sent = []
+
+    async def slow_send(to, text):
+        await asyncio.sleep(0.05)
+        sent.append(to)
+        return f"Sent to {to}."
+    import jarvis.tools.whatsapp as wa
+    monkeypatch.setattr(wa, "whatsapp_send", slow_send)
+
+    async def go():
+        return await asyncio.gather(away.send_draft(1), away.send_draft(1), return_exceptions=True)
+    first, second = asyncio.run(go())
+    assert sent == ["Ravi"] and first == "Sent to Ravi." and isinstance(second, ToolError)
+    assert "Ravi" not in away.drafts_text()
+
+
+def test_a_reply_sent_while_new_ones_are_drafted_is_not_held_again(tmp_path, monkeypatch):
+    """The away check drafts for seconds. If he sends a held reply meanwhile, the check must not save it back as
+    held, or it would be offered (and sent) a second time."""
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+    sent = []
+
+    async def fake_send(to, text):
+        sent.append(to)
+        return f"Sent to {to}."
+    import jarvis.tools.whatsapp as wa
+    monkeypatch.setattr(wa, "whatsapp_send", fake_send)
+
+    async def plain(row):
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", plain)
+    asyncio.run(away.set_away(True))
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["are you coming?"]}]))
+
+    async def slow_draft(row):
+        await away.send_draft(1)                      # he sends Ravi's reply while Asha's is being written
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", slow_draft)
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Asha", "texts": ["call me"]}]))
+    left = away.drafts_text()
+    assert sent == ["Ravi"] and "Asha" in left and "Ravi" not in left
+
+
+def test_old_held_replies_are_never_dropped_to_make_room(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+    drafts = [{"key": "held", "who": "Ravi", "source": "whatsapp", "draft": "x", "status": "held"}]
+    drafts += [{"key": str(i), "who": "x", "source": "whatsapp", "draft": "x", "status": "sent"}
+               for i in range(away.KEEP + 5)]
+    away._save({"away": True, "drafts": drafts})
+    kept = away._load()["drafts"]
+    assert len(kept) == away.KEEP and kept[0]["key"] == "held"
+
+
+def test_nothing_is_held_when_he_said_he_is_back_while_replies_were_written(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def back_meanwhile(row):
+        await away.set_away(False)
+        return "late reply"
+    monkeypatch.setattr(away, "write_draft", back_meanwhile)
+    asyncio.run(away.set_away(True))
+    assert asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["hi"]}])) == 0
+    assert "No replies are waiting" in away.drafts_text()
+
+
+def test_held_replies_have_a_hard_cap_too(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+    drafts = [{"key": str(i), "who": "x", "source": "whatsapp", "draft": "x", "status": "held"}
+              for i in range(away.HARD_CAP + 20)]
+    away._save({"away": True, "drafts": drafts})
+    kept = away._load()["drafts"]
+    assert len(kept) == away.HARD_CAP and kept[-1]["key"] == str(away.HARD_CAP + 19)
+
+
+def test_a_message_whose_draft_was_trimmed_is_not_drafted_again(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def plain(row):
+        return "reply"
+    monkeypatch.setattr(away, "write_draft", plain)
+    first = {"source": "whatsapp", "who": "Ravi", "texts": ["old and still unread"]}
+    asyncio.run(away.set_away(True))
+    assert asyncio.run(away.check(rows=[first])) == 1
+    d = away._load()
+    d["drafts"][0]["status"] = "sent"                       # he answered it
+    away._save(d)
+    for i in range(away.KEEP + 3):                          # many more arrive and are handled
+        asyncio.run(away.check(rows=[{"source": "whatsapp", "who": f"P{i}", "texts": [f"m{i}"]}]))
+        d = away._load()
+        d["drafts"][-1]["status"] = "sent"
+        away._save(d)
+    assert asyncio.run(away.check(rows=[first])) == 0       # still unread, still not offered again
