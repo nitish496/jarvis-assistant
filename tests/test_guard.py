@@ -158,3 +158,14 @@ def test_view_file_takes_only_pictures_pdfs_audio_and_video_from_outside_home(tm
     for name in ("/Volumes/Backup/keys/ssh-copy/id_work", "/Volumes/Backup/keys/vault", "/Volumes/Backup/keys/a.kdbx"):
         with pytest.raises(ToolError):
             asyncio.run(screen.view_file(name))
+
+
+def test_view_file_takes_the_type_from_the_name_given_when_it_is_a_link(tmp_path, monkeypatch):
+    from jarvis.tools import screen
+    target = tmp_path / "Screenshot-123"                       # no extension
+    target.write_bytes(b"\x89PNG")
+    link = tmp_path / "shot.png"
+    link.symlink_to(target)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(ToolError, match="Gemini key"):          # got past the type check
+        asyncio.run(screen.view_file(str(link)))

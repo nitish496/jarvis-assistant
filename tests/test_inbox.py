@@ -235,3 +235,13 @@ def test_nothing_is_held_when_he_said_he_is_back_while_replies_were_written(tmp_
     asyncio.run(away.set_away(True))
     assert asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["hi"]}])) == 0
     assert "No replies are waiting" in away.drafts_text()
+
+
+def test_held_replies_have_a_hard_cap_too(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+    drafts = [{"key": str(i), "who": "x", "source": "whatsapp", "draft": "x", "status": "held"}
+              for i in range(away.HARD_CAP + 20)]
+    away._save({"away": True, "drafts": drafts})
+    kept = away._load()["drafts"]
+    assert len(kept) == away.HARD_CAP and kept[-1]["key"] == str(away.HARD_CAP + 19)

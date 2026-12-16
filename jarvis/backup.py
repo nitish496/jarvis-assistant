@@ -117,6 +117,11 @@ def _running() -> bool:
         s.close()
 
 
+class Restored(tuple):
+    """(files restored, the backup made of what was there); .removed: files that were not in the backup."""
+    removed = 0
+
+
 def restore(zip_path: Path) -> tuple[int, Path | None]:
     """Put a backup back. Returns (files restored, the backup made of the data that was there before)."""
     zip_path = Path(zip_path).expanduser()
@@ -144,6 +149,7 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
         if data.exists() and _files(data):
             before = create(FOLDER)
         data.mkdir(parents=True, exist_ok=True)
+        removed = 0
         try:
             with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
                 for info in members:
@@ -158,10 +164,13 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
             for p in _files(data):
                 if p.relative_to(data).as_posix() not in keep:
                     p.unlink()
+                    removed += 1
         except Exception as e:
             raise RuntimeError(f"Restore stopped half-way ({e}). The data is part old, part restored; what was "
                                f"there before is saved in {before or 'nowhere (the folder was empty)'}.") from e
-    return len(members), before
+    out = Restored((len(members), before))
+    out.removed = removed
+    return out
 
 
 def main(argv=None) -> int:
@@ -171,8 +180,11 @@ def main(argv=None) -> int:
             if len(argv) < 2:
                 print("Usage: python -m jarvis.backup restore <backup.zip>")
                 return 2
-            n, before = restore(Path(argv[1]))
-            print(f"Restored {n} files." + (f" What was there before is saved in {before}." if before else ""))
+            res = restore(Path(argv[1]))
+            n, before = res
+            print(f"Restored {n} files." + (f" {res.removed} files that were not in the backup were removed."
+                                            if res.removed else "")
+                  + (f" What was there before is saved in {before}." if before else ""))
         else:
             print(f"Backed up to {create(Path(argv[0]) if argv else None)}")
         return 0

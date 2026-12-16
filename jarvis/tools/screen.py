@@ -355,7 +355,7 @@ async def view_file(path: str, question: str = "") -> str:
     p = str(_view_path(path))             # home, external drives, attachments; never secrets: it goes to Gemini
     if not os.path.isfile(p):
         raise ToolError(f"There is no file at {path}.")
-    mime = MIME.get(os.path.splitext(p)[1].lower())
+    mime = MIME.get(os.path.splitext(path)[1].lower()) or MIME.get(os.path.splitext(p)[1].lower())   # the name he gave, else the target
     if not mime:
         raise ToolError("I can view images, PDFs, video and audio. For text or code use read_text_file.")
     key = os.getenv("GEMINI_API_KEY", "")

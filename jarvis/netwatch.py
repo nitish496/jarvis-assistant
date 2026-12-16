@@ -8,6 +8,7 @@ import socket
 
 HOSTS = [("1.1.1.1", 443), ("generativelanguage.googleapis.com", 443)]
 EVERY = 12.0                    # seconds between checks
+READY_TIMEOUT = 5.0             # seconds to wait for the local model to say it is ready
 GONE_AFTER = 2                  # failed checks in a row before we say it is gone (one dropped packet is not an outage)
 
 online = True                   # last verdict (the notch and diagnostics read this)
@@ -85,7 +86,9 @@ async def run(hub, switch, ready, say) -> None:
                 # Only when about to switch (not on every failed check of a long outage). Whether the local model is ready is a blocking call to Ollama (slow or hanging
                 # exactly when things go wrong): asked here, off the loop, and handed to this one step().
                 try:
-                    r = await loop.run_in_executor(None, ready)
+                    r = await asyncio.wait_for(loop.run_in_executor(None, ready), READY_TIMEOUT)
+                except asyncio.TimeoutError:
+                    r = (False, "the local model did not answer")      # a hung Ollama must not hide the outage
                 except Exception as e:  # noqa: BLE001 - the outage must still be recorded, with the local model "not ready"
                     r = (False, str(e))
             w.step(ok, r)

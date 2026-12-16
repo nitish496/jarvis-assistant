@@ -456,7 +456,8 @@ def _mark_running(folder: Path) -> None:
         f.parent.mkdir(parents=True, exist_ok=True)
         backup._app_alive(folder)          # sweeps the files of Jarvises that died without cleaning up
         f.write_text(f"{os.getpid()}\n{backup._command_line(os.getpid()).strip()}")
-    except OSError:
+    except OSError as e:
+        log.warning("Could not write %s (%r): a restore of a backup cannot tell that Jarvis is running", f, e)
         return
     _PID_FILE = f
     atexit.register(_clear_pid)

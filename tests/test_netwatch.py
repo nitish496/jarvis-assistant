@@ -232,3 +232,26 @@ def test_a_readiness_answer_is_used_once_and_not_kept_for_the_next_outage():
     w2.step(False, (True, ""))
     w2.step(False, (True, ""))
     assert len(sw2) == 1
+
+
+def test_a_hung_local_model_check_does_not_hide_the_outage(monkeypatch):
+    import asyncio
+    import time
+    hub, events = Hub(), []
+    hub.emit = lambda kind, **k: events.append((kind, k))
+
+    def hangs():
+        time.sleep(1.0)
+        return True, ""
+    real = netwatch.Watch
+    monkeypatch.setattr(netwatch, "Watch", lambda *a, **k: real(*a, probe=lambda: False, **k))
+    monkeypatch.setattr(netwatch, "EVERY", 0.01)
+    monkeypatch.setattr(netwatch, "READY_TIMEOUT", 0.05)
+    monkeypatch.setattr(netwatch, "online", True)
+
+    async def go():
+        t = asyncio.create_task(netwatch.run(hub, lambda *a, **k: ("cloud", "m", "l"), hangs, None))
+        await asyncio.sleep(0.4)
+        t.cancel()
+    asyncio.run(go())
+    assert ("net", {"online": False}) in events

@@ -35,8 +35,10 @@ def _is_recipe(md) -> bool:
     'Name:' line; recipes from older versions had none, but always the steps line, and often saved actions."""
     try:
         lines = md.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return False
+    except UnicodeDecodeError:
+        return md.with_suffix(".calls.json").exists()        # damaged: a recipe if it has saved actions
     return (any(x.startswith("Name: ") for x in lines[:3]) or STEPS_LINE in lines
             or md.with_suffix(".calls.json").exists())
 

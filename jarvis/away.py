@@ -20,6 +20,7 @@ from .tools.registry import Tool, ToolError, register, schema
 DIR = config.DATA_DIR
 STATE = DIR / "away.json"
 EVERY = 5 * 60                       # seconds between checks while away
+HARD_CAP = 500                       # even replies still held: days away with a busy inbox must not grow the file for ever
 KEEP = 50                            # drafts kept at most
 
 DRAFT_PROMPT = """You write a short reply to a message, on behalf of the user (he is away right now). Write it the way he would text: first person, casual, warm, short, in the same language as the message. You are not Jarvis in this reply; you are him.
@@ -38,7 +39,7 @@ def _load() -> dict:
 
 
 def _save(d: dict) -> None:
-    d["drafts"] = config.trim_finished(d.get("drafts", []), KEEP, lambda x: x.get("status") != "held")
+    d["drafts"] = config.trim_finished(d.get("drafts", []), KEEP, lambda x: x.get("status") != "held")[-HARD_CAP:]
     config.save_text(STATE, json.dumps(d, indent=1))
 
 

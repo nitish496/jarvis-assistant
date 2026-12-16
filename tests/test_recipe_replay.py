@@ -325,3 +325,12 @@ def test_the_skills_list_skips_a_damaged_file(tmp_path, monkeypatch):
     (tmp_path / "skills" / "good.md").write_text("# good: works\n")
     (tmp_path / "recipes" / "bad.md").write_bytes(b"\xff\xfe\x00")
     assert set(skills.all_skills()) == {"good"}
+
+
+def test_a_damaged_recipe_with_saved_actions_keeps_its_slug(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "BUILT_IN", tmp_path / "skills")
+    monkeypatch.setattr(recipes, "DIR", tmp_path / "recipes")
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "skills" / "tea.md").write_bytes(b"\xff\xfe\x00bad")
+    (tmp_path / "skills" / "tea.calls.json").write_text("[]")
+    assert recipes._is_recipe(tmp_path / "skills" / "tea.md")

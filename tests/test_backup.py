@@ -262,3 +262,10 @@ def test_stale_pid_files_are_removed(tmp_path):
     f.write_text("999999")                                   # no such process
     assert not backup._app_alive(tmp_path)
     assert not f.exists()
+
+
+def test_restore_tells_how_many_files_it_removed(data, capsys):
+    out = backup.create()
+    (data / "newer-feature.json").write_text("{}")
+    assert backup.main(["restore", str(out)]) == 0
+    assert "1 files that were not in the backup were removed" in capsys.readouterr().out

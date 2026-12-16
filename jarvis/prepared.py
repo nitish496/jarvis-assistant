@@ -17,6 +17,7 @@ from jarvis.core import hub
 
 FILE = config.DATA_DIR / "prepared.json"
 KEEP = 60
+HARD_CAP = 600                        # even drafts still waiting: the file must not grow for ever
 NO_REPLY = re.compile(r"no-?reply|do-?not-?reply|donotreply|notification|newsletter|mailer-daemon|marketing", re.I)
 NOTE = ("\n\nYou are preparing a draft reply for the user to approve. Write only the body of the reply, in plain English, "
         "as the user would write it: short, polite, specific. {signoff} Do not invent facts, dates, "
@@ -43,7 +44,7 @@ def _load() -> list[dict]:
 
 def _save(items: list[dict]) -> None:
     try:
-        config.save_text(FILE, json.dumps(config.trim_finished(items, KEEP, lambda x: x.get("state") != "awaiting"), indent=1, ensure_ascii=False))
+        config.save_text(FILE, json.dumps(config.trim_finished(items, KEEP, lambda x: x.get("state") != "awaiting")[-HARD_CAP:], indent=1, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001
         print(f"[prepared] could not save: {e!r}")
     _publish()
