@@ -219,11 +219,13 @@ class JarvisApp:
                 # A voice cut-in stops the briefing before his words are even heard, so wait a little for the
                 # command that may follow: a new request means "after this", none means he said stop. A real
                 # Stop (the button, "Jarvis, stop") needs no wait.
-                for _ in range(0 if getattr(hub, "stopped_at", 0) >= started else self.BRIEF_CUT_WAIT):
-                    if hub.busy:
+                # A command he gave since the briefing started counts even if it already finished between checks.
+                deadline = 0 if getattr(hub, "stopped_at", 0) >= started else time.monotonic() + self.BRIEF_CUT_WAIT
+                while time.monotonic() < deadline:
+                    if hub.busy or getattr(hub, "submitted_at", 0) >= started:
                         break
-                    await asyncio.sleep(1)
-                if hub.busy:
+                    await asyncio.sleep(0.1)
+                if hub.busy or getattr(hub, "submitted_at", 0) >= started:
                     continue                        # his command replaced it: give it after that one
                 self._stamp(marker)                 # he said stop: he does not want it now
                 return "done"
