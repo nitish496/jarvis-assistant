@@ -542,6 +542,7 @@ class Brain:
         if not text:
             return
         self.failed = False                           # set when this request ends in an error instead of an answer
+        self._parts, self._said = [], ""               # a request that fails early must not look part-answered
         if not self.quiet and not getattr(self, "host_turn", False):
             registry.new_turn()                       # what this request did, for a recipe to save (BrainHost does it
             #                                           once itself, so a failover to the next server keeps the job)
@@ -964,7 +965,22 @@ def _count_partial(stream, model: str) -> None:
         return
     try:
         from jarvis import usage
-        usage.record(getattr(snap, "model", "") or model, getattr(snap, "usage", None))
+        u = getattr(snap, "usage", None)
+        if u is None:
+            return
+        g = lambda k: int(getattr(u, k, None) or 0)  # noqa: E731
+        # The API fills in output_tokens only on its last event, which a cut stream never gets: estimate the
+        # output from what was written so far (about 4 characters a token), and take the larger of the two.
+        chars = 0
+        for blk in getattr(snap, "content", None) or []:
+            for key in ("text", "thinking"):
+                chars += len(str(getattr(blk, key, "") or ""))
+            if getattr(blk, "type", "") == "tool_use":
+                chars += len(json.dumps(getattr(blk, "input", None) or {}, default=str))
+        usage.record(getattr(snap, "model", "") or model, {
+            "input_tokens": g("input_tokens"), "output_tokens": max(g("output_tokens"), -(-chars // 4)),
+            "cache_read_input_tokens": g("cache_read_input_tokens"),
+            "cache_creation_input_tokens": g("cache_creation_input_tokens")})
     except Exception as e:  # noqa: BLE001 - counting must never break an answer
         print(f"[brain] usage not counted: {e!r}")
 

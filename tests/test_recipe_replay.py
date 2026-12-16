@@ -361,3 +361,28 @@ def test_the_replay_check_runs_off_the_event_loop(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "recorded_actions", lambda: [])
     asyncio.run(recipe_tools.save_recipe("Tea", "make tea", ["boil water"]))
     assert where and where[0] is not threading.main_thread()
+
+
+def test_a_damaged_steps_file_is_not_replayed(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    for bad in ('[{"tool": "open_app", "input": {"name": "Safari"}}, "junk"]',
+                '[{"tool": "open_app", "input": "Safari"}]', '[{"input": {}}]', '{"tool": "x"}'):
+        (tmp_path / "x.calls.json").write_text(bad)
+        assert recipes.calls_for("x") is None, bad
+    (tmp_path / "x.calls.json").write_text('[{"tool": "open_app", "input": {"name": "Safari"}}]')
+    assert recipes.calls_for("x") == [{"tool": "open_app", "input": {"name": "Safari"}}]
+
+
+def test_a_request_that_fails_early_does_not_look_part_answered():
+    from jarvis.brain import Brain
+    b = Brain(speak=lambda s: None)
+    b._said, b._parts = "the last answer", ["the last answer"]
+
+    async def boom(text):
+        raise RuntimeError("failed before any answer")
+    b._fast_path = boom
+    try:
+        asyncio.run(b.handle("good morning", "voice"))
+    except RuntimeError:
+        pass
+    assert b._said == "" and b._parts == []

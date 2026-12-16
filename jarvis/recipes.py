@@ -139,7 +139,13 @@ def save_calls(slug: str, calls: list) -> None:
 def calls_for(slug: str) -> list | None:
     try:
         d = json.loads((DIR / f"{slug}.calls.json").read_text(encoding="utf-8"))
-        return d if isinstance(d, list) and d else None
+        if not isinstance(d, list):
+            return None
+        # A damaged file keeps only well-formed steps; with any step dropped, none are replayed (half a recipe
+        # run blind is worse than letting the model follow the written steps).
+        ok = [c for c in d if isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"]
+              and isinstance(c.get("input", {}), dict)]
+        return ok if ok and len(ok) == len(d) else None
     except Exception:
         return None
 

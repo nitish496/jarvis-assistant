@@ -94,3 +94,11 @@ def test_quotes_and_punctuation_around_what_to_forget_do_not_stop_it(mem):
     assert memory.forget("'he lives in Pune.'") == ["He lives in Pune."]
     assert memory.pin('"sister likes chess"')
     assert memory.forget("“chess!”") == ["His sister likes chess."]
+
+
+def test_pinning_a_small_or_partial_word_pins_nothing(mem):
+    memory.add("He likes the gym.")
+    memory.add("He lives in Pune.")
+    assert memory.pin("he") is False and memory.pin("the") is False and memory.pin("Pun") is False
+    assert memory.pin("Pune") is True
+    assert [n["text"] for n in memory._load() if n.get("pinned")] == ["He lives in Pune."]

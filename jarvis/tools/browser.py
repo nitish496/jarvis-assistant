@@ -31,7 +31,8 @@ INDEX_JS = r"""(function(){
    var r=e.getBoundingClientRect(); if(r.width<2||r.height<2) return;
    var st=getComputedStyle(e); if(st.visibility==='hidden'||st.display==='none') return;
    n++; e.setAttribute('data-jid',String(n));
-   var label=(e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||e.innerText||e.value||e.alt||'').replace(/\s+/g,' ').trim().slice(0,80);
+   var box=e.isContentEditable||e.tagName==='TEXTAREA'||(e.tagName==='INPUT'&&!/^(button|submit|reset|checkbox|radio|image|file|color|range)$/.test(e.type));
+   var label=(e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||(box?e.getAttribute('name'):(e.innerText||e.textContent||e.value))||e.alt||'').replace(/\s+/g,' ').trim().slice(0,80);
    out.push({i:n,tag:e.tagName.toLowerCase(),label:label,kind:(e.isContentEditable||e.tagName==='TEXTAREA'||(e.tagName==='INPUT'&&/text|search|email|url|^$/.test(e.type)))?'box':'control'});
  });
  return JSON.stringify(out.slice(0,250));
@@ -74,8 +75,12 @@ async def browser_page() -> str:
     return f"{data['title']} ({data['url']})\n{data['text']}"
 
 
-LABEL_JS = ("function(e){return (e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||"
-            "e.innerText||e.value||e.alt||'').replace(/\\s+/g,' ').trim().slice(0,80);}")
+# A box's own text changes as it is typed into, so a box is named by its fixed attributes only (otherwise a click
+# by number after typing would read as "the page changed"). INDEX_JS uses the same rule.
+LABEL_JS = ("function(e){var box=e.isContentEditable||e.tagName==='TEXTAREA'||(e.tagName==='INPUT'&&"
+            "!/^(button|submit|reset|checkbox|radio|image|file|color|range)$/.test(e.type));"
+            "return (e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||"
+            "(box?e.getAttribute('name'):(e.innerText||e.textContent||e.value))||e.alt||'').replace(/\\s+/g,' ').trim().slice(0,80);}")
 RISKY_JS = ("/\\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|trash|discard|"
             "submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe)\\b/")
 # Clicks that send, buy, pay or delete must be asked about, like send_mail is (ALWAYS_ASK).

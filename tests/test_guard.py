@@ -215,3 +215,11 @@ def test_a_click_number_that_is_not_a_number_is_asked_about_and_refused():
     assert browser.click_needs_ok({"index": None, "target": "Open"}) is False
     with pytest.raises(ToolError):
         asyncio.run(browser.browser_click(index="two"))
+
+
+def test_boxes_are_named_by_fixed_attributes_in_both_label_rules():
+    """Typing into a box must not change its name, or a click by number after typing reads as a changed page.
+    The list of controls and the check before a click must name a control the same way."""
+    from jarvis.tools import browser
+    rule = "(box?e.getAttribute('name'):(e.innerText||e.textContent||e.value))"
+    assert rule in browser.LABEL_JS and rule in browser.INDEX_JS

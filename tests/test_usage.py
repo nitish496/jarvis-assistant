@@ -152,3 +152,18 @@ def test_a_warning_is_not_given_again_after_a_restart(monkeypatch):
     monkeypatch.setenv("JARVIS_MONTHLY_BUDGET", "100")                           # a new budget starts over
     usage.record("claude-opus-5-5", {"input_tokens": 20_000_000}, now=NOW)       # $88.40: past 80% of $100
     assert len(said) == 2 and "$100.00" in said[1]
+
+
+def test_a_cut_answer_counts_the_words_written_even_before_the_api_reports_them():
+    from jarvis import brain as B
+    snap = NS(model="claude-sonnet-5-5", content=[NS(type="text", text="x" * 4_000_000)],
+              usage=NS(input_tokens=0, output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+    B._count_partial(NS(current_message_snapshot=snap), "claude-sonnet-5-5")
+    assert usage.spent("month") == pytest.approx(10.0)          # about a million output tokens at $10
+
+
+def test_model_names_read_as_versions_in_the_report():
+    assert usage._short("claude-haiku-4-5-20251001") == "Haiku 4.5"
+    assert usage._short("claude-sonnet-4-6") == "Sonnet 4.6"
+    assert usage._short("us.anthropic.claude-opus-5-5") == "Opus 5.5"
+    assert usage._short("claude-opus-5") == "Opus 5"

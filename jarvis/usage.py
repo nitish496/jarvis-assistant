@@ -9,6 +9,7 @@ table is counted in tokens but given no price.
 from __future__ import annotations
 
 import json
+import re
 import os
 import threading
 import time
@@ -166,7 +167,10 @@ def _check_budget(now: float | None = None) -> None:
 
 def _short(model: str) -> str:
     from jarvis.brain import _model_id
-    return _model_id(model).removeprefix("claude-").replace("-", " ").title().replace(" 5 5", " 5.5").replace(" 5 2", " 5.2")
+    m = re.sub(r"-\d{8}$", "", _model_id(model).removeprefix("claude-"))      # drop a date: haiku-4-5-20251001
+    m = re.sub(r"-(\d+)-(\d{1,2})$", r"-\1.\2", m)                         # sonnet-4-6 -> sonnet-4.6
+    m = re.sub(r"^(\d+)-(\d{1,2})-", r"\1.\2-", m)                         # older names: 3-5-sonnet -> 3.5-sonnet
+    return m.replace("-", " ").title()
 
 
 def report(now: float | None = None) -> str:

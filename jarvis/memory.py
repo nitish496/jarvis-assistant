@@ -167,7 +167,8 @@ def pin(text: str) -> bool:
     """Never let this note go and always include it."""
     notes = _load()
     t = _bare(text)
-    hit = next((n for n in notes if t and t in _flat(n["text"])), None)
+    words = re.compile(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])") if t and _tokens(t) else None
+    hit = next((n for n in notes if t and (t == n["id"] or (words and words.search(_flat(n["text"]))))), None)
     if not hit:
         return False
     hit["pinned"] = True
