@@ -93,12 +93,13 @@ async def replay(text: str):
     if not steps:
         return None
     from jarvis.tools import registry
-    outs = []
-    for name, inp in steps:
+    for name, inp in steps:                          # every step first: a refused late step must not leave early ones run
         tool = registry.REGISTRY.get(name)
         if (tool is None or tool.must_ask(inp) or name in registry.ALWAYS_ASK
                 or DATED.search(json.dumps(inp, ensure_ascii=False, default=str))):
             return None                              # changed since it was learned, or dated: let the model handle it
+    outs = []
+    for name, inp in steps:
         ok, out = await registry.execute(name, inp)
         if not ok:
             if not outs:

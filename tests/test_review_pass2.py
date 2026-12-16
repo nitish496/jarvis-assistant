@@ -58,7 +58,9 @@ def test_tab_that_redirected_is_closed_by_its_real_address(tmp_path, monkeypatch
         if "frontmost is true" in script:
             return 0, "Safari"
         if "index of current tab" in script:
-            return 0, "3|3|https://chatgpt.com/c/abc"              # the newest tab: the one just opened
+            return 0, "3|3|https://chatgpt.com/c/abc|7"            # the newest tab: the one just opened
+        if "return URL of tab 3 of window id 7" in script:
+            return 0, "https://chatgpt.com/c/abc"
         return 0, "1"
     monkeypatch.setattr(registry, "sh", sh)
     monkeypatch.setattr(registry, "osa", osa)
@@ -67,8 +69,11 @@ def test_tab_that_redirected_is_closed_by_its_real_address(tmp_path, monkeypatch
         await tabs.open_page("https://chatgpt.com/?q=hello")
         await asyncio.sleep(0.05)
         return await tabs.close_recorded(0.0)
-    assert asyncio.run(go()) == 1
-    assert 'tabURL is "https://chatgpt.com/c/abc"' in scripts[-1]
+    assert asyncio.run(go()) >= 1
+    # Changed in pass 7: the landing address is closed through the tab's identity, never searched by address
+    # (his own tabs can show a landing page too).
+    assert any("close tab 3 of window id 7" in s for s in scripts)
+    assert 'tabURL is "https://chatgpt.com/c/abc"' not in scripts[-1]
     assert 'tabURL is "https://chatgpt.com/?q=hello"' in scripts[-1]
 
 
@@ -137,6 +142,7 @@ def test_no_draft_without_the_mail_text(monkeypatch):
     from jarvis.tools import mail
     spawned = []
     monkeypatch.setattr(hub, "spawn_agent", lambda note, name=None: spawned.append(1))
+    monkeypatch.setattr(prepared, "RETRY_WAIT", 0)          # pass 7: an unreadable mail is tried again
 
     async def text(mid, limit=2500):
         return ""

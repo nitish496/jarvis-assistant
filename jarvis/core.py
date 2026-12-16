@@ -46,7 +46,8 @@ NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "den
             "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "ఆపు", "క్యాన్సిల్", "नहीं", "मत करो", "रहने दो", "कैंसल"}
 _NEGATIVE = {"no", "nope", "not"}
 _NOT_AFTER_OK = {"thanks", "thank", "you", "jarvis"}
-_EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir"}
+_EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir",
+             "i", "i'm", "im", "am", "do", "let's", "lets", "why-not"}     # "yes, I'm sure", "sure, why not"
 
 
 def _tokens_of(phrases: set) -> set:
@@ -69,6 +70,8 @@ def answer_of(text: str) -> Optional[bool]:
     an answer, and must reach the brain."""
     c = answer_word(text)
     for words, value in ((YES_WORDS, True), (NO_WORDS, False)):
+        # "why not" is one phrase after a yes: its "not" is no negative ("sure, why not")
+        said = f" {c} ".replace(" why not ", " why-not ").strip() if value else c
         if c in words:
             return value
         # After a yes: filler, emphasis ("of course", "go for it") and the words of any yes phrase ("సరే పంపు",
@@ -78,7 +81,7 @@ def answer_of(text: str) -> Optional[bool]:
         for x in words:
             # "ok thanks" closes a chat and "ok jarvis" calls him: only a real yes or no may be followed by them
             allowed = filler - _NOT_AFTER_OK if x in ("ok", "okay", "sure") else filler
-            if c.startswith(x + " ") and all(w in allowed for w in c[len(x):].split()):
+            if said.startswith(x + " ") and all(w in allowed for w in said[len(x):].split()):
                 return value
     return None
 

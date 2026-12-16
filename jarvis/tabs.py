@@ -2,9 +2,13 @@
 
 Every page Jarvis opens (search results, a site it types into, a link he asked for) is written down
 with its address and time. Tabs are closed after TAB_TTL minutes, or at once when he says "close the
-tabs". Only tabs showing exactly an address Jarvis recorded are closed (query included); his own tabs on the
-same site are left alone. Pages often move once loaded (a ChatGPT question becomes /c/<id>, Gmail adds #inbox),
-so a few seconds after opening one, the address its tab really shows is recorded too.
+tabs". The rule is: when in doubt, leave the tab open. A tab is closed only when
+- it is the very tab the page opened in (found a few seconds after opening) and it still shows the address Jarvis
+  saw there, or
+- it shows exactly the address Jarvis opened (for a search page: that address, perhaps with "www." or the site's
+  own parameters added after it). Plain site addresses (a home page) are only closed the first way.
+So a page that moves on by itself later (a ChatGPT answer page) may be left open; his own tabs on the same site,
+and a tab he has gone on to use, are never closed.
 """
 from __future__ import annotations
 
@@ -136,7 +140,20 @@ def _prefixes(url: str) -> list[str]:
         return []
     host = p.netloc.lower().removeprefix("www.")
     tail = f"{p.path or '/'}?{p.query}"
-    return sorted({f"{scheme}://{h}{tail}" for scheme in ("http", "https") for h in (host, "www." + host)})
+    # followed by "&" or "#" only: "?q=python" must not match his own "?q=python+tutorial"
+    return sorted({f"{scheme}://{h}{tail}{end}" for scheme in ("http", "https") for h in (host, "www." + host)
+                   for end in ("&", "#")})
+
+
+def _plain(url: str) -> bool:
+    """A site's home page ("https://youtube.com/"): his own tabs show it too, so it is never searched by address."""
+    p = urlparse(url)
+    return p.path in ("", "/") and not p.query
+
+
+def _same_page(a: str, b: str) -> bool:
+    """The same address, ignoring a trailing slash and the part after "#"."""
+    return a.split("#", 1)[0].rstrip("/") == b.split("#", 1)[0].rstrip("/")
 
 
 def _match(url: str) -> list[str]:
@@ -160,7 +177,8 @@ async def close_recorded(older_than: float = 0.0) -> int:
     # First the tabs whose identity is known (closed whatever their address is now), then an address search for
     # every entry: it finds a tab whose identity was not learned or no longer fits, and a second tab of the same page.
     closed = await _close_known(due)
-    keys = sorted({k for x in due for u in (x["url"], x.get("seen") or "") if u for k in _match(u)})
+    # (only the address Jarvis opened: a learned landing page such as Gmail's inbox is shown by his own tabs too)
+    keys = sorted({k for x in due if not _plain(x["url"]) for k in _match(x["url"])})
     starts = sorted({k for x in due for k in _prefixes(x["url"])})
     if not keys:                                   # nothing more to find by address: forget these entries
         _forget(due)
@@ -197,9 +215,9 @@ end tell'''
 
 
 async def _close_known(due: list[dict]) -> int:
-    """Close the tabs whose identity _learn_address found, if each still shows the same host as the page Jarvis
-    opened (a Safari position can shift onto another tab, and he may have used the tab for something else).
-    Returns how many closed."""
+    """Close the tabs whose identity _learn_address found, if each still shows the address Jarvis opened or saw
+    there (a Safari position can shift onto another tab, and he may have gone on to use the tab). Returns how
+    many closed."""
     closed = 0
     running: dict[str, bool] = {}
     found = [(x, t) for x in due for t in _idents(x)]
@@ -212,11 +230,11 @@ async def _close_known(due: list[dict]) -> int:
             running[app] = (await registry.sh(["pgrep", "-x", app], 5))[0] == 0
         if not running[app]:
             continue                               # the browser was quit: the tab is gone
-        page = _host(x.get("seen") or x["url"])
+        pages = [u for u in (x["url"], x.get("seen")) if u]
         if app == "Safari":
             where = f"tab {int(t['tab'])} of window id {int(t['win'])}"
             code, now = await registry.osa(f'tell application "Safari" to return URL of {where}', timeout=10)
-            if code == 0 and now.strip() and _host(now.strip()) == page:
+            if code == 0 and now.strip() and any(_same_page(now.strip(), u) for u in pages):
                 code, _ = await registry.osa(f'tell application "Safari" to close {where}', timeout=10)
                 closed += code == 0                       # Safari fails (code != 0) when there is no such tab
         else:
@@ -230,7 +248,7 @@ tell application "Google Chrome"
     end repeat
     return ""
 end tell''', timeout=10)
-            if code == 0 and now.strip() and _host(now.strip()) == page:
+            if code == 0 and now.strip() and any(_same_page(now.strip(), u) for u in pages):
                 code, out = await registry.osa(f'''
 tell application "Google Chrome"
     repeat with w in windows

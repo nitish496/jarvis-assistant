@@ -77,7 +77,10 @@ def browser(tmp_path, monkeypatch):
     return state
 
 
-def test_tab_whose_address_changed_later_is_closed(browser):
+def test_tab_whose_address_changed_later_is_left_open(browser):
+    """Changed in pass 7. Pass 5 closed a tab by its identity whatever it showed later; pass 7 showed that this
+    also closes a tab he has gone on to use (Jarvis's search tab where he now watches a video). When in doubt the
+    tab stays open: only a tab still showing the address Jarvis saw is closed."""
     from jarvis import tabs
 
     async def go():
@@ -85,9 +88,20 @@ def test_tab_whose_address_changed_later_is_closed(browser):
         await asyncio.sleep(0.05)
         browser["tabs"][-1] = "https://chatgpt.com/c/abc"          # moved after the address was read
         return await tabs.close_recorded(0.0)
+    assert asyncio.run(go()) == 0
+    assert browser["closed"] == []
+    assert "https://mail.google.com/mail/u/0/#inbox" in browser["tabs"]          # his own tab stays
+
+
+def test_tab_still_showing_its_address_is_closed(browser):
+    from jarvis import tabs
+
+    async def go():
+        await tabs.open_page("https://chatgpt.com/?q=hello")
+        await asyncio.sleep(0.05)
+        return await tabs.close_recorded(0.0)
     assert asyncio.run(go()) == 1
-    assert browser["closed"] == ["https://chatgpt.com/c/abc"]
-    assert browser["tabs"] == ["https://mail.google.com/mail/u/0/#inbox"]      # his own tab stays
+    assert browser["closed"] == ["https://chatgpt.com/?q=hello"]
 
 
 def test_tab_in_its_place_on_another_site_is_left_alone(browser):

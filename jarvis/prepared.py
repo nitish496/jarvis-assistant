@@ -18,6 +18,8 @@ from jarvis.core import hub
 FILE = config.DATA_DIR / "prepared.json"
 KEEP = 60
 HARD_CAP = 600                        # even drafts still waiting: the file must not grow for ever
+READ_TRIES = 3                        # Mail may not have the new message downloaded yet: try again before giving up
+RETRY_WAIT = 60                       # seconds between tries
 NO_REPLY = re.compile(r"no-?reply|do-?not-?reply|donotreply|notification|newsletter|mailer-daemon|marketing", re.I)
 NOTE = ("\n\nYou are preparing a draft reply for the user to approve. Write only the body of the reply, in plain English, "
         "as the user would write it: short, polite, specific. {signoff} Do not invent facts, dates, "
@@ -126,9 +128,18 @@ def dismiss(item_id: str) -> bool:
 async def _draft_mail_reply(row: dict) -> None:
     from jarvis import agents, jobs
     from jarvis.tools import mail
-    text = await mail.message_text(row.get("id", ""))
+    text = ""
+    for attempt in range(READ_TRIES):
+        if attempt:
+            await asyncio.sleep(RETRY_WAIT)
+        if jobs.is_stopped():
+            return
+        text = await mail.message_text(row.get("id", ""))
+        if text:
+            break
     if not text:            # the writer has no tools: without the message itself a draft would be guesswork
-        print(f"[prepared] no draft: could not read the mail from {row.get('sender', '')}")
+        hub.activity(f"No draft reply to {row.get('sender', 'a mail')}: I could not read the message in Mail.",
+                     "warn")
         return
     goal = (f"Write the reply to this email.\nFrom: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\n"
             f"Received: {row.get('date', '')}\n\n{text}")

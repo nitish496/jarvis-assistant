@@ -126,7 +126,7 @@ def test_unlearned_search_tab_is_found_by_its_address_prefix(safari):
 def test_plain_site_address_never_matches_by_prefix():
     from jarvis import tabs
     assert tabs._prefixes("https://mail.google.com/mail/") == []         # his own Gmail tabs share that prefix
-    assert "https://www.google.com/search?q=foo" in tabs._prefixes("https://google.com/search?q=foo")
+    assert "https://www.google.com/search?q=foo&" in tabs._prefixes("https://google.com/search?q=foo")
 
 
 # 7. "what do you know about me" returns his notes

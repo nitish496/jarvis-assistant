@@ -668,7 +668,8 @@ class Brain:
             return True
         from jarvis.core import answer_of
         said = answer_of(text)                         # "yes", "yes, go ahead please", "no thanks"
-        if said is not None and n not in _ALL_NO - _NO and _job_just_asked():   # a bare "stop" stays a stop
+        stopping = n in _STOP or n.split(" ", 1)[0] in ("stop", "ఆపు")       # "stop it", "cancel": a stop, not a no
+        if said is not None and not stopping and _job_just_asked():
             from jarvis import jobs
             pending = [(a.get("asked_at", 0), j["id"], a["id"]) for j in jobs.list_jobs(jobs.WAITING)
                        for a in j["approvals"] if a["state"] == "pending"]
@@ -702,7 +703,7 @@ class Brain:
             from jarvis import agents
             count = agents.stop_all()
             await self._reply_short(f"Everything is stopped, sir. I ended {count} job{'s' if count != 1 else ''}. "
-                                    "Background work stays off until you say 'resume everything'.")
+                                    "Background work stays off until you say 'resume everything' or Jarvis restarts.")
             return True
         if re.fullmatch(r"resume (everything|all)|start (everything|all) again", n):
             from jarvis import jobs
@@ -812,8 +813,12 @@ class Brain:
         m = _ADD_TASK.match(text.strip())
         if m:
             raw = m.group(1).strip().rstrip(".")
-            # "add a task to my list: buy milk": the list is not part of the title
-            raw = re.sub(r"^(?:(?:to|on|in) )?(?:my|the) (?:to-?do |task )?list\b\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
+            # "add a task to my list: buy milk": the list is not part of the title. Without the punctuation only
+            # "to/on/in my list" says so; "add a task called the list of books to buy" keeps its title.
+            lst = r"^(?:(?:to|on|in) )?(?:my|the) (?:to-?do |task )?list\b"
+            if re.match(lst + r"\s*[:,\-]", raw, re.I) or (
+                    re.search(r"\btask\s+(?:to|on|in)\s+(?:my|the) (?:to-?do |task )?list\b(?!\s+of\b)", text, re.I)):
+                raw = re.sub(lst + r"\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
             head = re.match(r"^([^:]{1,30}):\s*(.+)$", raw)       # "create a task for tomorrow: call mom"
             if head and tasks.parse_due(head.group(1)):
                 title, due = head.group(2).strip(), tasks.parse_due(head.group(1))
