@@ -133,13 +133,24 @@ def _check_budget(now: float | None = None) -> None:
     if b <= 0:
         return
     month = time.strftime("%Y-%m", time.localtime(now or time.time()))
-    if _warned["month"] != month:
-        _warned.update(month=month, level=0)
+    if _warned["month"] != month or _warned.get("budget") != b:
+        # A warning already given this month is kept in usage.json, so a restart does not give it again;
+        # a new month or a changed budget starts over.
+        w = _load().get("warned") or {}
+        same = isinstance(w, dict) and w.get("month") == month and w.get("budget") == b
+        _warned.update(month=month, budget=b, level=int(w.get("level", 0) or 0) if same else 0)
     s = spent("month", now)
     level = 2 if s >= b else 1 if s >= WARN_AT * b else 0
     if level <= _warned["level"]:
         return
     _warned["level"] = level
+    with _lock:
+        d = _load()
+        d["warned"] = {"month": month, "budget": b, "level": level}
+        try:
+            config.save_text(FILE, json.dumps(d, indent=1))
+        except OSError as e:
+            print(f"[usage] could not save: {e!r}")
     if level == 2:
         line = (f"Sir, this month's Claude spending has reached your budget of ${b:.2f}. Until next month I will "
                 "answer with the smaller, cheaper model. Raise JARVIS_MONTHLY_BUDGET to change that.")

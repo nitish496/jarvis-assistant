@@ -143,10 +143,18 @@ def _flat(text) -> str:
     return " ".join(str(text).lower().split())
 
 
+_EDGES = " \t\n'\"`.,;:!?()[]{}\u2018\u2019\u201c\u201d"
+
+
+def _bare(text) -> str:
+    """_flat, without quotes or punctuation at the ends: "'he lives in Pune.'" is still the note's words."""
+    return _flat(text).strip(_EDGES)
+
+
 def forget(text: str) -> list[str]:
     """Remove every note that contains this text as whole words (or whose id is this id). Returns what went.
     Text that is only small words ("he", "the") forgets nothing: as a plain substring it matched every note."""
-    t = _flat(text)
+    t = _bare(text)
     notes = _load()
     words = re.compile(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])") if t and _tokens(t) else None
     gone = [n for n in notes if t and (t == n["id"] or (words and words.search(_flat(n["text"]))))]
@@ -158,7 +166,7 @@ def forget(text: str) -> list[str]:
 def pin(text: str) -> bool:
     """Never let this note go and always include it."""
     notes = _load()
-    t = _flat(text)
+    t = _bare(text)
     hit = next((n for n in notes if t and t in _flat(n["text"])), None)
     if not hit:
         return False

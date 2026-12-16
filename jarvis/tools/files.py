@@ -58,6 +58,14 @@ def _p(path: str, write: bool = False) -> Path:
     return p
 
 
+def _inside(real: Path, folder: Path) -> bool:
+    try:
+        f = folder.resolve()
+    except Exception:
+        f = folder
+    return real == f or f in real.parents
+
+
 def _view_path(path: str) -> Path:
     """A file to look at (and upload to Gemini to describe): anything in his home folder that _p allows, and also
     files on external drives and in the temporary folders, where attached and dragged-in files often are. Files of
@@ -70,6 +78,17 @@ def _view_path(path: str) -> Path:
         real = p
     if real == HOME or HOME in real.parents:
         _p(path)
+        # Hidden folders and Library hold app logins and keys beyond the known list (a session file, cookies): what
+        # is looked at goes to Gemini, so they are not looked into, except the places files he means to show are
+        # kept (files dropped on the dashboard, Messages attachments, iCloud Drive and other synced drives).
+        parts = real.relative_to(HOME).parts
+        if any(x.startswith(".") for x in parts) or parts[:1] == ("Library",):
+            from jarvis import config
+            open_ok = [Path(config.DATA_DIR) / "uploads", HOME / "Library" / "Messages" / "Attachments",
+                       HOME / "Library" / "Mobile Documents", HOME / "Library" / "CloudStorage"]
+            if not any(_inside(real, d) for d in open_ok):
+                raise ToolError("That is in a hidden or Library folder, where apps keep keys and logins, so I will "
+                                "not look at it. Copy it to your Desktop if you want me to.")
         return real                       # open what was checked: a link swapped in afterwards is not followed
     roots = [Path("/Volumes"), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()]    # his own temp only
     if not any(r in real.parents for r in roots):

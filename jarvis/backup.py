@@ -119,15 +119,17 @@ def _command_line(pid: int) -> str:
         return APP_COMMAND[0]           # cannot tell: be careful and treat it as running
 
 
-def _running() -> bool:
+def _running() -> str:
+    """Why restore must wait: "jarvis" when a Jarvis is running, "port" when only its dashboard port is taken
+    (perhaps by another program), "" when nothing is in the way."""
     if _app_alive():
-        return True
+        return "jarvis"
     s = socket.socket()
     try:
         s.bind((config.HOST, config.PORT))
-        return False
+        return ""
     except OSError:
-        return True
+        return "port"
     finally:
         s.close()
 
@@ -140,7 +142,11 @@ class Restored(tuple):
 def restore(zip_path: Path) -> tuple[int, Path | None]:
     """Put a backup back. Returns (files restored, the backup made of the data that was there before)."""
     zip_path = Path(zip_path).expanduser()
-    if _running():
+    why = _running()
+    if why == "port":
+        raise RuntimeError(f"Port {config.PORT} is in use, so Jarvis may be running. Quit Jarvis (menu bar > Quit); "
+                           "if it is not running, another program is using that port: close it, then restore.")
+    if why:
         raise RuntimeError("Jarvis is running. Quit it first (menu bar > Quit), then restore.")
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
@@ -194,20 +200,29 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
     return out
 
 
+USAGE = ("Usage: python -m jarvis.backup                   back up to the Backups folder\n"
+         "       python -m jarvis.backup --to <folder>       back up into that folder\n"
+         "       python -m jarvis.backup restore <backup.zip>")
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    # Only these forms: anything else (a typo, an unknown option) would otherwise become a folder full of his data.
+    if not (argv == [] or (argv[0] == "restore" and len(argv) == 2) or (argv[0] == "--to" and len(argv) == 2)):
+        print(USAGE)
+        return 2
     try:
-        if argv[:1] == ["restore"]:
-            if len(argv) < 2:
-                print("Usage: python -m jarvis.backup restore <backup.zip>")
-                return 2
+        if argv[0:1] == ["restore"]:
             res = restore(Path(argv[1]))
             n, before = res
             print(f"Restored {n} files." + (f" {res.removed} files that were not in the backup were removed."
                                             if res.removed else "")
                   + (f" What was there before is saved in {before}." if before else ""))
         else:
-            print(f"Backed up to {create(Path(argv[0]) if argv else None)}")
+            print(f"Backed up to {create(Path(argv[1]) if argv else None)}")
         return 0
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as e:
         print(f"Could not do it: {e}")

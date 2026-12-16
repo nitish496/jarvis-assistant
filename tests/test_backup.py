@@ -91,7 +91,7 @@ def test_nothing_to_back_up_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "empty")
     with pytest.raises(ValueError):
         backup.create(tmp_path / "out")
-    assert backup.main([str(tmp_path / "out")]) == 1
+    assert backup.main(["--to", str(tmp_path / "out")]) == 1
 
 
 def test_the_command_line_backs_up_and_restores(data, capsys):
@@ -326,3 +326,27 @@ def test_a_zombie_with_no_command_line_does_not_block_a_restore(tmp_path, monkey
     finally:
         child.kill()
         child.wait()
+
+
+@pytest.mark.parametrize("args", [["--help"], ["-h"], ["restor", "x.zip"], ["somefolder"], ["restore"],
+                                  ["--to"], ["restore", "a.zip", "b"]])
+def test_only_the_known_command_forms_are_accepted(data, tmp_path, monkeypatch, capsys, args):
+    """A typo or --help must never turn into a folder of his data in whatever folder he is in."""
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    assert backup.main(args) in (0, 2)
+    assert "Usage" in capsys.readouterr().out
+    assert list(here.iterdir()) == [] and not (tmp_path / "backups").exists()
+
+
+def test_backing_up_into_a_chosen_folder(data, tmp_path, capsys):
+    assert backup.main(["--to", str(tmp_path / "mine")]) == 0
+    assert list((tmp_path / "mine").glob("*.zip"))
+
+
+def test_a_taken_port_is_named_instead_of_blaming_jarvis(data, monkeypatch):
+    out = backup.create()
+    monkeypatch.setattr(backup, "_running", lambda: "port")
+    with pytest.raises(RuntimeError, match=f"Port {config.PORT} is in use"):
+        backup.restore(out)

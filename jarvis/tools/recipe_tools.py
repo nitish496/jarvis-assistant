@@ -42,7 +42,8 @@ async def save_recipe(name: str, description: str, steps: list[str]) -> str:
     try:
         slug = recipes.save(name, description, steps)
         from jarvis.tools import registry
-        recipes.save_calls(slug, replayable(registry.recorded_actions()))     # the exact actions, for replay
+        import asyncio                       # must_ask can read files or run a check: not on the event loop
+        recipes.save_calls(slug, await asyncio.to_thread(replayable, registry.recorded_actions()))  # exact actions, for replay
     except ValueError:
         from jarvis.tools.registry import ToolError
         raise ToolError("I need the actual steps, in words, to save a recipe.")

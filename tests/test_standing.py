@@ -115,3 +115,15 @@ def test_making_a_standing_job_is_asked_every_time_even_after_many_yeses(tmp_pat
         ok, _ = asyncio.run(registry.execute("add_standing_job", {"goal": f"Check thing {i}", "every_hours": 6}))
         assert ok
     assert asked.count("add_standing_job") == approvals.AFTER + 2
+
+
+def test_a_goal_saved_with_extra_spaces_is_still_removed_by_its_words(monkeypatch, tmp_path):
+    import asyncio
+    from jarvis import standing
+    from jarvis.tools import standing_tools
+    items = [{"id": "ab12", "goal": "Check mail  every\nmorning", "every_hours": 24}]
+    removed = []
+    monkeypatch.setattr(standing, "list_standing", lambda: items)
+    monkeypatch.setattr(standing, "remove", lambda i: removed.append(i) or True)
+    assert "removed" in asyncio.run(standing_tools.remove_standing_job("check mail every morning"))
+    assert removed == ["ab12"]

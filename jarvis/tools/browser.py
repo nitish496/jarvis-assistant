@@ -92,11 +92,19 @@ def risky(label: str) -> bool:
     return bool(RISKY.search((label or "").lower()))
 
 
+def _num(x) -> int:
+    """A control's number as given by the model, or 0 when it is not a whole number."""
+    try:
+        return int(x or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def click_needs_ok(inp: dict) -> bool:
     """Ask before a click whose words look like send/buy/pay/delete. A click by number whose label was never read
     is asked about too, because its words are unknown."""
     if inp.get("index"):
-        label = LAST_CONTROLS.get(int(inp["index"]))
+        label = LAST_CONTROLS.get(_num(inp["index"]))
         return not label or risky(label)            # no name (an icon button) is as unknown as never read
     return risky(inp.get("target", ""))
 
@@ -113,6 +121,9 @@ async def browser_controls() -> str:
 
 async def browser_click(target: str = "", index: int = 0) -> str:
     """Click a control on the front page by its number from browser_controls, or by the words on it."""
+    if index and not _num(index):
+        raise ToolError(f"{index!r} is not a control number. Read the controls again and use a number from the list.")
+    index = _num(index)
     if index:
         # Numbers are given out again whenever the page is read or changes, so check that number N is still the
         # control the user was (or was not) asked about before clicking it.
@@ -177,14 +188,21 @@ async def browser_type(text: str, box: str = "", send: bool = False) -> str:
                       "e.removeAttribute('data-jtyped')});return 'ok';})()")
         return "Typed it into the box. Not sent yet."
     # Synthetic Enter key events are ignored by most pages, so submit the box's own form, or press a send button
-    # right next to the box (never one elsewhere on the page). Keys are the last resort.
+    # right next to the box (never one elsewhere on the page). Keys are the last resort. The search widens one level
+    # at a time, and within a level takes the matching button closest after the box (else closest before it), so a
+    # toolbar's button further up the page is not pressed. "Search" counts only when the box is a search box.
     press = ("(function(){var e=document.querySelector('[data-jtyped]');if(!e)return 'none';"
              "if(e.form&&e.form.requestSubmit){e.form.requestSubmit();return 'form';}"
+             "var srch=e.type==='search'||e.getAttribute('role')==='searchbox'||"
+             "/search/i.test((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('placeholder')||''));"
+             "var re=srch?/\\b(send|submit|search|ask)\\b/:/\\b(send|submit|ask)\\b/;"
              "var b=null,p=e.parentElement;"
              "for(var d=0;p&&d<4&&!b;d++,p=p.parentElement){"
-             "b=Array.from(p.querySelectorAll('button,[role=button],input[type=submit]')).find(function(x){"
-             "var t=((x.getAttribute('aria-label')||'')+' '+(x.innerText||'')+' '+(x.value||'')+' '+(x.title||'')).toLowerCase();"
-             "return /\\b(send|submit|search|ask)\\b/.test(t)&&!x.disabled;})||null;}"
+             "var c=Array.from(p.querySelectorAll('button,[role=button],input[type=submit]')).filter(function(x){"
+             "var t=((x.getAttribute('aria-label')||'')+' '+(x.innerText||x.textContent||'')+' '+(x.value||'')+' '+(x.title||'')).toLowerCase();"
+             "return re.test(t)&&!x.disabled;});"
+             "if(c.length){var a=c.filter(function(x){return e.compareDocumentPosition(x)&Node.DOCUMENT_POSITION_FOLLOWING;});"
+             "b=a.length?a[0]:c[c.length-1];}}"
              "if(b){b.click();return 'button';}"
              "['keydown','keypress','keyup'].forEach(function(t){e.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}))});"
              "return 'keys';})()")
@@ -250,7 +268,7 @@ register(Tool("browser_controls", "List the numbered links, buttons and text box
 register(Tool("browser_click", "Click something on the page in the browser: by its number from browser_controls, or by "
               "its visible words. Clicks that buy, send, pay or delete ask the user first.",
               schema({"target": S, "index": {"type": "integer"}}), "Web", 2, browser_click,
-              lambda i: f"Clicking {i.get('target') or LAST_CONTROLS.get(int(i.get('index') or 0)) or 'on the page'}",
+              lambda i: f"Clicking {i.get('target') or LAST_CONTROLS.get(_num(i.get('index'))) or 'on the page'}",
               ask=click_needs_ok))
 def _type_summary(i: dict) -> str:
     """What the action does, in the words the permission question uses: a send says it sends, and what."""
