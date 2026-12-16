@@ -73,12 +73,21 @@ def _app_alive() -> bool:
         return False
     except PermissionError:
         pass
+    return any(x in _command_line(pid) for x in APP_COMMAND)
+
+
+def _command_line(pid: int) -> str:
+    """The process's full command line. ps cuts it to the screen width when it is not printing to a terminal, so a
+    long Python path can push the word "jarvis" off the end: read /proc where it exists, and ask ps for full width."""
     try:
-        cmd = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
-                             timeout=5).stdout
+        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        pass
+    try:
+        return subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
+                              timeout=5).stdout
     except Exception:
-        return True                     # cannot tell: be careful
-    return any(x in cmd for x in APP_COMMAND)
+        return "jarvis"                 # cannot tell: be careful and treat it as running
 
 
 def _running() -> bool:
