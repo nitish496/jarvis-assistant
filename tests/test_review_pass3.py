@@ -120,15 +120,17 @@ def test_approval_wait_does_not_count_against_the_job():
     def fn(x):
         x["started_at"] = time.time() - 600              # ten minutes ago...
     jobs._update(j["id"], fn)
-    jobs.add_wait(j["id"], 590)                          # ...nearly all of it spent waiting for his OK
+    aid = jobs.request_approval(j["id"], "send_mail", {}, "send")
+    jobs._update(j["id"], lambda x: x["approvals"][0].__setitem__("asked_at", time.time() - 590))
+    jobs.answer_approval(j["id"], aid, True)             # ...nearly all of it spent waiting for his OK
+    jobs.settle_wait(j["id"], aid)
     assert jobs.active_seconds(jobs.get_job(j["id"])) < 60
     jobs.check_step(j["id"])                             # not over the budget
 
     async def forever():
         await asyncio.sleep(30)
         return "never"
-    jobs.add_wait(j["id"], -100)                         # a negative wait is ignored
-    assert jobs.get_job(j["id"])["waited"] == 590
+    assert 589 <= jobs.get_job(j["id"])["waited"] <= 591
     j2 = jobs.create("over time", max_seconds=1)
     jobs._update(j2["id"], lambda x: x.__setitem__("started_at", time.time() - 100))
     with pytest.raises(asyncio.TimeoutError):

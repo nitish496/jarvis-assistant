@@ -265,13 +265,6 @@ def settle_wait(job_id: str, aid: str) -> None:
     _update(job_id, fn)
 
 
-def add_wait(job_id: str, seconds: float) -> None:
-    """Time the job spent waiting for an approval: added to its budget."""
-    def fn(j):
-        j["waited"] = j.get("waited", 0.0) + max(0.0, seconds)
-    _update(job_id, fn)
-
-
 def set_live(job_id: str, text: str) -> None:
     """What the job is saying right now (its latest thinking). Not logged: it changes as the job writes."""
     def fn(j):

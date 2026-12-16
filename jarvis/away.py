@@ -118,10 +118,18 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         return 0
     rows = await gather() if rows is None else rows
     have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
+    if d.get("key_version") != 2:
+        # Once, after mail keys gained the message id: the mails handled under the old key are marked handled
+        # under the new one. Later mails with the same sender and subject are new messages and are drafted.
+        moved = [key(r) for r in rows if r.get("id") and old_key(r) in have]
+        d["seen"] = (d.get("seen", []) + moved)[-SEEN_CAP:]
+        d["key_version"] = 2
+        _save(d)
+        have |= set(moved)
     new = []
     for row in rows:
         k = key(row)
-        if k in have or old_key(row) in have:     # handled already (perhaps under the older key)
+        if k in have:
             continue
         draft = await write_draft(row)
         new.append({**row, "key": k, "draft": draft, "at": time.time(), "status": "held"})

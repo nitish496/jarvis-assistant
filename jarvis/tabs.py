@@ -20,7 +20,7 @@ from jarvis.tools.registry import Tool, ToolError, aq, register, schema
 FILE = config.DATA_DIR / "tabs.json"
 TAB_TTL = 20 * 60          # seconds a tab Jarvis opened may stay
 SWEEP_EVERY = 120
-LOAD_WAIT = 8              # seconds a page gets to load (and redirect) before its real address is read
+LOAD_WAIT = 3              # seconds before the new tab is looked up (it exists at once; its address may still move)
 BROWSERS = ("Safari", "Google Chrome")
 
 
@@ -49,6 +49,15 @@ async def open_page(url: str) -> None:
     if code != 0:
         raise ToolError(f"Could not open the browser: {out}")
     record(url)
+    track(url)
+
+
+def track(url: str) -> None:
+    """Look up, in the background, the tab a page just opened in (see _learn_address). Call after record()."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
     from jarvis.core import keep
     keep(asyncio.ensure_future(_learn_address(url)))
 
@@ -66,9 +75,10 @@ def _same_site(a: str, b: str) -> bool:
 
 
 async def _learn_address(url: str) -> None:
-    """Once the page has loaded, record the address its tab shows. Only the browser in front is read (the one the
-    page opened in), and only when its current tab is the newest one in the window: the tab that was just opened,
-    not one of his own that happens to be in front."""
+    """Find the tab the page opened in and remember it: which tab it is (Safari: window id and position; Chrome:
+    the tab's id), so it can be closed later whatever its address has become, and the address it shows now.
+    Only the browser in front is read (the one the page opened in), and only when its current tab is the newest
+    one in the window: the tab that was just opened, not one of his own that happens to be in front."""
     await asyncio.sleep(LOAD_WAIT)
     code, app = await registry.osa('tell application "System Events" to get name of first application process '
                                    'whose frontmost is true', timeout=5)
@@ -77,21 +87,27 @@ async def _learn_address(url: str) -> None:
         return
     if app == "Safari":
         ask = ('tell application "Safari" to tell front window to return (index of current tab as string) & "|" & '
-               '((count of tabs) as string) & "|" & (URL of current tab)')
+               '((count of tabs) as string) & "|" & (URL of current tab) & "|" & (id as string)')
     else:
         ask = ('tell application "Google Chrome" to tell front window to return (active tab index as string) & "|" & '
-               '((count of tabs) as string) & "|" & (URL of active tab)')
+               '((count of tabs) as string) & "|" & (URL of active tab) & "|" & (id of active tab as string)')
     code, out = await registry.osa(ask, timeout=10)
-    parts = out.strip().split("|", 2) if code == 0 else []
-    if len(parts) != 3 or parts[0] != parts[1]:
+    parts = out.strip().split("|") if code == 0 else []
+    if len(parts) < 3 or parts[0] != parts[1]:
         return                                    # he is on an older tab of his own: nothing to learn
-    shown = parts[2].strip()
-    if shown and shown != url and _same_site(shown, url):
-        items = _load()                           # read now: the list may have changed while this waited
-        for x in items:
-            if x.get("url") == url:
+    ident = parts[-1].strip() if len(parts) >= 4 else ""
+    shown = "|".join(parts[2:-1] if len(parts) >= 4 else parts[2:]).strip()
+    if shown and not _same_site(shown, url):
+        return                                    # another site in that tab: not the page Jarvis opened
+    items = _load()                               # read now: the list may have changed while this waited
+    for x in items:
+        if x.get("url") == url:
+            if shown and shown != url:
                 x["seen"] = shown
-        _save(items)
+            if ident.isdigit():
+                x["app"] = app
+                x.update({"win": int(ident), "tab": int(parts[0])} if app == "Safari" else {"tabid": int(ident)})
+    _save(items)
 
 
 def _match(url: str) -> list[str]:
@@ -112,11 +128,11 @@ async def close_recorded(older_than: float = 0.0) -> int:
     due = [x for x in items if now - x.get("at", 0) >= older_than]
     if not due:
         return 0
-    keys = sorted({k for x in due for u in (x["url"], x.get("seen") or "") if u for k in _match(u)})
-    if not keys:                                   # nothing that can name a tab: just forget these entries
+    closed, rest = await _close_known(due)        # tabs whose identity is known: closed whatever their address is now
+    keys = sorted({k for x in rest for u in (x["url"], x.get("seen") or "") if u for k in _match(u)})
+    if not keys:                                   # nothing more to find by address: forget these entries
         _forget(due)
-        return 0
-    closed = 0
+        return closed
     for app in BROWSERS:
         code, _ = await registry.sh(["pgrep", "-x", app], 5)
         if code != 0:
@@ -146,6 +162,55 @@ end tell'''
             closed += int(out.strip())
     _forget(due)
     return closed
+
+
+async def _close_known(due: list[dict]) -> tuple[int, list[dict]]:
+    """Close the tabs whose identity _learn_address found, if each still shows the same site (he may have used
+    that tab for something else). Returns (how many closed, the entries left to find by address)."""
+    closed, rest = 0, []
+    running: dict[str, bool] = {}
+    # Safari tabs are found by position: close the later ones first so the earlier positions stay right.
+    for x in sorted(due, key=lambda x: -int(x.get("tab", 0))):
+        app = x.get("app")
+        if app not in BROWSERS or not ("win" in x or "tabid" in x):
+            rest.append(x)
+            continue
+        if app not in running:
+            running[app] = (await registry.sh(["pgrep", "-x", app], 5))[0] == 0
+        if not running[app]:
+            continue                               # the browser was quit: the tab is gone
+        if app == "Safari":
+            where = f"tab {int(x['tab'])} of window id {int(x['win'])}"
+            code, now = await registry.osa(f'tell application "Safari" to return URL of {where}', timeout=10)
+            if code == 0 and now.strip() and _same_site(now.strip(), x.get("seen") or x["url"]):
+                code, _ = await registry.osa(f'tell application "Safari" to close {where}', timeout=10)
+                closed += code == 0
+        else:
+            tid = int(x["tabid"])
+            code, now = await registry.osa(f'''
+tell application "Google Chrome"
+    repeat with w in windows
+        repeat with t in tabs of w
+            if id of t is {tid} then return URL of t
+        end repeat
+    end repeat
+    return ""
+end tell''', timeout=10)
+            if code == 0 and now.strip() and _same_site(now.strip(), x.get("seen") or x["url"]):
+                code, _ = await registry.osa(f'''
+tell application "Google Chrome"
+    repeat with w in windows
+        repeat with t in tabs of w
+            if id of t is {tid} then
+                close t
+                return "1"
+            end if
+        end repeat
+    end repeat
+    return "0"
+end tell''', timeout=10)
+                closed += code == 0
+    return closed, rest
 
 
 def _forget(done: list[dict]) -> None:

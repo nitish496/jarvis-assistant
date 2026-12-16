@@ -396,6 +396,10 @@ def _has_tool_blocks(history: list) -> bool:
     return False
 
 
+_JOB_ALLOWED = "Allowed, sir."
+_JOB_REFUSED = "Refused, sir. The job will go around that step."
+
+
 def _job_just_asked() -> bool:
     """A bare yes/no is a job's approval only when the job's question is the last one asked: since Jarvis asked it,
     he has not said anything and Jarvis has asked nothing else. Announcements in between (new mail, a reminder)
@@ -405,8 +409,16 @@ def _job_just_asked() -> bool:
     events = list(hub.transcript)
     if events and events[-1].get("role") == "user" and answer_of(str(events[-1].get("text", ""))) is not None:
         events.pop()                                 # his own "yes", added by hub.submit just before this runs
+    skip_answer = False
     for ev in reversed(events):
         text = str(ev.get("text", ""))
+        if ev.get("role") == "jarvis" and text in (_JOB_ALLOWED, _JOB_REFUSED):
+            skip_answer = True                       # an earlier job question, already answered: look past it
+            continue
+        if skip_answer and ev.get("role") == "user" and answer_of(text) is not None:
+            skip_answer = False
+            continue
+        skip_answer = False
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
             return True
         if ev.get("role") != "jarvis" or text.rstrip().endswith("?") or "approv" in text.lower():
@@ -661,7 +673,7 @@ class Brain:
             if pending:
                 _, jid, aid = max(pending)             # the question asked last: the one he just heard
                 jobs.answer_approval(jid, aid, said)
-                await self._reply_short("Allowed, sir." if said else "Refused, sir. The job will go around that step.")
+                await self._reply_short(_JOB_ALLOWED if said else _JOB_REFUSED)
                 return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
                         r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
@@ -799,7 +811,7 @@ class Brain:
         if m:
             raw = m.group(1).strip().rstrip(".")
             # "add a task to my list: buy milk": the list is not part of the title
-            raw = re.sub(r"^(?:(?:to|on|in) )?(?:my|the) (?:to-?do |task )?list\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
+            raw = re.sub(r"^(?:(?:to|on|in) )?(?:my|the) (?:to-?do |task )?list\b\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
             head = re.match(r"^([^:]{1,30}):\s*(.+)$", raw)       # "create a task for tomorrow: call mom"
             if head and tasks.parse_due(head.group(1)):
                 title, due = head.group(2).strip(), tasks.parse_due(head.group(1))

@@ -34,6 +34,14 @@ _focus = ""               # what he is talking about right now (set by the brain
 
 # ---------------------------------------------------------------- storage
 
+_ASKING = {"my", "me", "mine", "what", "about", "do", "you", "know", "remember"}   # words of the question itself
+
+
+def _stem(w: str) -> str:
+    """One form for a word and its plural: "exams" and "exam" match."""
+    return w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+
+
 def _tokens(text: str) -> set[str]:
     from jarvis import textnorm
     return {w for w in textnorm.words(text) if w not in _STOP and len(w) > 1}
@@ -194,12 +202,15 @@ def context(query: str = "", limit: int = CONTEXT_LIMIT, require_match: bool = F
     with the query (a lookup must not answer with unrelated notes)."""
     notes = _load()
     q = _tokens(query or _focus)
-    if require_match and not q:
-        return []                                   # nothing to match on: no note can be an answer
+    if require_match:
+        q = {_stem(w) for w in q - _ASKING}
+        if not q:
+            return []                               # nothing to match on: no note can be an answer
     scored = []
     for n in notes:
-        overlap = len(q & _tokens(n["text"])) if q else 0
-        if require_match and q and not overlap:
+        words = {_stem(w) for w in _tokens(n["text"])} if require_match else _tokens(n["text"])
+        overlap = len(q & words) if q else 0
+        if require_match and not overlap:
             continue
         scored.append((_rank(n) + overlap * 8, n))
     scored.sort(key=lambda x: x[0], reverse=True)

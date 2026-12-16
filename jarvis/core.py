@@ -45,6 +45,7 @@ NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "den
             "no don't", "never mind", "nevermind", "stop",
             "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "ఆపు", "క్యాన్సిల్", "नहीं", "मत करो", "रहने दो", "कैंसल"}
 _NEGATIVE = {"no", "nope", "not"}
+_THANKS = {"thanks", "thank", "you"}
 # Words that may follow a yes or no without making it a new request: "yes, go ahead please", "no thanks, not now".
 ANSWER_FILLER = {"please", "thanks", "thank", "you", "sir", "jarvis", "go", "ahead", "do", "it", "send", "now", "not",
                  "right", "away", "that", "sure", "ok", "okay", "yes", "yeah", "no", "nope", "allow", "confirm"}
@@ -53,7 +54,8 @@ ANSWER_FILLER = {"please", "thanks", "thank", "you", "sir", "jarvis", "go", "ahe
 def answer_word(text: str) -> str:
     """A reply as the yes/no lists spell it: lower case, no punctuation, single spaces."""
     from . import textnorm
-    return textnorm.clean(text, "'")
+    text = text.replace("\u2019", "'").replace("\u2018", "'").replace("\u200d", "").replace("\u200c", "")
+    return textnorm.clean(text, "'")                # speech often types "don’t" with a curly apostrophe
 
 
 def answer_of(text: str) -> Optional[bool]:
@@ -66,7 +68,9 @@ def answer_of(text: str) -> Optional[bool]:
             return value
         filler = ANSWER_FILLER if not value else ANSWER_FILLER - _NEGATIVE   # "ok, no thanks" is not a yes
         for x in words:
-            if c.startswith(x + " ") and all(w in filler for w in c[len(x):].split()):
+            # "ok thanks" closes a chat, it does not approve anything: thanks only follow a real yes or no
+            allowed = filler - _THANKS if x in ("ok", "okay", "sure") else filler
+            if c.startswith(x + " ") and all(w in allowed for w in c[len(x):].split()):
                 return value
     return None
 

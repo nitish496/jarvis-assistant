@@ -83,7 +83,7 @@ STOP_SET = {"stop", "wait", "cancel", "quiet", "enough", "be quiet", "shut up", 
             "रुको", "रुकिए", "बस", "चुप", "बंद करो", "रुक जाओ", "रुको रुको"}
 STOP_FILLER = {"please", "now", "it", "jarvis", "talking", "that", "thats", "that's", "is", "up", "ok",
                "okay", "thanks", "thank", "you", "for", "a", "second", "moment", "just"}
-from jarvis.core import NO_WORDS as NO, YES_WORDS as YES   # one list for voice, typing and the phone
+from jarvis.core import NO_WORDS as NO, YES_WORDS as YES  # noqa: F401 - the shared lists, also under the voice names
 
 
 END_CONVO = re.compile(r"^(?:ok(?:ay)?[ ,.]*)?(?:thanks?(?: you| a lot)?|thank you|that'?s all|that is all|never ?mind|"
@@ -151,13 +151,6 @@ def is_stop(text: str) -> bool:
     real request for the brain and is NOT a stop phrase."""
     w = [x for x in _words(text) if x not in STOP_FILLER or x in STOP_SET]
     return bool(w) and " ".join(w) in STOP_SET
-
-
-def _answer(text: str, words: set) -> bool:
-    """Does this reply answer yes (words=YES) or no (words=NO)? The same rule as typing (core.answer_of): "stop
-    everything" or "ok open safari" are requests, not answers."""
-    from jarvis.core import answer_of
-    return answer_of(text) is (words is YES)
 
 
 def frames_from_audio(a: np.ndarray, lead_silence: float = 1.0, tail_silence: float = 1.2):

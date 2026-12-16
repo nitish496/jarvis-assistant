@@ -168,7 +168,8 @@ def stop_all() -> int:
     return count
 
 
-STOPPED_LINE = ("Background jobs are stopped too, sir, and stay stopped until you say 'resume everything'.")
+STOPPED_LINE = ("Background jobs are stopped too, sir, and stay stopped until you say 'resume everything' "
+                "or choose Resume Background Work in the menu.")
 
 
 def stop_all_and_say() -> int:
