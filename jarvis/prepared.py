@@ -43,7 +43,7 @@ def _load() -> list[dict]:
 
 def _save(items: list[dict]) -> None:
     try:
-        config.save_text(FILE, json.dumps(items[-KEEP:], indent=1, ensure_ascii=False))
+        config.save_text(FILE, json.dumps(config.trim_finished(items, KEEP, lambda x: x.get("state") != "awaiting"), indent=1, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001
         print(f"[prepared] could not save: {e!r}")
     _publish()

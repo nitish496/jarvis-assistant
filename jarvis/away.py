@@ -38,7 +38,7 @@ def _load() -> dict:
 
 
 def _save(d: dict) -> None:
-    d["drafts"] = d.get("drafts", [])[-KEEP:]
+    d["drafts"] = config.trim_finished(d.get("drafts", []), KEEP, lambda x: x.get("status") != "held")
     config.save_text(STATE, json.dumps(d, indent=1))
 
 
@@ -101,16 +101,22 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         return 0
     rows = await gather() if rows is None else rows
     have = {x["key"] for x in d.get("drafts", [])}
-    added = 0
+    new = []
     for row in rows:
         k = key(row)
         if k in have:
             continue
         draft = await write_draft(row)
-        d.setdefault("drafts", []).append({**row, "key": k, "draft": draft, "at": time.time(), "status": "held"})
+        new.append({**row, "key": k, "draft": draft, "at": time.time(), "status": "held"})
         have.add(k)
-        added += 1
+    # Drafting takes a while; a reply may have been sent meanwhile. Add to the file as it is now, so a sent reply
+    # is not saved back as held (and sent twice).
+    d = _load()
+    have = {x.get("key") for x in d.get("drafts", [])}
+    new = [x for x in new if x["key"] not in have]
+    added = len(new)
     if added:
+        d.setdefault("drafts", []).extend(new)
         _save(d)
         (hub or _hub).activity(f"Away: {added} new message{'s' if added != 1 else ''}, reply drafted and held", "info")
     return added

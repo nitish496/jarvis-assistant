@@ -89,7 +89,18 @@ async def _get(url: str, timeout: float = 12.0, headers: dict | None = None, pub
     """Fetch a page's text. public_only: for addresses that come from the model or a page (read_webpage): every
     hop, redirects included, must be a public internet address."""
     import aiohttp
-    connector = aiohttp.TCPConnector(resolver=_PublicResolver()) if public_only else None
+    resolver = _PublicResolver() if public_only else None
+    try:
+        return await _fetch(url, timeout, headers, resolver)
+    finally:
+        if resolver is not None:                 # the session does not close a resolver it was given
+            await resolver.close()
+
+
+async def _fetch(url: str, timeout: float, headers: dict | None, resolver) -> str:
+    import aiohttp
+    public_only = resolver is not None
+    connector = aiohttp.TCPConnector(resolver=resolver) if public_only else None
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), headers=headers or UA,
                                      connector=connector) as s:
         for _ in range(_MAX_REDIRECTS + 1):

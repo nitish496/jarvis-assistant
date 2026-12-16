@@ -17,7 +17,10 @@ def all_skills() -> dict[str, tuple[str, str]]:
     for f in files:
         if f.stem in out:
             continue
-        text = f.read_text()
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue                    # a damaged file must not hide every other skill
         first = text.splitlines()[0] if text else ""
         desc = first.lstrip("# ").split(":", 1)[-1].strip() if ":" in first else first.lstrip("# ").strip()
         out[f.stem] = (desc, text)

@@ -297,3 +297,30 @@ def test_a_step_with_a_date_is_never_replayed_blind():
     assert replayable(plain) == plain
     assert replayable([("add_reminder", {"text": "call mom", "due": "2026-12-16 09:00"})]) == []
     assert replayable([("add_reminder", {"text": "call mom", "due": "16/12/2026"})]) == []
+
+
+def test_a_damaged_recipe_file_does_not_stop_jarvis(tmp_path, monkeypatch):
+    """Bytes that are not text (a half-written file, another program's file) are skipped, not a crash."""
+    old, new = tmp_path / "skills", tmp_path / "recipes"
+    old.mkdir()
+    new.mkdir()
+    monkeypatch.setattr(recipes, "BUILT_IN", old)
+    monkeypatch.setattr(recipes, "DIR", new)
+    (old / "junk.md").write_bytes(b"\xff\xfe\x00bad")
+    (new / "broken.md").write_bytes(b"\xff\xfe\x00bad")
+    (new / "broken.calls.json").write_text("[]")
+    assert recipes.move_old() == 0
+    assert (old / "junk.md").exists()
+    assert recipes.find_by_name("tea time") is None
+    assert recipes._name_of("broken") == ""          # taken: a new recipe must not overwrite it
+
+
+def test_the_skills_list_skips_a_damaged_file(tmp_path, monkeypatch):
+    from jarvis import skills
+    monkeypatch.setattr(skills, "DIR", tmp_path / "skills")
+    monkeypatch.setattr(recipes, "DIR", tmp_path / "recipes")
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "recipes").mkdir()
+    (tmp_path / "skills" / "good.md").write_text("# good: works\n")
+    (tmp_path / "recipes" / "bad.md").write_bytes(b"\xff\xfe\x00")
+    assert set(skills.all_skills()) == {"good"}

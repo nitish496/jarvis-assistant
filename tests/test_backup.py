@@ -3,6 +3,7 @@ import json
 import os
 import stat
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +45,15 @@ def test_restore_puts_it_back_and_keeps_a_copy_of_what_was_there(data):
     assert before and "notes\": []" in zipfile.ZipFile(before).read("memory.json").decode()
 
 
+def test_restore_gives_back_the_data_as_it_was_not_mixed_with_newer_files(data):
+    out = backup.create()
+    (data / "recipes" / "coffee.md").write_text("# coffee: added after the backup\n")
+    n, before = backup.restore(out)
+    assert not (data / "recipes" / "coffee.md").exists()
+    assert "recipes/coffee.md" in zipfile.ZipFile(before).namelist()      # kept in the safety copy
+    assert (data / "window.pid").exists() and (data / "uploads" / "photo.png").exists()   # never touched
+
+
 def test_restore_refuses_while_jarvis_runs(data, monkeypatch):
     out = backup.create()
     monkeypatch.setattr(backup, "_running", lambda: True)
@@ -78,3 +88,27 @@ def test_the_command_line_backs_up_and_restores(data, capsys):
     assert backup.main([]) == 0
     path = capsys.readouterr().out.split("Backed up to ")[1].strip()
     assert backup.main(["restore", path]) == 0 and "Restored" in capsys.readouterr().out
+
+
+def test_restore_sees_jarvis_running_on_another_port(data, monkeypatch):
+    """`--port 9999` leaves the default port free; the pid file still tells restore Jarvis is up."""
+    import subprocess as sp
+    import sys
+    child = sp.Popen([sys.executable, "-c", "import time, sys; sys.argv[0]='jarvis'; time.sleep(30)", "jarvis.app"])
+    try:
+        (Path(config.DATA_DIR) / "app.pid").write_text(str(child.pid))
+        assert backup._app_alive()
+        monkeypatch.undo()                       # the real _running, not the fixture's stub
+        monkeypatch.setattr(config, "DATA_DIR", data)
+        assert backup._running()
+    finally:
+        child.kill()
+        child.wait()
+    assert not backup._app_alive()               # a dead pid is not Jarvis
+
+
+def test_the_app_marks_itself_running_and_clears_it(tmp_path):
+    from jarvis import app
+    f = tmp_path / "app.pid"
+    app._mark_running(f)
+    assert f.read_text() == str(os.getpid())

@@ -52,6 +52,9 @@ def _packages(mac: bool) -> list[tuple[str, str, str]]:
 def _env_file() -> tuple[str, str, str]:
     env = config.ROOT / ".env"
     if not env.exists():
+        if any(config.keys(p) for p in ("claude", "gemini", *config.OPENAI_PROVIDERS)):
+            return NOTE, "No .env settings file (keys come from the environment)", \
+                "Fine as it is; run scripts/install.sh if you want the settings kept in .env."
         return FIX, "No .env settings file", "Run scripts/install.sh (it asks for your key and writes .env)."
     mode = stat.S_IMODE(env.stat().st_mode)
     if mode & 0o077:

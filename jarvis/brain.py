@@ -476,9 +476,12 @@ class Brain:
         t = _norm(text)
         if not t or len(t.split()) > 8:
             return False
-        # Whole words, and word starts for the job words, so "reminder", "rewrite", "summarize" and "coding" count too.
-        if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or \
-                re.search(r"\b(remind|write|explain|plan|research|compar|summar|translat|code|coding|fix|build|brief|morning)", t):
+        # Whole words, with their usual endings, so "reminder", "rewrite", "summarize" and "coding" count too,
+        # but "planet", "fixture" and "briefly" do not.
+        if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or re.search(
+                r"\b(remind(er|ers|ed|ing)?|(re)?(write|writes|writing|wrote|written)|explain(s|ed|ing)?"
+                r"|plan(s|ned|ning)?|research(es|ed|ing)?|compar(e|es|ed|ing|ison)|summar(y|ies|i[sz](e|es|ed|ing))"
+                r"|translat(e|es|ed|ing|ion)|code|coding|fix(es|ed|ing)?|build(s|ing)?|brief(ing|s)?|morning)\b", t):
             return False
         return True
 
@@ -1136,16 +1139,17 @@ class BrainHost:
         except RuntimeError:
             pass
 
-    def switch(self, mode: str, persist: bool = True) -> tuple[str, str, str]:
+    def switch(self, mode: str, persist: bool = True, ready: tuple[bool, str] | None = None) -> tuple[str, str, str]:
         """Returns (mode now in use, model label, one spoken line). persist=False: a temporary switch (no internet)
-        that is not remembered for the next start."""
+        that is not remembered for the next start. ready: the local model's readiness, already checked off the
+        event loop by the caller (the check is a blocking call to Ollama)."""
         from jarvis import settings
         mode = "local" if mode == "local" else "cloud"
         if mode == self.mode:
             return self.mode, self.label(), f"Already on the {mode} model."
         if mode == "local":
             from .ollama_brain import ollama_ready
-            ok, why = ollama_ready(start=persist)      # a temporary switch (no internet) never starts Ollama
+            ok, why = ready if ready is not None else ollama_ready(start=persist)   # a temporary switch never starts Ollama
             if not ok:
                 return self.mode, self.label(), why
         self.mode = mode

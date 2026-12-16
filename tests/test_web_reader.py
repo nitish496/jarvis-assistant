@@ -106,3 +106,40 @@ def test_a_redirect_to_the_home_network_is_refused(monkeypatch):
             await runner.cleanup()
     asyncio.run(go())
     assert checked[-1] == "http://192.168.1.1/admin"
+
+
+def test_the_address_checker_is_closed_after_each_page(monkeypatch):
+    """The session does not close a resolver it was handed; one left open per page read would pile up."""
+    closed = []
+
+    class Counting:
+        def __init__(self):
+            from aiohttp.resolver import ThreadedResolver
+            self._inner = ThreadedResolver()
+
+        async def resolve(self, host, port=0, family=0):
+            return await self._inner.resolve(host, port, family)
+
+        async def close(self):
+            closed.append(1)
+            await self._inner.close()
+    monkeypatch.setattr(W, "_PublicResolver", Counting)
+    monkeypatch.setattr(W, "_check_public_url", lambda u: u)
+
+    async def go():
+        app = web.Application()
+
+        async def page(request):
+            return web.Response(text="<p>hello</p>", content_type="text/html")
+        app.router.add_get("/", page)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            assert "hello" in await W._get(f"http://127.0.0.1:{port}/", public_only=True)
+        finally:
+            await runner.cleanup()
+    asyncio.run(go())
+    assert closed == [1]

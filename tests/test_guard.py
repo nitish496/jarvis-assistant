@@ -113,8 +113,22 @@ def test_view_file_has_the_same_limits_before_uploading_anything():
     with pytest.raises(ToolError, match="home folder"):
         asyncio.run(screen.view_file("/etc/secret.pdf"))
     with pytest.raises(ToolError, match="secrets"):
+        asyncio.run(screen.view_file("/Volumes/USB/server.pem"))
+    with pytest.raises(ToolError, match="secrets"):
         asyncio.run(screen.view_file("~/.ssh/key.png"))
 
 
 def test_keynote_files_are_not_mistaken_for_keys():
     assert files._p("~/Documents/Talk.key").name == "Talk.key"
+
+
+def test_view_file_still_takes_files_from_external_drives_and_attachments(tmp_path, monkeypatch):
+    """A photo dragged in from a camera card or an attached file in the temporary folder can still be viewed."""
+    from jarvis.tools import screen
+    img = tmp_path / "IMG_0001.jpg"
+    img.write_bytes(b"\xff\xd8")
+    assert files._view_path(str(img)) == img                      # pytest's tmp_path is in the temporary folder
+    assert files._view_path("/Volumes/Camera/IMG_0001.jpg").name == "IMG_0001.jpg"
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(ToolError, match="Gemini key"):            # got past the path check
+        asyncio.run(screen.view_file(str(img)))

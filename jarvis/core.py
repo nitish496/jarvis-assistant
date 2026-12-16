@@ -188,7 +188,11 @@ class Hub:
         if self._command_handler is None:
             return None
         old = self._current
-        self.interrupt(announce=False)
+        if show or self.busy:
+            # A request of his own cuts in on everything. One Jarvis makes himself (show=False) with nothing running
+            # leaves alone what is not a request: speech already playing (a reminder) and questions waiting for
+            # his answer (a standing job's), which interrupt() would cut off and count as refused.
+            self.interrupt(announce=False)
         self.stop_event.clear()
         if show:
             self.say("user", text, source)
@@ -204,6 +208,9 @@ class Hub:
                     me.cut = True                          # stopped or replaced: for a caller waiting on how it ended
             except Exception as e:
                 self.activity(f"Error: {e}", "error")
+                me = asyncio.current_task()
+                if me is not None:
+                    me.error = e                           # failed: for a caller waiting on how it ended
             finally:
                 if self._current is asyncio.current_task():
                     self._current = None
@@ -216,6 +223,12 @@ class Hub:
     def submit_threadsafe(self, text: str, source: str = "voice") -> None:
         if self.loop:
             self.loop.call_soon_threadsafe(self.submit, text, source)
+
+    @property
+    def quiet(self) -> bool:
+        """Nothing going on that a request Jarvis makes himself should wait for: no request running, nothing being
+        said, no question waiting for his answer."""
+        return not self.busy and self.state == "idle" and not self._pending
 
     @property
     def busy(self) -> bool:

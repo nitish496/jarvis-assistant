@@ -20,6 +20,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: The tag must match VERSION
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)"
+          if [ "${GITHUB_REF_NAME}" != "v$V" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match VERSION ($V). Put the number in VERSION, commit, tag that commit."
+            exit 1
+          fi
       - run: pip install -r requirements-ci.txt
       - run: python -m pytest -q -p no:cacheprovider tests
       - name: Build the archive
@@ -30,4 +37,4 @@ jobs:
         run: |
           V="$(cat VERSION)"
           gh release create "v$V" dist/jarvis-$V.tar.gz dist/jarvis-$V.tar.gz.sha256 \
-            --draft --title "Jarvis $V" --notes-file dist/release-notes.md
+            --verify-tag --draft --title "Jarvis $V" --notes-file dist/release-notes.md

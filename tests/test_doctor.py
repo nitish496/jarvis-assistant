@@ -79,3 +79,8 @@ def test_a_rejected_key_is_reported_online(home, monkeypatch):
     monkeypatch.setattr(anthropic, "Anthropic", Client)
     s, fix = _status(doctor.run(mac=False, online=True), "Anthropic rejected")
     assert s == doctor.FIX and "console" in fix
+
+
+def test_keys_from_the_environment_need_no_env_file(home, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert _status(doctor.run(mac=False), ".env")[0] == doctor.NOTE

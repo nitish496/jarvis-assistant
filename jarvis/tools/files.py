@@ -58,6 +58,28 @@ def _p(path: str, write: bool = False) -> Path:
     return p
 
 
+def _view_path(path: str) -> Path:
+    """A file to look at (and upload to Gemini to describe): anything in his home folder that _p allows, and also
+    files on external drives and in the temporary folders, where attached and dragged-in files often are. Files of
+    keys or logins are refused wherever they are; system folders are not looked into."""
+    import tempfile
+    p = Path(os.path.expanduser(path))
+    try:
+        real = p.resolve()
+    except Exception:
+        real = p
+    if real == HOME or HOME in real.parents:
+        return _p(path)
+    roots = [Path("/Volumes"), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(),
+             Path("/private/var/folders")]
+    if not any(r in real.parents for r in roots):
+        raise ToolError("That is outside your home folder. I only look at files there, on external drives or "
+                        "attached ones.")
+    if SECRET_FILE.match(real.name) and not _EXAMPLE.search(real.name):
+        raise ToolError("That file holds secrets (keys or logins), so I will not touch it.")
+    return p
+
+
 def _is_protected(p: Path) -> bool:
     try:
         r = str(p.resolve())

@@ -183,3 +183,42 @@ def test_two_quick_sends_of_one_held_reply_send_it_once(tmp_path, monkeypatch):
     first, second = asyncio.run(go())
     assert sent == ["Ravi"] and first == "Sent to Ravi." and isinstance(second, ToolError)
     assert "Ravi" not in away.drafts_text()
+
+
+def test_a_reply_sent_while_new_ones_are_drafted_is_not_held_again(tmp_path, monkeypatch):
+    """The away check drafts for seconds. If he sends a held reply meanwhile, the check must not save it back as
+    held, or it would be offered (and sent) a second time."""
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+    sent = []
+
+    async def fake_send(to, text):
+        sent.append(to)
+        return f"Sent to {to}."
+    import jarvis.tools.whatsapp as wa
+    monkeypatch.setattr(wa, "whatsapp_send", fake_send)
+
+    async def plain(row):
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", plain)
+    asyncio.run(away.set_away(True))
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Ravi", "texts": ["are you coming?"]}]))
+
+    async def slow_draft(row):
+        await away.send_draft(1)                      # he sends Ravi's reply while Asha's is being written
+        return f"reply to {row['who']}"
+    monkeypatch.setattr(away, "write_draft", slow_draft)
+    asyncio.run(away.check(rows=[{"source": "whatsapp", "who": "Asha", "texts": ["call me"]}]))
+    left = away.drafts_text()
+    assert sent == ["Ravi"] and "Asha" in left and "Ravi" not in left
+
+
+def test_old_held_replies_are_never_dropped_to_make_room(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+    drafts = [{"key": "held", "who": "Ravi", "source": "whatsapp", "draft": "x", "status": "held"}]
+    drafts += [{"key": str(i), "who": "x", "source": "whatsapp", "draft": "x", "status": "sent"}
+               for i in range(away.KEEP + 5)]
+    away._save({"away": True, "drafts": drafts})
+    kept = away._load()["drafts"]
+    assert len(kept) == away.KEEP and kept[0]["key"] == "held"

@@ -76,6 +76,12 @@ async def run(hub, switch, ready, say) -> None:
     while True:
         try:
             ok = await loop.run_in_executor(None, w.probe)
+            if not ok:
+                # Whether the local model is ready is a blocking call to Ollama (slow or hanging exactly when things
+                # go wrong): asked here, off the loop, and handed to step() and the switch, which run on the loop.
+                r = await loop.run_in_executor(None, ready)
+                w.ready = lambda r=r: r
+                w.switch = (lambda m, p, r=r: switch(m, p, ready=r) if m == "local" else switch(m, p))
             w.step(ok)
         except Exception:  # noqa: BLE001
             pass

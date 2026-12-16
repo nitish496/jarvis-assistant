@@ -569,6 +569,15 @@ def test_easy_check_matches_job_words_only_at_a_word_start():
     assert not B.Brain.is_easy("plan my weekend")
 
 
+def test_easy_check_matches_whole_job_words_with_their_endings():
+    for easy in ("how far is the nearest planet", "what is a light fixture", "answer briefly",
+                 "what are codes of conduct"):
+        assert B.Brain.is_easy(easy), easy
+    for hard in ("set a reminder for six", "rewrite this", "summarize this page", "coding help",
+                 "translate hello", "compare two phones", "fixing my wifi", "my morning briefing"):
+        assert not B.Brain.is_easy(hard), hard
+
+
 def test_effort_is_kept_for_model_ids_with_a_region_prefix(monkeypatch):
     b = B.Brain(speak=lambda s: None)
     b._tool_list = lambda: []

@@ -239,3 +239,62 @@ def test_a_briefing_his_command_replaced_is_given_after_it(monkeypatch):
     asyncio.run(go())
     assert ran == ["Give me my daily briefing.", "open Safari", "Give me my daily briefing."]
     assert stamp.exists() and not short
+
+
+def test_the_briefing_waits_for_speech_and_never_cuts_it_off(monkeypatch):
+    """A reminder being said at login: the briefing waits until it is over and does not stop it."""
+    import asyncio
+    ran, stopped = [], []
+
+    async def handler(text, source):
+        ran.append(text)
+    app, hub, short, stamp = _brief_app(monkeypatch, handler)
+    monkeypatch.setattr(hub, "_stop_hooks", [lambda: stopped.append(1)])
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        hub.state = "speaking"
+        job = asyncio.create_task(app._morning_brief(hub))
+        await asyncio.sleep(1.5)
+        assert ran == [] and stopped == []
+        hub.state = "idle"
+        await asyncio.wait_for(job, 5)
+    asyncio.run(go())
+    assert ran == ["Give me my daily briefing."] and stopped == [] and stamp.exists()
+
+
+def test_a_request_jarvis_makes_himself_leaves_a_waiting_question_alone():
+    import asyncio
+    from jarvis.core import hub
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        old = hub._command_handler
+
+        async def handler(text, source):
+            return None
+        hub.set_command_handler(handler)
+        fut = asyncio.get_running_loop().create_future()
+        hub._pending["q1"] = fut                                  # a standing job is asking him something
+        try:
+            task = hub.submit("Give me my daily briefing.", "system", show=False)
+            await task
+            assert not fut.done()                                  # not refused or expired
+        finally:
+            hub._pending.pop("q1", None)
+            hub._command_handler = old
+    asyncio.run(go())
+
+
+def test_a_briefing_that_crashes_uses_the_short_one_and_is_not_marked_given(monkeypatch):
+    import asyncio
+
+    async def handler(text, source):
+        raise RuntimeError("the local model check blew up")
+    app, hub, short, stamp = _brief_app(monkeypatch, handler)
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        await asyncio.wait_for(app._morning_brief(hub), 5)
+    asyncio.run(go())
+    assert short == [1] and not stamp.exists()

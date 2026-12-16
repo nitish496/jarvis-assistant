@@ -49,7 +49,8 @@ First run downloads models (needs internet once, then works offline apart from C
   the smaller model until the month ends.
 - "Jarvis, back up my data" (or `.venv/bin/python -m jarvis.backup`) saves what Jarvis knows about you to
   `~/Documents/Jarvis Backups`; keys are never in it. On a new Mac: install, then
-  `.venv/bin/python -m jarvis.backup restore <file.zip>` with Jarvis quit.
+  `.venv/bin/python -m jarvis.backup restore <file.zip>` with Jarvis quit. Restore replaces Jarvis's data with the backup's; what
+  was there is first saved to a new backup.
 
 ## Permissions
 macOS grants permissions to the **host app**, not to Python. When you run Jarvis from Terminal, the permissions

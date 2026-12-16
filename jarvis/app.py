@@ -191,7 +191,7 @@ class JarvisApp:
         written only once the briefing is over (given, or stopped by him), never before."""
         for _ in range(self.BRIEF_TRIES):
             for _ in range(self.BRIEF_WAIT):       # he is already asking for something: brief after it, never over it
-                if not hub.busy:
+                if hub.quiet:                       # also never over a reminder being said or a question waiting
                     break
                 await asyncio.sleep(1)
             else:
@@ -213,7 +213,7 @@ class JarvisApp:
                     continue                        # his command replaced it: give it after that one
                 self._stamp(marker)                 # he said stop: he does not want it now
                 return "done"
-            if getattr(self.brain, "failed", False):
+            if getattr(self.brain, "failed", False) or getattr(task, "error", None) is not None:
                 return "failed"
             self._stamp(marker)
             return "done"
@@ -252,7 +252,7 @@ class JarvisApp:
             from jarvis import recipes
             if recipes.move_old():                   # recipes an older version saved in the app's skills folder
                 log.info("Moved saved recipes to %s", recipes.DIR)
-        except OSError as e:
+        except Exception as e:                       # never let old files stop Jarvis from starting
             log.warning("Could not move old recipes: %r", e)
         await self._start_parts()
         print("Jarvis ready", flush=True)
@@ -405,6 +405,7 @@ def main(argv=None) -> int:
             log.error("could not open window: %r", e)
         return 0
 
+    _mark_running(config.DATA_DIR / "app.pid")
     app = JarvisApp(args)
 
     def _sig(signum, _frame):
@@ -441,6 +442,24 @@ def main(argv=None) -> int:
     app.request_stop()
     app.stopped.wait(4)
     return 0
+
+
+def _mark_running(pid_file: Path) -> None:
+    """Leave our pid where `backup restore` can see that Jarvis is running, whatever port it uses."""
+    import atexit
+    try:
+        pid_file.parent.mkdir(parents=True, exist_ok=True)
+        pid_file.write_text(str(os.getpid()))
+    except OSError:
+        return
+
+    def _clear() -> None:
+        try:
+            if pid_file.read_text().strip() == str(os.getpid()):
+                pid_file.unlink()
+        except OSError:
+            pass
+    atexit.register(_clear)
 
 
 def _wait_headless(app: JarvisApp) -> int:

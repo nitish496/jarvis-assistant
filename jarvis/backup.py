@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -19,7 +20,7 @@ from jarvis import config
 
 FOLDER = Path.home() / "Documents" / "Jarvis Backups"
 # Files that only mean something while Jarvis runs, or are rebuilt: never backed up or restored.
-SKIP = {"window.pid", "glow.pid", "glow.on", "brief.stamp", "morning_said.txt", "pointer.json", "tabs.json",
+SKIP = {"app.pid", "window.pid", "glow.pid", "glow.on", "brief.stamp", "morning_said.txt", "pointer.json", "tabs.json",
         "timings.jsonl"}
 SKIP_DIRS = {"uploads"}                     # files he dropped on the dashboard: his own copies stay where they were
 MARK = "jarvis-backup.txt"
@@ -57,7 +58,31 @@ def create(dest: Path | None = None) -> Path:
     return out
 
 
+def _app_alive() -> bool:
+    """True when the pid in app.pid is a live Jarvis (it may be on another port than the default)."""
+    try:
+        pid = int((Path(config.DATA_DIR) / "app.pid").read_text().strip())
+    except (OSError, ValueError):
+        return False
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    try:
+        cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
+                             timeout=5).stdout
+    except Exception:
+        return True                     # cannot tell: be careful
+    return "jarvis" in cmd
+
+
 def _running() -> bool:
+    if _app_alive():
+        return True
     s = socket.socket()
     try:
         s.bind((config.HOST, config.PORT))
@@ -99,6 +124,12 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
                 dst = data / info.filename
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(Path(tmp) / info.filename, dst)
+        # The data now is the backup's: what was added since (a recipe, a task) goes, so nothing half-old is left.
+        # It is all in the safety backup made above.
+        keep = {Path(info.filename).as_posix() for info in members}
+        for p in _files(data):
+            if p.relative_to(data).as_posix() not in keep:
+                p.unlink()
     return len(members), before
 
 

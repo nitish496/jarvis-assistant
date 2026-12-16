@@ -130,3 +130,12 @@ def test_approving_twice_at_once_sends_the_reply_once(monkeypatch):
     outs = asyncio.run(both())
     assert sent == ["body"]
     assert "Reply sent." in outs and prepared.open_items() == []
+
+
+def test_old_drafts_still_waiting_are_never_dropped():
+    first = prepared.add("reply", "Dean", "an old draft")
+    for i in range(prepared.KEEP + 5):
+        x = prepared.add("reply", f"n{i}", "b")
+        prepared.dismiss(x["id"])
+    assert any(x["id"] == first["id"] for x in prepared.open_items())
+    assert len(prepared._load()) == prepared.KEEP

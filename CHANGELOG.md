@@ -50,3 +50,10 @@ The first version made to be installed by other people.
   moved there; long recipe names no longer overwrite each other; live voice mode runs what normal Jarvis runs
   without asking; standing jobs and reminders keep what is still open when the lists are trimmed; the mail and
   Instagram readers pick the right conversation; Claude Code watch says only the words of the turn that ended.
+- The start-up briefing no longer interrupts Jarvis speaking or a question waiting for your OK, and one that
+  fails is not marked as given. Switching to the local model when the network drops no longer freezes Jarvis.
+- Restore notices Jarvis running on any port, and gives back the data exactly as it was in the backup (what was
+  added since is kept in the safety copy). A damaged recipe or skill file no longer stops Jarvis from starting.
+- A held away-mode reply sent while new ones are drafted is not offered again; old drafts still waiting are never
+  dropped to make room. Viewing a file on an external drive or a mail attachment works again.
+- The release workflow refuses a tag that does not match `VERSION`.

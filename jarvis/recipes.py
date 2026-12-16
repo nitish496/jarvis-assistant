@@ -35,7 +35,7 @@ def _is_recipe(md) -> bool:
     'Name:' line; recipes from older versions had none, but always the steps line, and often saved actions."""
     try:
         lines = md.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return False
     return (any(x.startswith("Name: ") for x in lines[:3]) or STEPS_LINE in lines
             or md.with_suffix(".calls.json").exists())
@@ -53,6 +53,8 @@ def _name_of(slug: str) -> str | None:
         head = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()[:3]
     except OSError:
         return None
+    except UnicodeDecodeError:
+        return ""                       # a file is there, damaged: the slug is taken
     return next((x[6:].strip() for x in head if x.startswith("Name: ")), "")
 
 
@@ -143,7 +145,7 @@ def find_by_name(text: str) -> str | None:
         slug = f.name[:-len(".calls.json")]
         try:                                             # one damaged file must not break every request
             lines = (DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             lines = []
         head = (lines or [""])[0]
         full = next((x[5:] for x in lines[:3] if x.startswith("Name: ")), "")   # the whole name; the slug is cut at 40

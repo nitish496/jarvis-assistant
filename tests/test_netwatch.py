@@ -139,3 +139,44 @@ def test_the_reaction_happens_on_the_event_loop_not_on_a_worker_thread(monkeypat
         task.cancel()
     asyncio.run(go())
     assert threads and all(t is threading.main_thread() for t in threads)
+
+
+def test_the_local_model_check_runs_off_the_event_loop(monkeypatch):
+    """ready() calls Ollama and can hang: it must not freeze voice, dashboard and reminders when the internet goes."""
+    import asyncio
+    import threading
+    hub, threads, calls = Hub(), {}, []
+
+    def ready():
+        threads["ready"] = threading.current_thread()
+        return True, ""
+
+    def switch(mode, persist=True, ready=None):
+        threads["switch"] = threading.current_thread()
+        calls.append((mode, persist, ready))
+        hub.provider = mode
+        return mode, "m", "line"
+    real = netwatch.Watch
+    monkeypatch.setattr(netwatch, "Watch", lambda *a, **k: real(*a, probe=lambda: False, **k))
+    monkeypatch.setattr(netwatch, "EVERY", 0.01)
+
+    async def go():
+        t = asyncio.create_task(netwatch.run(hub, switch, ready, None))
+        await asyncio.sleep(0.3)
+        t.cancel()
+    asyncio.run(go())
+    main = threading.main_thread()
+    assert threads["ready"] is not main and threads["switch"] is main
+    assert calls[0] == ("local", False, (True, ""))           # the switch used the answer instead of asking again
+
+
+def test_the_host_switch_takes_a_readiness_already_checked(monkeypatch):
+    """The answer checked off the loop is used as it is: Ollama is not asked again on the loop."""
+    from jarvis import brain as B, ollama_brain
+
+    def must_not_run(start=False):
+        raise AssertionError("ollama_ready called on the loop")
+    monkeypatch.setattr(ollama_brain, "ollama_ready", must_not_run)
+    h = B.BrainHost()
+    mode, _, line = h.switch("local", False, ready=(False, "Ollama is not running."))
+    assert mode == "cloud" and line == "Ollama is not running."
