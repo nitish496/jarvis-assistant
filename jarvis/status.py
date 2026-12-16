@@ -14,7 +14,8 @@ def summary(now: float | None = None) -> dict:
     now = now or time.time()
     midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
     all_jobs = jobs.list_jobs()
-    waiting_approvals = sum(1 for j in all_jobs for a in j.get("approvals", []) if a.get("state") == "pending")
+    waiting_approvals = sum(1 for j in all_jobs if j.get("status") not in jobs.FINISHED
+                            for a in j.get("approvals", []) if a.get("state") == "pending")
     drafts = [x for x in prepared.open_items() if x.get("kind") == "mail_reply"]
     reports = [x for x in prepared.open_items() if x.get("kind") == "report"]
     running = [j for j in all_jobs if j["status"] == jobs.RUNNING]

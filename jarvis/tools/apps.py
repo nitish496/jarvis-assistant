@@ -219,7 +219,7 @@ async def type_text(text: str) -> str:
     return f"Typed it{where}. Not sent yet."
 
 
-async def type_into_box(box: str, text: str, send: bool = False) -> str:
+async def type_into_box(box: str = "", text: str = "", send: bool = False) -> str:
     """Type into a text box in the app in front, e.g. the ChatGPT box in the browser. box is a hint
     (ChatGPT, search, message...) or empty for the lowest box. send=True also presses Return (asks first)."""
     from jarvis.tools import ax

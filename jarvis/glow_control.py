@@ -31,14 +31,15 @@ def _alive() -> bool:
         return False
 
 
-def warm() -> None:
+def warm(clear: bool = True) -> None:
     """Start the glow process (shows nothing). Also clears any flag a previous run left behind."""
     global _proc
-    try:
-        FLAG.unlink(missing_ok=True)
-    except OSError:
-        pass
     with _lock:
+        if clear and _active == 0:            # never wipe the flag of a screen tool that is running now
+            try:
+                FLAG.unlink(missing_ok=True)
+            except OSError:
+                pass
         # poll() first: it reaps a glow child that exited on its own (a zombie still passes os.kill(pid, 0))
         if _proc is not None and _proc.poll() is not None:
             _proc = None
@@ -75,7 +76,7 @@ def on() -> None:
         FLAG.touch()
     except OSError:
         return
-    warm()
+    warm(clear=False)
 
 
 def off() -> None:

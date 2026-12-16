@@ -1178,7 +1178,7 @@ class BrainHost:
         full = (full + [(text, reply)])[-conversation.KEEP:]
         conversation.save(full)
         try:
-            asyncio.get_running_loop().create_task(learn.learn(text, reply))
+            keep(asyncio.get_running_loop().create_task(learn.learn(text, reply)))
         except RuntimeError:
             pass
 

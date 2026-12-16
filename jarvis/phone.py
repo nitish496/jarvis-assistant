@@ -67,8 +67,7 @@ def _route(message: str) -> None:
         _hub.say("jarvis", f"From your phone: {rest.strip()}")
         return
     if msg:
-        _hub.say("user", msg, source="phone")
-        _hub.submit_threadsafe(msg, "phone")
+        _hub.submit_threadsafe(msg, "phone")       # submit() shows it in the chat itself
 
 
 async def listen(hub=None) -> None:

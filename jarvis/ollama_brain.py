@@ -385,7 +385,10 @@ class OllamaBrain(Honest, Brain):
                         args = json.loads(args)
                     except Exception:
                         args = {}
+                if not isinstance(args, dict):
+                    args = {}
                 ok, out = await registry.execute(fn.get("name", ""), args)
+                self._turn_steps.append((fn.get("name", ""), args, bool(ok)))     # for learned routines
                 self.history.append({"role": "tool", "tool_name": fn.get("name", ""),
                                      "content": (out or "Done.") if ok else f"Error: {out or 'failed'}"})
             self._safe_len = len(self.history)

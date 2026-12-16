@@ -260,6 +260,8 @@ class JarvisApp:
             old = self.voice.speaker
             new = make_speaker(hub)
             self.voice.speaker = new
+            if old.stop in hub._stop_hooks:     # the old voice must not stay hooked to every Stop
+                hub._stop_hooks.remove(old.stop)
             try:
                 old.stop()
             except Exception:  # noqa: BLE001

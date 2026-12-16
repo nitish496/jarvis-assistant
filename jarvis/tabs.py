@@ -61,9 +61,12 @@ async def close_recorded(older_than: float = 0.0) -> int:
     if not due:
         return 0
     keys = sorted({_match(x["url"]) for x in due if _match(x["url"])})
+    if not keys:                                   # nothing that can name a tab: just forget these entries
+        _save([x for x in items if x not in due])
+        return 0
     closed = 0
     for app in ("Safari", "Google Chrome"):
-        code, _ = await registry.sh(["pgrep", "-x", app.split()[-1]], 5)
+        code, _ = await registry.sh(["pgrep", "-x", app], 5)
         if code != 0:
             continue
         conds = " or ".join(f"tabURL contains {aq(k)}" for k in keys)

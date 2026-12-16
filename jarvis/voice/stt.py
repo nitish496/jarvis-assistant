@@ -142,10 +142,10 @@ class STT:
         """Give the speech models' memory back after a long quiet time. The next speech loads them again (about 8 s).
         Returns True if anything was released."""
         now = now or time.time()
-        if not self._models or now - self._last_use < idle_seconds:
-            return False
         import gc
-        with self._lock:
+        with self._lock:                          # checked under the lock: speech that just finished counts
+            if not self._models or now - self._last_use < idle_seconds:
+                return False
             self._models.clear()
             try:
                 import importlib

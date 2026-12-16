@@ -202,6 +202,7 @@ def find_editable(hint: str = "", pid: Optional[int] = None) -> Optional[object]
     pid = pid or frontmost_pid()
     if not pid:
         return None
+    ensure_web_accessibility(pid)                # Chromium builds a page's tree only when asked
     app = _app_element(pid)
     win = _attr(app, "AXFocusedWindow") or _attr(app, "AXMainWindow")
     if win is None:
@@ -238,8 +239,7 @@ def find_editable(hint: str = "", pid: Optional[int] = None) -> Optional[object]
 def focus(el) -> bool:
     import ApplicationServices as AS
     try:
-        AS.AXUIElementSetAttributeValue(el, "AXFocused", True)
-        return True
+        return AS.AXUIElementSetAttributeValue(el, "AXFocused", True) == 0     # 0 is success
     except Exception:
         return False
 

@@ -281,8 +281,11 @@ class Hub:
         except asyncio.TimeoutError:
             self.resolve_permission(pid, False, status="expired")
             return False
+        except asyncio.CancelledError:
+            self.resolve_permission(pid, False, status="expired")    # never leave a question hanging
+            raise
         finally:
-            if self.state == "waiting_permission":
+            if self.state == "waiting_permission" and not self._pending:
                 self.set_state(prev if prev in ("idle", "thinking", "speaking") else "thinking")
 
     def resolve_permission(self, pid: Optional[str], allowed: bool, status: Optional[str] = None) -> bool:

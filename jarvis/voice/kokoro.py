@@ -78,9 +78,9 @@ class KokoroSpeaker(CharonSpeaker):
             print(f"[voice] Kokoro voice did not load: {e!r}")
 
     def stop(self) -> None:
+        Speaker.stop(self)                           # new generation first, so a sentence being made cannot add sound
         with self._buf_lock:
             self._buf.clear()                        # silence within one audio callback
-        Speaker.stop(self)
 
     def _run(self) -> None:
         while True:
@@ -132,6 +132,7 @@ class KokoroSpeaker(CharonSpeaker):
                         self.speaking_until = time.time() + 0.4
                     else:
                         drained = False
-            if drained:
+            if drained or gen != self._gen:              # finished, or stopped: give the sound output back
                 self._close_out()
+            if drained:
                 self._to_idle()

@@ -196,8 +196,8 @@ class Watch:
             self.errors += d["errors"]
             if d["last_text"]:
                 self.last_text = self.turn_text = d["last_text"]
-        if self.steps or self.last_text:
-            self.state = "working"
+            if d["steps"] or d["last_text"]:            # new work since the last look, not what a finished turn left
+                self.state = "working"
         turns = int(meta.get("completedTurns") or 0)
         if self.turns0 is not None and turns > self.turns0:
             self.turns0 = turns

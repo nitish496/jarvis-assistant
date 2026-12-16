@@ -65,7 +65,7 @@ async def read_live_page(url: str, question: str = "") -> str:
     url = url.strip()
     if not url:
         raise ToolError("Which page? Give me the link.")
-    if not re.match(r"https?://", url):
+    if not re.match(r"https?://", url, re.I):
         url = "https://" + url
     try:
         out = (await inbox._safari_js(url, TEXT_JS, settle=4.0, launch=True)).strip()

@@ -35,9 +35,16 @@ def _place(app_name: str, layout: str) -> bool:
             if a.localizedName() and want in a.localizedName().lower()]
     if not apps:
         return False
-    el = AS.AXUIElementCreateApplication(int(apps[0].processIdentifier()))
-    err, wins = AS.AXUIElementCopyAttributeValue(el, "AXWindows", None)
-    if err != 0 or not wins:
+    # the app itself before its helpers ("Google Chrome Helper" also matches "chrome" but has no window)
+    apps.sort(key=lambda a: (a.localizedName().lower() != want, len(a.localizedName())))
+    wins = None
+    for a in apps:
+        el = AS.AXUIElementCreateApplication(int(a.processIdentifier()))
+        err, found = AS.AXUIElementCopyAttributeValue(el, "AXWindows", None)
+        if err == 0 and found:
+            wins = found
+            break
+    if not wins:
         return False
     x0, y0, w, h = _screen()
     fx, fy, fw, fh = LAYOUTS[layout]

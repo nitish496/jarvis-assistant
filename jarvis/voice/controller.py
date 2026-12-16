@@ -222,6 +222,7 @@ class VoiceController:
         self.use_hotkey = use_hotkey and frame_source is None
         self.chime = chime
         self.mic: Optional[MicStream] = None
+        self._mic_lock = threading.Lock()           # the sleep watch and push-to-talk both open and close the mic
         self.hotkey = None
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -286,18 +287,21 @@ class VoiceController:
                 # Paused by him (MIC OFF) always closes the microphone: the orange dot must go out.
                 away = power.away(limit) or self.paused
                 busy = self.speaker.is_speaking or self.hub.state in ("thinking", "speaking") or self.hub.has_pending_permission
-                if away and not self.mic_sleeping and (not busy or self.paused):
-                    self.mic_sleeping = True
-                    self.mic.stop()
-                    self.log("[voice] microphone off (paused by you)" if self.paused else "[voice] microphone asleep (nobody at the Mac)")
-                    self.hub.mic_sleeping = True
-                    self.hub.emit_threadsafe("mic_sleep", sleeping=True)
-                elif not away and self.mic_sleeping and not self.paused:
-                    self.mic_sleeping = False
-                    self.mic.start()
-                    self.log("[voice] microphone awake")
-                    self.hub.mic_sleeping = False
-                    self.hub.emit_threadsafe("mic_sleep", sleeping=False)
+                with self._mic_lock:
+                    if self._ptt_active or self._ptt_down:      # push-to-talk began meanwhile: leave the mic open
+                        continue
+                    if away and not self.mic_sleeping and (not busy or self.paused):
+                        self.mic_sleeping = True
+                        self.mic.stop()
+                        self.log("[voice] microphone off (paused by you)" if self.paused else "[voice] microphone asleep (nobody at the Mac)")
+                        self.hub.mic_sleeping = True
+                        self.hub.emit_threadsafe("mic_sleep", sleeping=True)
+                    elif not away and self.mic_sleeping and not self.paused:
+                        self.mic_sleeping = False
+                        self.mic.start()
+                        self.log("[voice] microphone awake")
+                        self.hub.mic_sleeping = False
+                        self.hub.emit_threadsafe("mic_sleep", sleeping=False)
             except Exception as e:  # noqa: BLE001
                 self.log(f"[voice] sleep watch: {e!r}")
 
@@ -454,6 +458,7 @@ class VoiceController:
         self.ptt_up()
 
     def ptt_down(self) -> None:
+        self._ptt_down = True                   # first, so the sleep watch cannot close the mic under it
         self._wake_mic()                        # push-to-talk opens the microphone even when it was asleep
         if self.speaker.is_speaking:
             self.speaker.stop()                 # its own voice must not become the command
@@ -462,11 +467,12 @@ class VoiceController:
         self._set_listening()
 
     def _wake_mic(self) -> None:
-        if self.mic is not None and self.mic_sleeping:
-            self.mic_sleeping = False
-            self.mic.start()
-            self.hub.mic_sleeping = False
-            self.hub.emit_threadsafe("mic_sleep", sleeping=False)
+        with self._mic_lock:
+            if self.mic is not None and self.mic_sleeping:
+                self.mic_sleeping = False
+                self.mic.start()
+                self.hub.mic_sleeping = False
+                self.hub.emit_threadsafe("mic_sleep", sleeping=False)
 
     def ptt_up(self) -> None:
         self._ptt_down = False                  # _ptt_active stays latched until the utterance ends
@@ -777,7 +783,8 @@ class VoiceController:
         # Speed: a clear command the quick model already heard is used straight away; only unclear speech
         # goes to the large model (which takes several times longer).
         if quick and not u.busy and self.stt.fast_lp >= self.stt.FAST_SURE:
-            text = quick
+            from .stt import fix_words
+            text = fix_words(quick)                 # the same 'cloud' -> 'Claude' fixes the large model gets
             self.stt.last_lp, self.stt.last_lang = self.stt.fast_lp, "en-fast"
         else:
             text = self.stt.transcribe(audio)
@@ -955,6 +962,7 @@ class VoiceController:
                 self._decide("permission-no", text)
                 return
         if is_stop(text):
+            self._convo_turn = False                    # a stop ends the talk: do not open the mic again for more
             self.speaker.stop()
             hub.interrupt_threadsafe()
             self._decide("interrupt", text)

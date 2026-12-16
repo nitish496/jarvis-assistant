@@ -148,12 +148,13 @@ async def add_reminder(title: str, due: str = "") -> str:
         raise _fail("Reminders", out)
     if due:
         from jarvis import reminders
-        reminders.add(title, _parse(due))              # Jarvis also speaks it at that time
-    return "Reminder set" + (f" for {_parse(due).strftime('%A %d %B at %H:%M')}." if due else ".")
+        reminders.add(title, d)                        # Jarvis also speaks it at that time
+    return "Reminder set" + (f" for {d.strftime('%A %d %B at %H:%M')}." if due else ".")
 
 
 async def create_note(title: str, body: str = "") -> str:
-    text = f"<h1>{title}</h1>" + "".join(f"<div>{line}</div>" for line in str(body).splitlines())
+    import html
+    text = f"<h1>{html.escape(str(title))}</h1>" + "".join(f"<div>{html.escape(line)}</div>" for line in str(body).splitlines())
     code, out = await registry.osa(f'tell application "Notes" to make new note with properties {{body:{aq(text)}}}',
                                    timeout=30)
     if code != 0:

@@ -33,22 +33,25 @@ async def add_exam(subject: str, date: str) -> str:
     day = _day(date)
     if day < dt.date.today():
         raise ToolError("That date has already passed.")
+    now = dt.datetime.now()                      # a reminder whose time has gone would go off at once
     made = []
     week = day - dt.timedelta(days=7)
-    if week >= dt.date.today():
-        reminders.add(f"{subject} exam is a week away. Time to plan your revision, sir.", dt.datetime.combine(week, dt.time(18, 0)))
+    week_at = dt.datetime.combine(week, dt.time(18, 0))
+    if week_at > now:
+        reminders.add(f"{subject} exam is a week away. Time to plan your revision, sir.", week_at)
         made.append(f"{week:%A %d %B} at 18:00")
     eve = day - dt.timedelta(days=1)
-    if eve >= dt.date.today():
-        reminders.add(f"{subject} exam is tomorrow. Pack your things and sleep early, sir.", dt.datetime.combine(eve, dt.time(20, 0)))
+    eve_at = dt.datetime.combine(eve, dt.time(20, 0))
+    if eve_at > now:
+        reminders.add(f"{subject} exam is tomorrow. Pack your things and sleep early, sir.", eve_at)
         made.append(f"the evening before at 20:00")
     three = day - dt.timedelta(days=3)
-    if three >= dt.date.today():
-        when = dt.datetime.combine(three, dt.time(18, 0))
+    when = dt.datetime.combine(three, dt.time(18, 0))
+    if when > now:
         reminders.add(f"{subject} exam in three days. Shall I draft a study summary, sir?", when)
         made.append(f"{three:%A %d %B} at 18:00")
     morning = dt.datetime.combine(day, dt.time(7, 30))
-    if morning > dt.datetime.now():
+    if morning > now:
         reminders.add(f"{subject} exam today. Good luck, sir.", morning)
         made.append(f"the morning of {day:%A %d %B}")
     if not made:

@@ -81,9 +81,7 @@ def keys(provider: str) -> list[str]:
 
 
 def has_key(provider: str) -> bool:
-    if provider in OPENAI_PROVIDERS:
-        return bool(os.getenv(OPENAI_PROVIDERS[provider][1]))
-    return bool(os.getenv({"gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY"}.get(provider, "")))
+    return bool(keys(provider))                  # same rule as keys(): backup keys count, blank ones do not
 
 
 def cloud_chain() -> list[str]:

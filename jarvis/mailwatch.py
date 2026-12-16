@@ -11,7 +11,7 @@ import asyncio
 import json
 
 from . import config
-from .core import hub as _hub
+from .core import hub as _hub, keep
 
 SEEN = config.DATA_DIR / "mail_seen.json"
 KEEP = 600
@@ -79,7 +79,7 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
         import asyncio as _a
         from . import phone
         if phone.configured():
-            _a.ensure_future(phone.notify(line, title="Mail needs you", priority="high"))   # and on the phone
+            keep(_a.ensure_future(phone.notify(line, title="Mail needs you", priority="high")))   # and on the phone
     except Exception:
         pass
     _save(seen + [r["id"] for r in new])
