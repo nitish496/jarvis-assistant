@@ -328,6 +328,7 @@ def _make_app() -> web.Application:
         from jarvis import __version__
         return web.json_response({
             "version": __version__,
+            "usage": _usage(),
             "stats": st.last_stats,
             "listening": not hub.listening_paused,
             "mic_asleep": bool(getattr(hub, "mic_sleeping", False)),
@@ -445,6 +446,14 @@ def _make_app() -> web.Application:
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name:.+}", static)
     return app
+
+
+def _usage() -> dict:
+    try:
+        from jarvis import usage
+        return usage.summary()
+    except Exception:  # noqa: BLE001 - the panel shows the rest
+        return {}
 
 
 def _status() -> dict:

@@ -465,7 +465,10 @@ class Brain:
     failed = False                       # the last request ended in an error instead of an answer (see handle)
 
     def _model_for(self) -> str:
-        return config.FAST_MODEL if self._easy else config.MODEL
+        if self._easy:
+            return config.FAST_MODEL
+        from jarvis import usage
+        return config.FAST_MODEL if usage.over_budget() else config.MODEL   # past the monthly budget: the cheap one
 
     @staticmethod
     def is_easy(text: str) -> bool:
@@ -867,6 +870,11 @@ class Brain:
         for _ in range(MAX_STEPS):
             self._state("thinking")
             final = await self._stream_once()
+            try:
+                from jarvis import usage
+                usage.record(getattr(final, "model", "") or self._model_for(), getattr(final, "usage", None))
+            except Exception as e:  # noqa: BLE001 - counting must never break an answer
+                print(f"[brain] usage not counted: {e!r}")
             stop = getattr(final, "stop_reason", None)
             if stop == "refusal":
                 raise _Refused()

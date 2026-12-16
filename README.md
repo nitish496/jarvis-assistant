@@ -42,6 +42,15 @@ First run downloads models (needs internet once, then works offline apart from C
 - openWakeWord models: a few MB, stored in `models/`.
 - Whisper speech model (`mlx-community/whisper-small.en-mlx`): roughly 480 MB, stored in the Hugging Face cache (`~/.cache/huggingface`). The smaller `base.en` model misheard "Jarvis" on real microphone audio in testing, so `small.en` is the default. Change it with `JARVIS_WHISPER_MODEL` in `.env`.
 
+## Setup check, costs and backups
+- `scripts/doctor.sh` checks the setup and says what to fix (`--online` also tests the Anthropic key).
+- "Jarvis, how much have I spent?" gives this month's and today's Claude cost (estimated from list prices; your
+  Anthropic console has the exact bill). `JARVIS_MONTHLY_BUDGET=20` in `.env` warns at 80% and then switches to
+  the smaller model until the month ends.
+- "Jarvis, back up my data" (or `.venv/bin/python -m jarvis.backup`) saves what Jarvis knows about you to
+  `~/Documents/Jarvis Backups`; keys are never in it. On a new Mac: install, then
+  `.venv/bin/python -m jarvis.backup restore <file.zip>` with Jarvis quit.
+
 ## Permissions
 macOS grants permissions to the **host app**, not to Python. When you run Jarvis from Terminal, the permissions
 belong to Terminal; when you run the packaged `dist/Jarvis.app` they belong to Jarvis. `python -m jarvis.permcheck`

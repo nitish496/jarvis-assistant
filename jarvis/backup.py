@@ -1,0 +1,123 @@
+"""Back up and restore what Jarvis knows about you: memory, tasks, reminders, recipes, habits, settings.
+
+`python -m jarvis.backup` (or "Jarvis, back up my data") writes one zip to ~/Documents/Jarvis Backups, readable
+only by you. Keys and passwords are never in it: they stay in .env. `python -m jarvis.backup restore <zip>` puts a
+backup back, on a new Mac or after a reset; it refuses while Jarvis is running (it would write over the files as you
+restore them) and first backs up what is there now, so a restore can itself be undone.
+"""
+from __future__ import annotations
+
+import os
+import socket
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+from jarvis import config
+
+FOLDER = Path.home() / "Documents" / "Jarvis Backups"
+# Files that only mean something while Jarvis runs, or are rebuilt: never backed up or restored.
+SKIP = {"window.pid", "glow.pid", "glow.on", "brief.stamp", "morning_said.txt", "pointer.json", "tabs.json",
+        "timings.jsonl"}
+SKIP_DIRS = {"uploads"}                     # files he dropped on the dashboard: his own copies stay where they were
+MARK = "jarvis-backup.txt"
+
+
+def _files(root: Path) -> list[Path]:
+    out = []
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root)
+        if not p.is_file() or p.is_symlink() or rel.parts[0] in SKIP_DIRS or p.name in SKIP \
+                or p.name.endswith((".tmp", ".part")) or p.name.startswith("."):
+            continue
+        out.append(p)
+    return out
+
+
+def create(dest: Path | None = None) -> Path:
+    """Write a backup zip and return its path."""
+    from jarvis import __version__
+    data = Path(config.DATA_DIR)
+    if not data.exists() or not _files(data):
+        raise ValueError("There is nothing to back up yet.")
+    folder = Path(dest) if dest else FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / time.strftime("jarvis-backup-%Y%m%d-%H%M%S.zip")
+    n = 1
+    while out.exists():
+        n += 1
+        out = folder / time.strftime(f"jarvis-backup-%Y%m%d-%H%M%S-{n}.zip")
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)       # personal: only he can read it
+    with os.fdopen(fd, "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(MARK, f"Jarvis {__version__} backup, {time.strftime('%Y-%m-%d %H:%M')}\n")
+        for p in _files(data):
+            z.write(p, p.relative_to(data).as_posix())
+    return out
+
+
+def _running() -> bool:
+    s = socket.socket()
+    try:
+        s.bind((config.HOST, config.PORT))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
+def restore(zip_path: Path) -> tuple[int, Path | None]:
+    """Put a backup back. Returns (files restored, the backup made of the data that was there before)."""
+    zip_path = Path(zip_path).expanduser()
+    if _running():
+        raise RuntimeError("Jarvis is running. Quit it first (menu bar > Quit), then restore.")
+    with zipfile.ZipFile(zip_path) as z:
+        names = z.namelist()
+        if MARK not in names:
+            raise ValueError("That is not a Jarvis backup.")
+        members = []
+        for info in z.infolist():
+            name = info.filename
+            parts = Path(name).parts
+            if (name == MARK or name.endswith("/") or name.startswith("/") or ".." in parts or "\\" in name
+                    or (info.external_attr >> 16) & 0o170000 == 0o120000):        # no links, nothing outside
+                continue
+            if parts[0] in SKIP_DIRS or Path(name).name in SKIP:
+                continue
+            members.append(info)
+        data = Path(config.DATA_DIR)
+        before = None
+        if data.exists() and _files(data):
+            before = create(FOLDER)
+        data.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
+            for info in members:
+                z.extract(info, tmp)
+            for info in members:
+                dst = data / info.filename
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(Path(tmp) / info.filename, dst)
+    return len(members), before
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        if argv[:1] == ["restore"]:
+            if len(argv) < 2:
+                print("Usage: python -m jarvis.backup restore <backup.zip>")
+                return 2
+            n, before = restore(Path(argv[1]))
+            print(f"Restored {n} files." + (f" What was there before is saved in {before}." if before else ""))
+        else:
+            print(f"Backed up to {create(Path(argv[0]) if argv else None)}")
+        return 0
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as e:
+        print(f"Could not do it: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

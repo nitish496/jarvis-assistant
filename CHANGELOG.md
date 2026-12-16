@@ -9,6 +9,16 @@ when something you rely on changes, the second for new features, the third for f
 
 The first version made to be installed by other people.
 
+### New
+- **What Claude costs:** Jarvis counts the tokens of every answer and prices them per model. Ask "how much have I
+  spent?" for this month and today. Set `JARVIS_MONTHLY_BUDGET` (US dollars) and Jarvis tells you at 80%, then
+  answers with the smaller, cheaper model until the month ends. The dashboard's diagnostics show the totals.
+- **Setup check:** `scripts/doctor.sh` lists what is ready and what to fix (packages, settings file and its
+  permissions, keys, voice, data folder, port, macOS permissions); `--online` also checks the Anthropic key.
+- **Backup and restore:** "Jarvis, back up my data" or `python -m jarvis.backup` saves memory, tasks, reminders,
+  recipes, habits and settings to one private zip in Documents/Jarvis Backups (never your keys);
+  `python -m jarvis.backup restore <zip>` puts it back on a new Mac, after saving what was there.
+
 ### Install and release
 - One-step install: `scripts/install.sh` checks the Mac, makes the Python environment, installs the packages, asks
   your first name and API key and writes `.env` (all at once, readable only by you; stopping half-way leaves
