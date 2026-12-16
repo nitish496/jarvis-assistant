@@ -250,7 +250,10 @@ _BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "yout
 _FORMS = {"exam": r"exam(?:s|ination|inations)?", "expire": r"expir(?:e|es|ed|y|ing)", "grade": r"grade[sd]?",
           "submit": r"submi(?:t|ts|tted|tting|ssion|ssions)", "register": r"register(?:s|ed|ing)?",
           "invite": r"invit(?:e|es|ed|ing|ation|ations)", "schedule": r"schedul(?:e|es|ed|ing)",
-          "reschedul": r"reschedul\w*", "verify": r"verif(?:y|ies|ied|ying|ication)", "suspended": r"suspend(?:ed|s)?", "deadline": r"deadlines?"}
+          "reschedul": r"reschedul\w*", "verify": r"verif(?:y|ies|ied|ying|ication)", "suspended": r"suspend(?:ed|s)?", "deadline": r"deadlines?",
+          # noise words in their other forms too: "discounted", "offering", "sales"
+          "discount": r"discount(?:s|ed|ing)?", "offer": r"offer(?:s|ed|ing)?", "deal": r"deals?",
+          "sale": r"sales?", "webinar": r"webinars?"}
 
 
 def _hits(words: tuple, text: str) -> list[str]:

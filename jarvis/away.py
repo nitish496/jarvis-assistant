@@ -118,7 +118,8 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         return 0
     rows = await gather() if rows is None else rows
     have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
-    if d.get("key_version") != 2:
+    if d.get("key_version") != 2 and any(r.get("source") == "mail" and r.get("id") for r in rows):
+        # (only once mail was really read: with Mail closed there is nothing to move yet)
         # Once, after mail keys gained the message id: the mails handled under the old key are marked handled
         # under the new one. Later mails with the same sender and subject are new messages and are drafted.
         moved = [key(r) for r in rows if r.get("id") and old_key(r) in have]

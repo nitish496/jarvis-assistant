@@ -45,7 +45,12 @@ NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "den
             "no don't", "never mind", "nevermind", "stop",
             "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "ఆపు", "క్యాన్సిల్", "नहीं", "मत करो", "रहने दो", "कैंसल"}
 _NEGATIVE = {"no", "nope", "not"}
-_THANKS = {"thanks", "thank", "you"}
+_NOT_AFTER_OK = {"thanks", "thank", "you", "jarvis"}
+_EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir"}
+
+
+def _tokens_of(phrases: set) -> set:
+    return {w for p in phrases for w in p.split()}
 # Words that may follow a yes or no without making it a new request: "yes, go ahead please", "no thanks, not now".
 ANSWER_FILLER = {"please", "thanks", "thank", "you", "sir", "jarvis", "go", "ahead", "do", "it", "send", "now", "not",
                  "right", "away", "that", "sure", "ok", "okay", "yes", "yeah", "no", "nope", "allow", "confirm"}
@@ -66,10 +71,13 @@ def answer_of(text: str) -> Optional[bool]:
     for words, value in ((YES_WORDS, True), (NO_WORDS, False)):
         if c in words:
             return value
-        filler = ANSWER_FILLER if not value else ANSWER_FILLER - _NEGATIVE   # "ok, no thanks" is not a yes
+        # After a yes: filler, emphasis ("of course", "go for it") and the words of any yes phrase ("సరే పంపు",
+        # "हाँ भेज दो"), but never a negative ("ok, no thanks" is not a yes). After a no: filler and no words.
+        filler = (ANSWER_FILLER | _EMPHASIS | _tokens_of(YES_WORDS)) - _NEGATIVE if value else \
+            ANSWER_FILLER | _tokens_of(NO_WORDS)
         for x in words:
-            # "ok thanks" closes a chat, it does not approve anything: thanks only follow a real yes or no
-            allowed = filler - _THANKS if x in ("ok", "okay", "sure") else filler
+            # "ok thanks" closes a chat and "ok jarvis" calls him: only a real yes or no may be followed by them
+            allowed = filler - _NOT_AFTER_OK if x in ("ok", "okay", "sure") else filler
             if c.startswith(x + " ") and all(w in allowed for w in c[len(x):].split()):
                 return value
     return None
@@ -225,6 +233,9 @@ class Hub:
             if answer is not None:
                 self.say("user", text, source)
                 self.resolve_permission(None, answer)
+                c = answer_word(text)
+                if answer is False and c not in NO_WORDS and c.split()[0] in ("stop", "cancel", "ఆపు"):
+                    self.interrupt(announce=False)      # "stop it", "cancel that": stop what is running too
                 return None
         if self._command_handler is None:
             return None

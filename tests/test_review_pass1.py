@@ -285,7 +285,7 @@ def test_urgent_words_match_whole_words_only():
 def test_recall_answers_only_with_matching_notes(tmp_path, monkeypatch):
     from jarvis import memory
     from jarvis.tools import memory_recall
-    monkeypatch.setattr(memory, "FILE", tmp_path / "memory.json", raising=False)
+    from jarvis import config as _c; monkeypatch.setattr(_c, "MEMORY_FILE", tmp_path / "memory.json")
     memory.add("His sister is Priya", "people")
     memory.add("He studies computer science", "projects")
     assert asyncio.run(memory_recall.recall("dentist")) == "Nothing saved about that yet."

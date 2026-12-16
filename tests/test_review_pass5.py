@@ -129,7 +129,7 @@ def test_second_yes_reaches_the_second_job(monkeypatch):
 # 6. recall finds a note by another form of the word, and "my" alone is no match
 def test_recall_matches_word_forms(tmp_path, monkeypatch):
     from jarvis import memory
-    monkeypatch.setattr(memory, "FILE", tmp_path / "memory.json", raising=False)
+    from jarvis import config as _c; monkeypatch.setattr(_c, "MEMORY_FILE", tmp_path / "memory.json")
     memory.add("His exam is on 19 November", "plans")
     memory.add("My bike is red", "things")
     got = memory.context("my exams", require_match=True)

@@ -193,9 +193,11 @@ def test_menu_stop_all_ends_jobs():
 # 11. recall with only stop words finds nothing
 def test_recall_with_no_real_words_finds_nothing(tmp_path, monkeypatch):
     from jarvis import memory
-    monkeypatch.setattr(memory, "FILE", tmp_path / "memory.json", raising=False)
+    from jarvis import config as _c; monkeypatch.setattr(_c, "MEMORY_FILE", tmp_path / "memory.json")
     memory.add("His sister is Priya", "people")
-    assert memory.context("his", require_match=True) == []
+    # Changed in pass 6: a question only about him ("his", "me") asks for his notes as a whole.
+    assert memory.context("his", require_match=True) == ["His sister is Priya"]
+    assert memory.context("dentist", require_match=True) == []
 
 
 # 12. an announcement after a job's question does not take the yes away from the job

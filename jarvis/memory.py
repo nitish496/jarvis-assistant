@@ -204,8 +204,9 @@ def context(query: str = "", limit: int = CONTEXT_LIMIT, require_match: bool = F
     q = _tokens(query or _focus)
     if require_match:
         q = {_stem(w) for w in q - _ASKING}
-        if not q:
-            return []                               # nothing to match on: no note can be an answer
+        # Nothing left but words about him ("what do you know about me"): the question is about him as a whole,
+        # so his top notes are the answer (ranked as usual, no word filter).
+        require_match = bool(q)
     scored = []
     for n in notes:
         words = {_stem(w) for w in _tokens(n["text"])} if require_match else _tokens(n["text"])

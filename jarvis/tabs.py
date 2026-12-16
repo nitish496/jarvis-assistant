@@ -37,10 +37,20 @@ def _save(items: list[dict]) -> None:
 
 
 def record(url: str) -> None:
-    """Remember a page Jarvis opened."""
-    items = [x for x in _load() if x.get("url") != url]
-    items.append({"url": url, "at": time.time()})
+    """Remember a page Jarvis opened. Opened again: one entry, and the tabs found for it are all kept."""
+    items = _load()
+    old = next((x for x in items if x.get("url") == url), None)
+    items = [x for x in items if x is not old]
+    items.append({"url": url, "at": time.time(), **({"tabs": _idents(old)} if old and _idents(old) else {})})
     _save(items)
+
+
+def _idents(x: dict) -> list[dict]:
+    """The tabs found for an entry (see _learn_address)."""
+    found = list(x.get("tabs") or [])
+    if "win" in x or "tabid" in x:                # the one-tab form an earlier version wrote
+        found.append({k: x[k] for k in ("app", "win", "tab", "tabid") if k in x})
+    return found
 
 
 async def open_page(url: str) -> None:
@@ -105,9 +115,28 @@ async def _learn_address(url: str) -> None:
             if shown and shown != url:
                 x["seen"] = shown
             if ident.isdigit():
-                x["app"] = app
-                x.update({"win": int(ident), "tab": int(parts[0])} if app == "Safari" else {"tabid": int(ident)})
+                tab = {"app": app, "win": int(ident), "tab": int(parts[0])} if app == "Safari" else \
+                    {"app": app, "tabid": int(ident)}
+                x["tabs"] = [t for t in _idents(x) if t != tab] + [tab]
+                for k in ("app", "win", "tab", "tabid"):
+                    x.pop(k, None)
     _save(items)
+
+
+def _host(url: str) -> str:
+    return urlparse(url).netloc.lower().split(":")[0].removeprefix("www.")
+
+
+def _prefixes(url: str) -> list[str]:
+    """For a search-like address (one with a query), the starts a tab showing it can have once the site adds its own
+    parameters or "www." ("google.com/search?q=foo" becomes "www.google.com/search?q=foo&sca_esv=..."). A plain
+    site address gets none: "mail.google.com/mail/" would also start all of his own Gmail tabs."""
+    p = urlparse(url.split("#", 1)[0])
+    if not p.query or not p.netloc:
+        return []
+    host = p.netloc.lower().removeprefix("www.")
+    tail = f"{p.path or '/'}?{p.query}"
+    return sorted({f"{scheme}://{h}{tail}" for scheme in ("http", "https") for h in (host, "www." + host)})
 
 
 def _match(url: str) -> list[str]:
@@ -128,8 +157,11 @@ async def close_recorded(older_than: float = 0.0) -> int:
     due = [x for x in items if now - x.get("at", 0) >= older_than]
     if not due:
         return 0
-    closed, rest = await _close_known(due)        # tabs whose identity is known: closed whatever their address is now
-    keys = sorted({k for x in rest for u in (x["url"], x.get("seen") or "") if u for k in _match(u)})
+    # First the tabs whose identity is known (closed whatever their address is now), then an address search for
+    # every entry: it finds a tab whose identity was not learned or no longer fits, and a second tab of the same page.
+    closed = await _close_known(due)
+    keys = sorted({k for x in due for u in (x["url"], x.get("seen") or "") if u for k in _match(u)})
+    starts = sorted({k for x in due for k in _prefixes(x["url"])})
     if not keys:                                   # nothing more to find by address: forget these entries
         _forget(due)
         return closed
@@ -137,7 +169,7 @@ async def close_recorded(older_than: float = 0.0) -> int:
         code, _ = await registry.sh(["pgrep", "-x", app], 5)
         if code != 0:
             continue
-        conds = " or ".join(f"tabURL is {aq(k)}" for k in keys)
+        conds = " or ".join([f"tabURL is {aq(k)}" for k in keys] + [f"tabURL starts with {aq(k)}" for k in starts])
         script = f'''
 tell application "{app}"
     set n to 0
@@ -164,29 +196,31 @@ end tell'''
     return closed
 
 
-async def _close_known(due: list[dict]) -> tuple[int, list[dict]]:
-    """Close the tabs whose identity _learn_address found, if each still shows the same site (he may have used
-    that tab for something else). Returns (how many closed, the entries left to find by address)."""
-    closed, rest = 0, []
+async def _close_known(due: list[dict]) -> int:
+    """Close the tabs whose identity _learn_address found, if each still shows the same host as the page Jarvis
+    opened (a Safari position can shift onto another tab, and he may have used the tab for something else).
+    Returns how many closed."""
+    closed = 0
     running: dict[str, bool] = {}
+    found = [(x, t) for x in due for t in _idents(x)]
     # Safari tabs are found by position: close the later ones first so the earlier positions stay right.
-    for x in sorted(due, key=lambda x: -int(x.get("tab", 0))):
-        app = x.get("app")
-        if app not in BROWSERS or not ("win" in x or "tabid" in x):
-            rest.append(x)
+    for x, t in sorted(found, key=lambda xt: -int(xt[1].get("tab", 0))):
+        app = t.get("app")
+        if app not in BROWSERS:
             continue
         if app not in running:
             running[app] = (await registry.sh(["pgrep", "-x", app], 5))[0] == 0
         if not running[app]:
             continue                               # the browser was quit: the tab is gone
+        page = _host(x.get("seen") or x["url"])
         if app == "Safari":
-            where = f"tab {int(x['tab'])} of window id {int(x['win'])}"
+            where = f"tab {int(t['tab'])} of window id {int(t['win'])}"
             code, now = await registry.osa(f'tell application "Safari" to return URL of {where}', timeout=10)
-            if code == 0 and now.strip() and _same_site(now.strip(), x.get("seen") or x["url"]):
+            if code == 0 and now.strip() and _host(now.strip()) == page:
                 code, _ = await registry.osa(f'tell application "Safari" to close {where}', timeout=10)
-                closed += code == 0
+                closed += code == 0                       # Safari fails (code != 0) when there is no such tab
         else:
-            tid = int(x["tabid"])
+            tid = int(t["tabid"])
             code, now = await registry.osa(f'''
 tell application "Google Chrome"
     repeat with w in windows
@@ -196,8 +230,8 @@ tell application "Google Chrome"
     end repeat
     return ""
 end tell''', timeout=10)
-            if code == 0 and now.strip() and _same_site(now.strip(), x.get("seen") or x["url"]):
-                code, _ = await registry.osa(f'''
+            if code == 0 and now.strip() and _host(now.strip()) == page:
+                code, out = await registry.osa(f'''
 tell application "Google Chrome"
     repeat with w in windows
         repeat with t in tabs of w
@@ -209,8 +243,8 @@ tell application "Google Chrome"
     end repeat
     return "0"
 end tell''', timeout=10)
-                closed += code == 0
-    return closed, rest
+                closed += code == 0 and out.strip() == "1"   # "0": the tab was gone already
+    return closed
 
 
 def _forget(done: list[dict]) -> None:

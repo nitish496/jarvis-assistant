@@ -404,7 +404,7 @@ def _job_just_asked() -> bool:
     """A bare yes/no is a job's approval only when the job's question is the last one asked: since Jarvis asked it,
     he has not said anything and Jarvis has asked nothing else. Announcements in between (new mail, a reminder)
     do not count. Otherwise the yes answers the conversation."""
-    from jarvis import agents
+    from jarvis import agents, reminders
     from jarvis.core import answer_of
     events = list(hub.transcript)
     if events and events[-1].get("role") == "user" and answer_of(str(events[-1].get("text", ""))) is not None:
@@ -419,6 +419,8 @@ def _job_just_asked() -> bool:
             skip_answer = False
             continue
         skip_answer = False
+        if ev.get("role") == "jarvis" and text.startswith(reminders.SPOKEN_PREFIXES):
+            continue                                 # a reminder is an announcement, even one ending in "?"
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
             return True
         if ev.get("role") != "jarvis" or text.rstrip().endswith("?") or "approv" in text.lower():
