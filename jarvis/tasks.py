@@ -140,13 +140,14 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
         a, b = m[1], m[2]
         day, mon = (int(a), b) if a.isdigit() else (int(b), a)
         if mon in _MONTHS:
-            try:
-                d = date(today.year, _MONTHS.index(mon) + 1, day)
-                if d < today:
-                    d = date(today.year + 1, d.month, d.day)
-                return d.isoformat()
-            except ValueError:
-                return None
+            for year in range(today.year, today.year + 5):      # the next time that day comes (29 Feb: a leap year)
+                try:
+                    d = date(year, _MONTHS.index(mon) + 1, day)
+                except ValueError:
+                    continue
+                if d >= today:
+                    return d.isoformat()
+            return None
     return None
 
 

@@ -490,7 +490,7 @@ def _handle(d: dict) -> None:
         from jarvis import prepared
         item = str(d.get("id", ""))
         if d.get("allow"):
-            keep(asyncio.ensure_future(prepared.approve(item)))   # held until it ends: a dropped task could stop mid-send
+            keep(asyncio.ensure_future(_approve_draft(item)))   # held until it ends: a dropped task could stop mid-send
         else:
             prepared.dismiss(item)
         return
@@ -528,6 +528,12 @@ def _handle(d: dict) -> None:
         _tasks_mod().set_done(d.get("id"), bool(d.get("done", True)))
     elif t == "task_delete":
         _tasks_mod().delete_task(d.get("id"))
+
+
+async def _approve_draft(item_id: str) -> None:
+    """The dashboard's Send on a drafted reply: send it and say how it went (approve() itself says nothing)."""
+    from jarvis import prepared
+    hub.say("jarvis", await prepared.approve(item_id))
 
 
 async def _switch_provider(mode: str) -> None:

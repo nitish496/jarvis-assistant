@@ -225,9 +225,9 @@ def test_drafts_only_for_mail_app_rows(monkeypatch):
 
     async def go():
         prepared.prepare_for([
-            {"sender": "Dean", "address": "dean@uni.edu", "subject": "Fees", "account": "University"},
-            {"sender": "Sam", "address": "sam@x.com", "subject": "Hi", "account": "me@x.com"},
-            {"sender": "Ana", "address": "ana@x.com", "subject": "Hello", "source": "mailapp"},
+            {"sender": "Dean", "address": "dean@example.edu", "subject": "Fees", "account": "University"},
+            {"sender": "Sam", "address": "sam@example.com", "subject": "Hi", "account": "me@x.com"},
+            {"sender": "Ana", "address": "ana@example.com", "subject": "Hello", "source": "mailapp"},
         ])
         await asyncio.sleep(0.01)
     asyncio.run(go())
@@ -273,12 +273,12 @@ def test_stop_everything_cancels_running_jobs(monkeypatch):
 # 14. urgent words are matched as whole words
 def test_urgent_words_match_whole_words_only():
     from jarvis.tools.mail import judge
-    assert judge("Ann", "ann@x.com", "Your feedback on the example") == (0, "")
-    assert judge("Ann", "ann@x.com", "Coffee and bookmarks")[0] == 0
-    score, why = judge("Ann", "ann@x.com", "Exam fees")
+    assert judge("Ann", "ann@example.com", "Your feedback on the example") == (0, "")
+    assert judge("Ann", "ann@example.com", "Coffee and bookmarks")[0] == 0
+    score, why = judge("Ann", "ann@example.com", "Exam fees")
     assert score == 4 and why == "exam, fees"                   # "fees" is not counted again as "fee"
-    assert judge("Ann", "ann@x.com", "Meeting rescheduled")[0] == 4
-    assert judge("Ann", "ann@x.com", "An ideal plan")[0] == 0      # "deal" inside "ideal" is not noise either
+    assert judge("Ann", "ann@example.com", "Meeting rescheduled")[0] == 4
+    assert judge("Ann", "ann@example.com", "An ideal plan")[0] == 0      # "deal" inside "ideal" is not noise either
 
 
 # 15. recall says nothing is saved when nothing matches

@@ -67,10 +67,17 @@ def test_draft_is_written_by_a_silent_writer_with_no_tools(monkeypatch):
             self._parts = ["Dear Dean,", "Thank you for the notice. Alex"]
     w = Writer()
     monkeypatch.setattr(hub, "spawn_agent", lambda note: w)
-    row = {"sender": "Dean", "subject": "Fee due", "address": "dean@example.edu", "date": "today"}
+    from jarvis.tools import mail
+
+    async def text(mid, limit=2500):
+        return "Please pay the fee by Friday." if mid == "<m1@example.edu>" else ""
+    monkeypatch.setattr(mail, "message_text", text)
+    row = {"id": "<m1@example.edu>", "sender": "Dean", "subject": "Fee due", "address": "dean@example.edu",
+           "date": "today"}
     asyncio.run(prepared._draft_mail_reply(row))
     item = prepared.open_items()[0]
     assert w._talk_only is True and "Fee due" in seen["goal"]
+    assert "Please pay the fee by Friday." in seen["goal"]          # the writer sees the mail itself
     assert item["body"].startswith("Dear Dean,") and item["sender"] == "Dean" and item["state"] == "awaiting"
 
 

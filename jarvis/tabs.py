@@ -2,8 +2,9 @@
 
 Every page Jarvis opens (search results, a site it types into, a link he asked for) is written down
 with its address and time. Tabs are closed after TAB_TTL minutes, or at once when he says "close the
-tabs". Only tabs showing exactly the address Jarvis recorded are closed (query included); his own tabs on the
-same site are left alone. A page that redirected somewhere else is not closed, only forgotten.
+tabs". Only tabs showing exactly an address Jarvis recorded are closed (query included); his own tabs on the
+same site are left alone. Pages often move once loaded (a ChatGPT question becomes /c/<id>, Gmail adds #inbox),
+so a few seconds after opening one, the address its tab really shows is recorded too.
 """
 from __future__ import annotations
 
@@ -19,6 +20,8 @@ from jarvis.tools.registry import Tool, ToolError, aq, register, schema
 FILE = config.DATA_DIR / "tabs.json"
 TAB_TTL = 20 * 60          # seconds a tab Jarvis opened may stay
 SWEEP_EVERY = 120
+LOAD_WAIT = 8              # seconds a page gets to load (and redirect) before its real address is read
+BROWSERS = ("Safari", "Google Chrome")
 
 
 def _load() -> list[dict]:
@@ -46,6 +49,31 @@ async def open_page(url: str) -> None:
     if code != 0:
         raise ToolError(f"Could not open the browser: {out}")
     record(url)
+    from jarvis.core import keep
+    keep(asyncio.ensure_future(_learn_address(url)))
+
+
+def _host(url: str) -> str:
+    return urlparse(url).netloc.lower().removeprefix("www.")
+
+
+async def _learn_address(url: str) -> None:
+    """Once the page has loaded, record the address its tab shows (the front tab of a browser on the same site)."""
+    await asyncio.sleep(LOAD_WAIT)
+    for app in BROWSERS:
+        code, _ = await registry.sh(["pgrep", "-x", app], 5)
+        if code != 0:
+            continue
+        tab = "current tab of front window" if app == "Safari" else "active tab of front window"
+        code, out = await registry.osa(f'tell application "{app}" to get URL of {tab}', timeout=10)
+        shown = out.strip() if code == 0 else ""
+        if shown and shown != url and _host(shown) == _host(url):
+            items = _load()                       # read now: the list may have changed while this waited
+            for x in items:
+                if x.get("url") == url:
+                    x["seen"] = shown
+            _save(items)
+            return
 
 
 def _match(url: str) -> list[str]:
@@ -66,12 +94,12 @@ async def close_recorded(older_than: float = 0.0) -> int:
     due = [x for x in items if now - x.get("at", 0) >= older_than]
     if not due:
         return 0
-    keys = sorted({k for x in due for k in _match(x["url"])})
+    keys = sorted({k for x in due for u in (x["url"], x.get("seen") or "") if u for k in _match(u)})
     if not keys:                                   # nothing that can name a tab: just forget these entries
-        _save([x for x in items if x not in due])
+        _forget(due)
         return 0
     closed = 0
-    for app in ("Safari", "Google Chrome"):
+    for app in BROWSERS:
         code, _ = await registry.sh(["pgrep", "-x", app], 5)
         if code != 0:
             continue
@@ -98,8 +126,14 @@ end tell'''
         code, out = await registry.osa(script, timeout=30)
         if code == 0 and out.strip().isdigit():
             closed += int(out.strip())
-    _save([x for x in items if x not in due])
+    _forget(due)
     return closed
+
+
+def _forget(done: list[dict]) -> None:
+    """Drop these entries from the list as it is now: pages recorded while the sweep was running stay."""
+    gone = {(x.get("url"), x.get("at")) for x in done}
+    _save([x for x in _load() if (x.get("url"), x.get("at")) not in gone])
 
 
 async def sweep_forever() -> None:

@@ -113,6 +113,21 @@ end tell'''
     raise ToolError(f"No recent mail matches {search}, in the Mail app or the university inbox.")
 
 
+async def message_text(message_id: str, limit: int = 2500) -> str:
+    """The text of one Mail-app inbox message, found by its Message-ID. "" when it cannot be read."""
+    if not message_id:
+        return ""
+    script = f'''
+tell application "Mail"
+    set m to first message of inbox whose message id is {aq(message_id)}
+    set body to content of m
+    if (length of body) > {limit} then set body to (text 1 thru {limit} of body) & " ...(cut)"
+    return body
+end tell'''
+    code, out = await registry.osa(script, timeout=30)
+    return out.strip() if code == 0 else ""
+
+
 def _compose(to: str, subject: str, body: str, send: bool) -> str:
     return f'''
 tell application "Mail"
@@ -230,18 +245,24 @@ _BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "yout
          "coursera", "udemy", "naukri", "hackerrank", "geeksforgeeks")
 
 
-_STEMS = ("reschedul",)                 # word starts: "rescheduled", "rescheduling"
+# Words that also count in their other forms ("examination", "expired", "invited"). Every other word matches as
+# itself or with a plural s, so "fee" is not found in "feedback" nor "exam" in "example".
+_FORMS = {"exam": r"exam(?:s|ination|inations)?", "expire": r"expir(?:e|es|ed|y|ing)", "grade": r"grade[sd]?",
+          "submit": r"submi(?:t|ts|tted|tting|ssion|ssions)", "register": r"register(?:s|ed|ing)?",
+          "invite": r"invit(?:e|es|ed|ing|ation|ations)", "schedule": r"schedul(?:e|es|ed|ing)",
+          "reschedul": r"reschedul\w*", "verify": r"verif(?:y|ies|ied|ying|ication)", "suspended": r"suspend(?:ed|s)?", "deadline": r"deadlines?"}
 
 
 def _hits(words: tuple, text: str) -> list[str]:
-    """The listed words found in text as whole words (a plural s allowed), each place counted once: "fee" is not
-    in "feedback" or "coffee", "exam" is not in "example", and "fees" is not also counted as "fee"."""
+    """The listed words found in text as whole words, each place counted once ("fees" is not also counted as
+    "fee"). Reported in the order they appear."""
     import re
     taken: list[tuple[int, int]] = []
     found: list[tuple[int, str]] = []
     for w in sorted({x.strip() for x in words}, key=len, reverse=True):
-        tail = r"\w*" if w in _STEMS else r"s?(?!\w)"
-        for m in re.finditer(r"(?<!\w)" + re.escape(w) + tail, text):
+        body = _FORMS.get(w) or (re.escape(w) + ("s?" if w[-1].isalnum() else ""))
+        pat = ("(?<!\\w)" if w[0].isalnum() else "") + body + ("(?!\\w)" if w[-1].isalnum() else "")
+        for m in re.finditer(pat, text):
             if not any(m.start() < b and a < m.end() for a, b in taken):
                 taken.append(m.span())
                 if w not in (f for _, f in found):

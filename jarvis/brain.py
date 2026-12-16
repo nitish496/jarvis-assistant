@@ -381,12 +381,32 @@ def effort_for(model: str, effort: str) -> str:
     return effort
 
 
+_TOOL_BLOCKS = ("tool_use", "tool_result", "server_tool_use", "web_search_tool_result")
+
+
+def _has_tool_blocks(history: list) -> bool:
+    for m in history:
+        content = m.get("content") if isinstance(m, dict) else getattr(m, "content", None)
+        if isinstance(content, list):
+            for b in content:
+                kind = b.get("type") if isinstance(b, dict) else getattr(b, "type", None)
+                if kind in _TOOL_BLOCKS:
+                    return True
+    return False
+
+
 def _job_just_asked() -> bool:
-    """A bare yes/no is a job's approval only when the last thing Jarvis said was that job's question; otherwise it
-    answers whatever he asked in the conversation."""
+    """A bare yes/no is a job's approval only when the job's question is the last one asked: since Jarvis asked it,
+    he has not said anything and Jarvis has asked nothing else. Announcements in between (new mail, a reminder)
+    do not count. Otherwise the yes answers the conversation."""
     from jarvis import agents
-    said = [ev for ev in hub.transcript if ev.get("role") == "jarvis"]
-    return bool(said) and said[-1].get("text") == agents.ASK_LINE
+    for ev in reversed(hub.transcript):
+        text = str(ev.get("text", ""))
+        if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
+            return True
+        if ev.get("role") != "jarvis" or text.rstrip().endswith("?"):
+            return False
+    return False
 
 
 def _is_mute(text: str) -> bool:
@@ -467,7 +487,10 @@ class Brain:
     def _tool_list(self) -> list[dict]:
         if self._chat_only or self._talk_only:       # a turn meant to call nothing gets no web search either
             return []
-        tools = [dict(t) for t in self._params()]
+        return self._all_tools(self._params())
+
+    def _all_tools(self, params: list[dict]) -> list[dict]:
+        tools = [dict(t) for t in params]
         if hub.capabilities.get("Web", True):
             tools.append(dict(WEB_SEARCH))
         if tools:
@@ -511,6 +534,12 @@ class Brain:
         tools = self._tool_list()
         if tools:
             kw["tools"] = tools
+        elif (self._chat_only or self._talk_only) and _has_tool_blocks(self.history):
+            # The API refuses a history holding tool calls unless tools are defined: define them as usual (which also
+            # keeps the prompt cache) and forbid their use this turn.
+            tools = self._all_tools([t for t in registry.tool_params() if t["name"] not in self.skip_tools])
+            if tools:
+                kw["tools"], kw["tool_choice"] = tools, {"type": "none"}
         return kw
 
     # ---------------------------------------------------------------- output helpers
@@ -1109,6 +1138,7 @@ class BrainHost:
     def spawn(self, note: str, name: str | None = None) -> "Brain":
         """A silent sub-agent on the server in use now (or on the named server). It uses the stronger model where there is one."""
         b = make_brain(name or self.active)
+        b.server = name or self.active             # so a failover does not try the same server again
         b.quiet, b.role_note, b.skip_tools = True, note, ("delegate", "make_plan", "daily_briefing", "set_timer")
         b.smart = True
         return b

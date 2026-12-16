@@ -29,20 +29,28 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
         raise RuntimeError("Background agents are not available right now.")
     last: Exception | None = None
     others = [] if hub.provider == "local" else [n for n in config.cloud_chain() if n != "local"]
+    tried: set = set()
     for name in [None] + others:                   # on the local model nothing may go to a cloud server
+        if name in tried:
+            continue                               # the server in use is usually first in the chain as well
+        b = None
         try:
             b = hub.spawn_agent(NOTE + note) if name is None else hub.spawn_agent(NOTE + note, name)
+            tried.add(getattr(b, "server", None) or name)
             b._talk_only = talk_only
             if on_brain:
                 on_brain(b)
             await asyncio.wait_for(b._chat(goal), seconds)
-            if getattr(b, "failed", False):        # refused, cut off or errored: its apology is not a report
+            if getattr(b, "failed", False):        # refused or cut off: its apology is not a report
                 raise RuntimeError(" ".join(p.strip() for p in b._parts if p.strip()) or "the request failed")
             return " ".join(p.strip() for p in b._parts if p.strip())
         except (asyncio.CancelledError, asyncio.TimeoutError):
             raise                                  # out of time or stopped: not a server problem
         except Exception as e:  # noqa: BLE001
             last = e
+            if b is not None and getattr(b, "_turn_steps", None):
+                # Steps already ran (notes made, tasks added): starting the goal again elsewhere would repeat them.
+                raise RuntimeError(f"stopped partway: {str(e)[:160]}") from e
             hub.activity(f"{name or 'server'} could not do the job ({type(e).__name__}); trying the next one", "warn")
     raise RuntimeError(f"no server could do the job: {str(last)[:160]}")
 
@@ -127,7 +135,8 @@ def stop_all() -> int:
     """The kill switch: mark every job stopped and cancel the sub-agents still running, so none keeps calling the
     model. Returns how many jobs were ended."""
     count = jobs.stop_all()
-    for task in list(_tasks.values()):
+    from jarvis import prepared                       # the mail-reply writers are sub-agents too
+    for task in list(_tasks.values()) + list(prepared._tasks):
         if not task.done():
             task.cancel()
     _tasks.clear()

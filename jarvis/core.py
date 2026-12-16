@@ -49,6 +49,16 @@ def answer_word(text: str) -> str:
     from . import textnorm
     return textnorm.clean(text, "'")
 
+
+def answer_of(text: str) -> Optional[bool]:
+    """True/False when a short reply answers a question ("yes", "yes, go ahead", "no thanks, not now"), else None.
+    The same rule as the voice part: the whole reply is an answer, or a reply of up to four words starts with one."""
+    c = answer_word(text)
+    for words, value in ((YES_WORDS, True), (NO_WORDS, False)):
+        if c in words or (len(c.split()) <= 4 and any(c.startswith(x + " ") for x in words)):
+            return value
+    return None
+
 Listener = Callable[[dict], None]
 CommandHandler = Callable[[str, str], Awaitable[None]]      # (text, source)
 
@@ -196,10 +206,10 @@ class Hub:
         # A typed/spoken yes or no answers a waiting permission question. It must
         # not go through interrupt(), which would deny the question first.
         if self._pending:
-            word = answer_word(text)
-            if word in YES_WORDS or word in NO_WORDS:
+            answer = answer_of(text)
+            if answer is not None:
                 self.say("user", text, source)
-                self.resolve_permission(None, word in YES_WORDS)
+                self.resolve_permission(None, answer)
                 return None
         if self._command_handler is None:
             return None

@@ -66,6 +66,9 @@ class JarvisMenu(rumps.App):
 
     def stop_all(self, _=None) -> None:
         hub.interrupt_threadsafe()
+        if hub.loop:                                   # "Stop All" also ends the background jobs
+            from jarvis import agents
+            hub.loop.call_soon_threadsafe(agents.stop_all)
 
     def check_permissions(self, _=None) -> None:
         from jarvis import permcheck

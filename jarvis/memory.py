@@ -194,6 +194,8 @@ def context(query: str = "", limit: int = CONTEXT_LIMIT, require_match: bool = F
     with the query (a lookup must not answer with unrelated notes)."""
     notes = _load()
     q = _tokens(query or _focus)
+    if require_match and not q:
+        return []                                   # nothing to match on: no note can be an answer
     scored = []
     for n in notes:
         overlap = len(q & _tokens(n["text"])) if q else 0

@@ -113,8 +113,7 @@ async def approve(item_id: str) -> str:
         finally:
             _sending.discard(item_id)
         _set(item_id, state="sent", sent_at=time.time())
-        hub.say("jarvis", f"Sent, sir. {out}")
-        return out
+        return out                     # the caller says it (the brain replies, the dashboard shows it)
     _set(item_id, state="read")
     return "Marked as read."
 
@@ -124,16 +123,21 @@ def dismiss(item_id: str) -> bool:
 
 
 async def _draft_mail_reply(row: dict) -> None:
-    from jarvis import agents
+    from jarvis import agents, jobs
+    from jarvis.tools import mail
+    text = await mail.message_text(row.get("id", ""))
+    if not text:            # the writer has no tools: without the message itself a draft would be guesswork
+        print(f"[prepared] no draft: could not read the mail from {row.get('sender', '')}")
+        return
     goal = (f"Write the reply to this email.\nFrom: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\n"
-            f"Received: {row.get('date', '')}")
+            f"Received: {row.get('date', '')}\n\n{text}")
     try:
         body = await agents.run_on_any(note(), goal, 120, talk_only=True)
     except Exception as e:  # noqa: BLE001 - every server failed: nothing is queued, nothing is sent
         print(f"[prepared] draft failed: {e!r}")
         return
     body = (body or "").strip()
-    if not body:
+    if not body or jobs.is_stopped():             # "stop everything" came while it was being written
         return
     item = add("mail_reply", f"Reply to {row.get('sender', 'them')}: {row.get('subject', '')}", body,
                sender=row.get("sender", ""), subject=row.get("subject", ""), address=row.get("address", ""))

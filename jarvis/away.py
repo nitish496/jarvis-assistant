@@ -92,7 +92,7 @@ async def gather() -> list[dict]:
             print(f"[away] {e}")
     try:
         for m in await mail.unread_rows(quiet=True):
-            if m.get("score", 0) >= 2:
+            if m.get("score", 0) >= 2 and m.get("source") == "mailapp":   # send_reply answers only Mail-app mail
                 rows.append({"source": "mail", "who": m["sender"], "texts": [m["subject"]],
                              "address": m.get("address", ""), "subject": m["subject"]})
     except ToolError as e:
