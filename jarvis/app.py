@@ -301,6 +301,7 @@ class JarvisApp:
 
     async def _shutdown(self) -> None:
         log.info("shutting down")
+        _clear_pid()
         if self.voice is not None:
             try:
                 self.voice.stop()
@@ -447,19 +448,26 @@ def main(argv=None) -> int:
 def _mark_running(pid_file: Path) -> None:
     """Leave our pid where `backup restore` can see that Jarvis is running, whatever port it uses."""
     import atexit
+    global _PID_FILE
     try:
         pid_file.parent.mkdir(parents=True, exist_ok=True)
         pid_file.write_text(str(os.getpid()))
     except OSError:
         return
+    _PID_FILE = pid_file
+    atexit.register(_clear_pid)
 
-    def _clear() -> None:
-        try:
-            if pid_file.read_text().strip() == str(os.getpid()):
-                pid_file.unlink()
-        except OSError:
-            pass
-    atexit.register(_clear)
+
+_PID_FILE: Path | None = None
+
+
+def _clear_pid() -> None:
+    """Quitting from the menu bar ends the process without running atexit, so _shutdown calls this too."""
+    try:
+        if _PID_FILE is not None and _PID_FILE.read_text().strip() == str(os.getpid()):
+            _PID_FILE.unlink()
+    except OSError:
+        pass
 
 
 def _wait_headless(app: JarvisApp) -> int:

@@ -387,3 +387,18 @@ def test_attach_registers_handler(isolated):
 def test_morning_briefing_keeps_its_description():
     from jarvis.brain import Brain
     assert (Brain._morning.__doc__ or "").startswith("He said good morning")
+
+
+def test_a_question_asked_when_nothing_runs_leaves_jarvis_idle(isolated):
+    """A standing job's question, once answered, must not leave the hub 'thinking' with no request (it would
+    keep the start-up briefing waiting for ever)."""
+    async def scenario():
+        hub.bind_loop(asyncio.get_running_loop())
+        hub.set_state("idle")
+        b = Brain(client=ExplodingClient())
+        fut = asyncio.ensure_future(hub.ask_permission("do a thing", tool="x"))
+        await asyncio.sleep(0)
+        hub.resolve_permission(None, True)
+        await fut
+        return hub.state
+    assert go(scenario()) == "idle"

@@ -574,7 +574,9 @@ def test_easy_check_matches_whole_job_words_with_their_endings():
                  "what are codes of conduct"):
         assert B.Brain.is_easy(easy), easy
     for hard in ("set a reminder for six", "rewrite this", "summarize this page", "coding help",
-                 "translate hello", "compare two phones", "fixing my wifi", "my morning briefing"):
+                 "translate hello", "compare two phones", "fixing my wifi", "my morning briefing",
+                 "an explanation of this contract", "summarization of my inbox", "comparisons of phones",
+                 "translations please", "explain the codebase", "he reminds me"):
         assert not B.Brain.is_easy(hard), hard
 
 

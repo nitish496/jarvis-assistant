@@ -57,3 +57,6 @@ The first version made to be installed by other people.
 - A held away-mode reply sent while new ones are drafted is not offered again; old drafts still waiting are never
   dropped to make room. Viewing a file on an external drive or a mail attachment works again.
 - The release workflow refuses a tag that does not match `VERSION`.
+- Viewing files from a backup disk skips its hidden and Library folders (keys, logins); restore refuses a backup
+  with unsafe or no files instead of wiping data; short requests like "an explanation of this contract" are no
+  longer sent to the small model.

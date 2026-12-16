@@ -180,3 +180,22 @@ def test_the_host_switch_takes_a_readiness_already_checked(monkeypatch):
     h = B.BrainHost()
     mode, _, line = h.switch("local", False, ready=(False, "Ollama is not running."))
     assert mode == "cloud" and line == "Ollama is not running."
+
+
+def test_the_local_model_is_checked_once_at_the_switch_not_every_12_seconds(monkeypatch):
+    import asyncio
+    hub, asked = Hub(), []
+
+    def ready():
+        asked.append(1)
+        return False, "not installed"            # stays offline and on the cloud model for the whole outage
+    real = netwatch.Watch
+    monkeypatch.setattr(netwatch, "Watch", lambda *a, **k: real(*a, probe=lambda: False, **k))
+    monkeypatch.setattr(netwatch, "EVERY", 0.01)
+
+    async def go():
+        t = asyncio.create_task(netwatch.run(hub, lambda *a, **k: ("cloud", "m", "l"), ready, None))
+        await asyncio.sleep(0.4)
+        t.cancel()
+    asyncio.run(go())
+    assert len(asked) == 1

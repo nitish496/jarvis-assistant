@@ -69,7 +69,8 @@ def _view_path(path: str) -> Path:
     except Exception:
         real = p
     if real == HOME or HOME in real.parents:
-        return _p(path)
+        _p(path)
+        return real                       # open what was checked: a link swapped in afterwards is not followed
     roots = [Path("/Volumes"), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(),
              Path("/private/var/folders")]
     if not any(r in real.parents for r in roots):
@@ -77,7 +78,12 @@ def _view_path(path: str) -> Path:
                         "attached ones.")
     if SECRET_FILE.match(real.name) and not _EXAMPLE.search(real.name):
         raise ToolError("That file holds secrets (keys or logins), so I will not touch it.")
-    return p
+    # A backup disk or another Mac's disk holds a whole home folder: its hidden folders (.ssh, .config/gh,
+    # .password-store ...) and Library (Keychains) hold keys and logins, so they are not looked into either.
+    if any(x.startswith(".") or x == "Library" for x in real.parts[1:]):
+        raise ToolError("That is in a hidden or Library folder, where keys and logins are kept, so I will not "
+                        "look at it.")
+    return real
 
 
 def _is_protected(p: Path) -> bool:

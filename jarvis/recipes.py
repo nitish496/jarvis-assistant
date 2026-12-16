@@ -47,6 +47,9 @@ def _taken_by_skill(slug: str) -> bool:
     return md.exists() and not _is_recipe(md)
 
 
+DAMAGED = "\0damaged"       # not any name a recipe can have
+
+
 def _name_of(slug: str) -> str | None:
     """The full name a saved recipe was given, or None when there is no recipe under that slug."""
     try:
@@ -54,7 +57,7 @@ def _name_of(slug: str) -> str | None:
     except OSError:
         return None
     except UnicodeDecodeError:
-        return ""                       # a file is there, damaged: the slug is taken
+        return DAMAGED                  # a file is there, damaged: the slug is taken, not reused
     return next((x[6:].strip() for x in head if x.startswith("Name: ")), "")
 
 

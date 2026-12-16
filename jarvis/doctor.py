@@ -53,8 +53,8 @@ def _env_file() -> tuple[str, str, str]:
     env = config.ROOT / ".env"
     if not env.exists():
         if any(config.keys(p) for p in ("claude", "gemini", *config.OPENAI_PROVIDERS)):
-            return NOTE, "No .env settings file (keys come from the environment)", \
-                "Fine as it is; run scripts/install.sh if you want the settings kept in .env."
+            return NOTE, "No .env settings file (keys come from this terminal's environment)", \
+                "Jarvis started at login or from the Dock does not see them: run scripts/install.sh to keep them in .env."
         return FIX, "No .env settings file", "Run scripts/install.sh (it asks for your key and writes .env)."
     mode = stat.S_IMODE(env.stat().st_mode)
     if mode & 0o077:

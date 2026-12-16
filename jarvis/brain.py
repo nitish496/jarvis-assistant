@@ -476,12 +476,12 @@ class Brain:
         t = _norm(text)
         if not t or len(t.split()) > 8:
             return False
-        # Whole words, with their usual endings, so "reminder", "rewrite", "summarize" and "coding" count too,
-        # but "planet", "fixture" and "briefly" do not.
+        # Job words match from their start ("reminder", "summarization", "explanation", "codebase" all count), except
+        # the few ordinary words that only begin the same way.
+        t2 = re.sub(r"\b(planet|planets|plane|planes|plant|plants|fixture|fixtures|briefly|codes?\b)", " ", t)
         if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or re.search(
-                r"\b(remind(er|ers|ed|ing)?|(re)?(write|writes|writing|wrote|written)|explain(s|ed|ing)?"
-                r"|plan(s|ned|ning)?|research(es|ed|ing)?|compar(e|es|ed|ing|ison)|summar(y|ies|i[sz](e|es|ed|ing))"
-                r"|translat(e|es|ed|ing|ion)|code|coding|fix(es|ed|ing)?|build(s|ing)?|brief(ing|s)?|morning)\b", t):
+                r"\b(remind|write|rewrit|wrote|writing|explain|explanation|plan\b|plans\b|planning|planned|research"
+                r"|compar|summar|translat|code\b|codebase|coding|fix\b|fixes|fixed|fixing|build|brief\b|briefing|morning)", t2):
             return False
         return True
 

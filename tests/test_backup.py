@@ -73,8 +73,18 @@ def test_a_zip_that_is_not_a_backup_or_reaches_outside_is_refused(data, tmp_path
         z.writestr("../../outside.txt", "gotcha")
         z.writestr("/abs.txt", "gotcha")
         z.writestr("memory.json", '{"notes": ["restored"]}')
-    n, _ = backup.restore(evil)
-    assert n == 1 and not (tmp_path / "outside.txt").exists() and "restored" in (data / "memory.json").read_text()
+    with pytest.raises(ValueError, match="unsafe"):
+        backup.restore(evil)
+    assert not (tmp_path / "outside.txt").exists() and "He likes tea" in (data / "memory.json").read_text()
+
+
+def test_a_backup_with_nothing_in_it_does_not_wipe_the_data(data, tmp_path):
+    empty = tmp_path / "empty.zip"
+    with zipfile.ZipFile(empty, "w") as z:
+        z.writestr(backup.MARK, "x")
+    with pytest.raises(ValueError, match="no files"):
+        backup.restore(empty)
+    assert (data / "memory.json").exists() and (data / "recipes" / "tea.md").exists()
 
 
 def test_nothing_to_back_up_says_so(tmp_path, monkeypatch):
@@ -94,12 +104,14 @@ def test_restore_sees_jarvis_running_on_another_port(data, monkeypatch):
     """`--port 9999` leaves the default port free; the pid file still tells restore Jarvis is up."""
     import subprocess as sp
     import sys
-    child = sp.Popen([sys.executable, "-c", "import time, sys; sys.argv[0]='jarvis'; time.sleep(30)", "jarvis.app"])
+    monkeypatch.setattr(backup, "APP_COMMAND", ("fake-jarvis-marker",))
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "fake-jarvis-marker"])
     try:
         (Path(config.DATA_DIR) / "app.pid").write_text(str(child.pid))
         assert backup._app_alive()
         monkeypatch.undo()                       # the real _running, not the fixture's stub
         monkeypatch.setattr(config, "DATA_DIR", data)
+        monkeypatch.setattr(backup, "APP_COMMAND", ("fake-jarvis-marker",))
         assert backup._running()
     finally:
         child.kill()
@@ -112,3 +124,24 @@ def test_the_app_marks_itself_running_and_clears_it(tmp_path):
     f = tmp_path / "app.pid"
     app._mark_running(f)
     assert f.read_text() == str(os.getpid())
+
+
+def test_a_pid_reused_by_another_program_is_not_jarvis(data, monkeypatch):
+    monkeypatch.setattr(backup, "APP_COMMAND", ("fake-jarvis-marker",))
+    import subprocess as sp
+    import sys
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "jarvis_tests_only"])
+    try:
+        (Path(config.DATA_DIR) / "app.pid").write_text(str(child.pid))
+        assert not backup._app_alive()
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_shutdown_removes_the_pid_file(tmp_path):
+    from jarvis import app
+    f = tmp_path / "app.pid"
+    app._mark_running(f)
+    app._clear_pid()
+    assert not f.exists()

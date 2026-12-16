@@ -132,3 +132,20 @@ def test_view_file_still_takes_files_from_external_drives_and_attachments(tmp_pa
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(ToolError, match="Gemini key"):            # got past the path check
         asyncio.run(screen.view_file(str(img)))
+
+
+def test_view_file_does_not_look_into_a_backup_disk_s_hidden_or_library_folders():
+    for path in ("/Volumes/Backup/Users/x/.config/gh/hosts.yml", "/Volumes/Backup/Users/x/.ssh/config",
+                 "/Volumes/Backup/Users/x/.password-store/bank.gpg", "/Volumes/Backup/Users/x/Library/Keychains/x.png"):
+        with pytest.raises(ToolError, match="hidden or Library"):
+            files._view_path(path)
+
+
+def test_view_file_opens_the_file_it_checked_not_a_link_swapped_in(tmp_path):
+    """The path handed on is the resolved one, so the upload reads exactly what passed the check."""
+    real = tmp_path / "photo.png"
+    real.write_bytes(b"x")
+    link = tmp_path / "link.png"
+    link.symlink_to(real)
+    got = files._view_path(str(link))
+    assert got == real.resolve() and not got.is_symlink()

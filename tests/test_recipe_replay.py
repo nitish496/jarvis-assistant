@@ -312,7 +312,8 @@ def test_a_damaged_recipe_file_does_not_stop_jarvis(tmp_path, monkeypatch):
     assert recipes.move_old() == 0
     assert (old / "junk.md").exists()
     assert recipes.find_by_name("tea time") is None
-    assert recipes._name_of("broken") == ""          # taken: a new recipe must not overwrite it
+    assert recipes._name_of("broken") == recipes.DAMAGED
+    assert recipes._free_slug("broken") == "broken-2"   # a new recipe of that name must not overwrite it
 
 
 def test_the_skills_list_skips_a_damaged_file(tmp_path, monkeypatch):

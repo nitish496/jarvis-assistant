@@ -277,7 +277,7 @@ class Hub:
             return False
         finally:
             if self.state == "waiting_permission":
-                self.set_state(prev if prev in ("thinking", "speaking") else "thinking")
+                self.set_state(prev if prev in ("idle", "thinking", "speaking") else "thinking")
 
     def resolve_permission(self, pid: Optional[str], allowed: bool, status: Optional[str] = None) -> bool:
         """pid=None resolves the oldest pending request (used by voice 'yes'/'no')."""

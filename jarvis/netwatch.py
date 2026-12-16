@@ -76,8 +76,8 @@ async def run(hub, switch, ready, say) -> None:
     while True:
         try:
             ok = await loop.run_in_executor(None, w.probe)
-            if not ok:
-                # Whether the local model is ready is a blocking call to Ollama (slow or hanging exactly when things
+            if not ok and w.online and w.fails + 1 >= GONE_AFTER and w.hub.provider == "cloud":
+                # Only when about to switch (not on every failed check of a long outage). Whether the local model is ready is a blocking call to Ollama (slow or hanging exactly when things
                 # go wrong): asked here, off the loop, and handed to step() and the switch, which run on the loop.
                 r = await loop.run_in_executor(None, ready)
                 w.ready = lambda r=r: r

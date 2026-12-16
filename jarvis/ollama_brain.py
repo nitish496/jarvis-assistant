@@ -227,6 +227,11 @@ def _tags(timeout: float = 1.5) -> list[dict]:
         return json.loads(r.read()).get("models", [])
 
 
+def _pick(models: list) -> str:
+    able = [m["name"] for m in models if "tools" in (m.get("capabilities") or [])]
+    return (able or [m["name"] for m in models] or [""])[0]
+
+
 def model_name() -> str:
     """JARVIS_OLLAMA_MODEL if set, else the first installed model that can call tools."""
     global _model
@@ -234,9 +239,7 @@ def model_name() -> str:
         return config.OLLAMA_MODEL
     if _model is None:
         try:
-            models = _tags()
-            able = [m["name"] for m in models if "tools" in (m.get("capabilities") or [])]
-            _model = (able or [m["name"] for m in models] or [""])[0]
+            _model = _pick(_tags())
         except Exception:
             return "ollama"
     return _model or "ollama"
@@ -248,10 +251,11 @@ def ollama_ready(start: bool = False) -> tuple[bool, str]:
     global _model
     for attempt in range(2):
         try:
-            if not _tags():
+            models = _tags()
+            if not models:
                 return False, NO_MODEL
-            _model = None
-            return (True, "") if model_name() not in ("", "ollama") else (False, NO_MODEL)
+            _model = _pick(models)           # refreshed in one step: never cleared, so no request waits on Ollama
+            return (True, "") if config.OLLAMA_MODEL or _model else (False, NO_MODEL)
         except Exception:
             if attempt or not start:
                 break

@@ -24,6 +24,7 @@ SKIP = {"app.pid", "window.pid", "glow.pid", "glow.on", "brief.stamp", "morning_
         "timings.jsonl"}
 SKIP_DIRS = {"uploads"}                     # files he dropped on the dashboard: his own copies stay where they were
 MARK = "jarvis-backup.txt"
+APP_COMMAND = ("jarvis.app", "jarvis/app.py")      # what the running Jarvis shows in the process list
 
 
 def _files(root: Path) -> list[Path]:
@@ -73,11 +74,11 @@ def _app_alive() -> bool:
     except PermissionError:
         pass
     try:
-        cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
+        cmd = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
                              timeout=5).stdout
     except Exception:
         return True                     # cannot tell: be careful
-    return "jarvis" in cmd
+    return any(x in cmd for x in APP_COMMAND)
 
 
 def _running() -> bool:
@@ -106,12 +107,16 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
         for info in z.infolist():
             name = info.filename
             parts = Path(name).parts
-            if (name == MARK or name.endswith("/") or name.startswith("/") or ".." in parts or "\\" in name
-                    or (info.external_attr >> 16) & 0o170000 == 0o120000):        # no links, nothing outside
+            if name == MARK or name.endswith("/"):
                 continue
+            if (name.startswith("/") or ".." in parts or "\\" in name
+                    or (info.external_attr >> 16) & 0o170000 == 0o120000):        # no links, nothing outside
+                raise ValueError(f"That backup holds an unsafe entry ({name}); I will not restore it.")
             if parts[0] in SKIP_DIRS or Path(name).name in SKIP:
                 continue
             members.append(info)
+        if not members:
+            raise ValueError("That backup holds no files.")
         data = Path(config.DATA_DIR)
         before = None
         if data.exists() and _files(data):

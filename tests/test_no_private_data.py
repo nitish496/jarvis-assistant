@@ -27,7 +27,13 @@ def _real_phone(text: str) -> bool:
     return digits not in DUMMY_PHONES and len(set(digits)) > 3      # 90000 00000, 98888 77777: placeholders
 
 
+def _in_git() -> bool:
+    return subprocess.run(["git", "rev-parse", "--git-dir"], cwd=REPO, capture_output=True).returncode == 0
+
+
 def _tracked() -> list[Path]:
+    if not _in_git():
+        pytest.skip("not a git checkout (an unpacked release): nothing to list")
     out = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, check=True).stdout
     return [REPO / n for n in out.decode().split("\0") if n]
 
@@ -71,4 +77,6 @@ def test_private_words_listed_locally_are_not_committed():
 
 
 def test_the_private_words_file_itself_is_never_committed():
+    if not _in_git():
+        pytest.skip("not a git checkout")
     assert subprocess.run(["git", "check-ignore", "-q", ".private-words"], cwd=REPO).returncode == 0
