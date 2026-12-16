@@ -19,7 +19,9 @@ SCREEN_OR_MODEL = {"click_on_screen", "type_text", "type_into_box", "press_keys"
 # so a recipe with one of these is left to the model, which reads the result out.
 READS = re.compile(r"^(check_|read_|list_|search_|find_|get_|look_|phone_look|phone_status|view_|recall$|news$|weather$|"
                    r"now_playing$|current_page$|system_stats$|daily_briefing$|mail_attention$|claude_task_status$|"
-                   r"what_can_you_do$|study_plan$|make_plan$|phone_ask$)|_unread$")
+                   r"what_can_you_do$|study_plan$|make_plan$|phone_ask$|usage_report$|browser_page$|browser_controls$|"
+                   r"calendar_events$|plan_my_day$|script_length$|week_recap$|whats_coming$|pick_idea$|good_night$)"
+                   r"|_unread$")
 
 
 def replayable(calls: list) -> list:

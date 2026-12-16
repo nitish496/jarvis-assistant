@@ -386,3 +386,34 @@ def test_a_request_that_fails_early_does_not_look_part_answered():
     except RuntimeError:
         pass
     assert b._said == "" and b._parts == []
+
+
+def test_tools_that_answer_with_information_are_never_replayed_blind():
+    """A replay only says "Done, sir.", so a recipe of "how much have I spent?" must go to the model to read out."""
+    from jarvis.tools.recipe_tools import READS, replayable
+    for name in ("usage_report", "browser_page", "calendar_events", "plan_my_day", "week_recap", "whats_coming",
+                 "pick_idea", "good_night", "script_length", "browser_controls"):
+        assert READS.search(name), name
+    assert replayable([("usage_report", {})]) == []
+
+
+def test_a_recipe_that_fails_part_way_is_finished_by_the_main_model(tmp_path, monkeypatch):
+    from jarvis.brain import Brain
+    from jarvis.core import hub
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Study setup", "d", ["open a", "open b"])
+    recipes.save_calls(slug, [("open_app", {"name": "A"}), ("open_app", {"name": "B"})])
+
+    async def failing(name, inp=None):
+        return (inp or {}).get("name") == "A", "x"
+    monkeypatch.setattr(registry, "execute", failing)
+    monkeypatch.setattr(hub, "activity", lambda *a, **k: None)
+    b = Brain(speak=lambda s: None)
+    b._easy = True                                  # a short recipe name looks like an easy request
+    seen = []
+
+    async def chat(text):
+        seen.append(b._easy)
+    b._chat = chat
+    assert asyncio.run(b._fast_path("study setup")) is True
+    assert seen == [False]

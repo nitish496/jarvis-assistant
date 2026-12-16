@@ -223,3 +223,14 @@ def test_boxes_are_named_by_fixed_attributes_in_both_label_rules():
     from jarvis.tools import browser
     rule = "(box?e.getAttribute('name'):(e.innerText||e.textContent||e.value))"
     assert rule in browser.LABEL_JS and rule in browser.INDEX_JS
+
+
+def test_files_can_be_saved_to_icloud_and_cloud_drives_but_not_other_library_folders():
+    home = files.HOME
+    assert files._p("~/Library/Mobile Documents/com~apple~CloudDocs/notes.txt", write=True)
+    assert files._p("~/Library/CloudStorage/GoogleDrive-x/My Drive/notes.txt", write=True)
+    for bad in ("~/Library/LaunchAgents/x.plist", "~/Library/Mobile Documents/.hidden/x.sh",
+                "~/Library/Application Support/x.txt"):
+        with pytest.raises(ToolError):
+            files._p(bad, write=True)
+    assert home == files.HOME

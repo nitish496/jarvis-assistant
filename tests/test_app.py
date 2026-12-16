@@ -354,3 +354,28 @@ def test_a_question_that_comes_up_as_the_briefing_starts_is_waited_for(monkeypat
         await asyncio.wait_for(app._morning_brief(hub), 5)
     asyncio.run(go())
     assert ran == ["Give me my daily briefing."] and not short and stamp.exists()
+
+
+def test_a_voice_cut_in_waits_for_the_spoken_command_then_briefs(monkeypatch):
+    """Speaking over the briefing stops it before his words are transcribed: it is given after his command."""
+    import asyncio
+    ran = []
+
+    async def handler(text, source):
+        ran.append(text)
+        await asyncio.sleep(0.3)
+    app, hub, short, stamp = _brief_app(monkeypatch, handler)
+    app.BRIEF_CUT_WAIT = 3
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        job = asyncio.create_task(app._morning_brief(hub))
+        await asyncio.sleep(0.05)
+        hub.interrupt(announce=False)                          # he spoke over it; words still being heard
+        await asyncio.sleep(1.2)
+        assert not stamp.exists()
+        hub.submit("what's the weather", "voice")
+        await asyncio.wait_for(job, 8)
+    asyncio.run(go())
+    assert ran == ["Give me my daily briefing.", "what's the weather", "Give me my daily briefing."]
+    assert stamp.exists() and not short

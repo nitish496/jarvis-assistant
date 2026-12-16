@@ -686,6 +686,7 @@ class Brain:
                 if finished:
                     return True                          # done with no model call
                 if note:
+                    self._easy = False                   # a half-done multi-step job: the main model, not the small one
                     await self._chat(f"{text}\n\n{note}")   # the model finishes it, knowing what already ran
                     return True
         from jarvis import fastinfo

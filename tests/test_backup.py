@@ -361,3 +361,35 @@ def test_a_backup_that_fails_part_way_leaves_no_broken_zip(data, tmp_path, monke
     with pytest.raises(OSError):
         backup.create(out)
     assert list(out.glob("*.zip")) == []
+
+
+def test_the_port_reads_free_right_after_jarvis_closed_it_but_taken_while_it_listens():
+    import socket
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    port = srv.getsockname()[1]
+    srv.listen()
+    assert config.port_taken("127.0.0.1", port)
+    cli = socket.create_connection(("127.0.0.1", port))
+    conn, _ = srv.accept()
+    conn.close()                    # the server side closes first: its end lingers in TIME_WAIT
+    srv.close()
+    cli.close()
+    assert not config.port_taken("127.0.0.1", port)
+
+
+def test_a_backup_is_not_written_inside_the_data_folder(data):
+    with pytest.raises(ValueError, match="outside"):
+        backup.create(config.DATA_DIR / "sub")
+    assert backup.main(["--to", str(config.DATA_DIR)]) == 1
+
+
+def test_memory_kept_outside_the_data_folder_is_named_as_left_out(data, tmp_path, monkeypatch, capsys):
+    outside = tmp_path / "elsewhere-memory.json"
+    outside.write_text("{}")
+    monkeypatch.setattr(config, "MEMORY_FILE", outside)
+    monkeypatch.setattr(config, "SETTINGS_FILE", config.DATA_DIR / "settings.json")
+    assert backup.left_out() == [outside]
+    assert backup.main(["--to", str(tmp_path / "out")]) == 0
+    assert "Not in it: " + str(outside) in capsys.readouterr().out

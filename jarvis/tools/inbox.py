@@ -212,6 +212,12 @@ def _pick_thread(threads: list, to: str) -> dict:
 
     hits = [t for t in threads if want and any(want in n for n in names(t))]
     exact = [t for t in hits if want in names(t)]
+    if len({str(t.get("thread_id")) for t in exact}) > 1:
+        solo = [t for t in exact if len(t.get("users") or []) <= 1]      # their own chat over a group they are in
+        if len({str(t.get("thread_id")) for t in solo}) == 1:
+            return solo[0]
+        shown = ", ".join(str(t.get("thread_title") or names(t)[0]) for t in exact[:4])
+        raise ToolError(f"More than one Instagram chat is called {to}: {shown}. Which one did you mean?")
     if exact:
         return exact[0]
     if len({str(t.get("thread_id")) for t in hits}) > 1:

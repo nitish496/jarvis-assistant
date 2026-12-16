@@ -182,6 +182,7 @@ class JarvisApp:
             except Exception as e:
                 log.error("could not speak brief: %r", e)
 
+    BRIEF_CUT_WAIT = 12                     # seconds for a spoken command to arrive after a voice cut-in
     BRIEF_WAIT = 1800                     # seconds to wait for his own request to finish before briefing
     BRIEF_TRIES = 2                       # a briefing his command replaced is given again once, afterwards
 
@@ -199,6 +200,7 @@ class JarvisApp:
                 log.info("brief: still busy, skipped")
                 return "skipped"
             hub.activity("Daily briefing")
+            started = time.monotonic()
             task = hub.submit("Give me my daily briefing.", "system", show=False)
             if task is None:
                 refused += 1
@@ -214,6 +216,13 @@ class JarvisApp:
             except Exception:  # noqa: BLE001 - the hub reports it; the short brief takes over
                 return self._failed_brief(marker)
             if task.cancelled() or getattr(task, "cut", False):
+                # A voice cut-in stops the briefing before his words are even heard, so wait a little for the
+                # command that may follow: a new request means "after this", none means he said stop. A real
+                # Stop (the button, "Jarvis, stop") needs no wait.
+                for _ in range(0 if getattr(hub, "stopped_at", 0) >= started else self.BRIEF_CUT_WAIT):
+                    if hub.busy:
+                        break
+                    await asyncio.sleep(1)
                 if hub.busy:
                     continue                        # his command replaced it: give it after that one
                 self._stamp(marker)                 # he said stop: he does not want it now
