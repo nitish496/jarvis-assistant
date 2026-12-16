@@ -55,8 +55,10 @@ def test_tab_that_redirected_is_closed_by_its_real_address(tmp_path, monkeypatch
 
     async def osa(script, timeout=None):
         scripts.append(script)
-        if "get URL of current tab" in script:
-            return 0, "https://chatgpt.com/c/abc"
+        if "frontmost is true" in script:
+            return 0, "Safari"
+        if "index of current tab" in script:
+            return 0, "3|3|https://chatgpt.com/c/abc"              # the newest tab: the one just opened
         return 0, "1"
     monkeypatch.setattr(registry, "sh", sh)
     monkeypatch.setattr(registry, "osa", osa)
@@ -255,7 +257,7 @@ def test_approving_a_draft_is_said_once(monkeypatch):
     said = []
     monkeypatch.setattr(hub, "say", lambda role, text, *a, **k: said.append(text))
 
-    async def send_reply(sender="", subject="", body=""):
+    async def send_reply(sender="", subject="", body="", message_id=""):
         return "Reply sent to Ana."
     monkeypatch.setattr(mail, "send_reply", send_reply)
     item = prepared.add("mail_reply", "Reply to Ana", "Hi Ana", sender="Ana", subject="Hi")

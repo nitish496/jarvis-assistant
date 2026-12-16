@@ -36,12 +36,17 @@ STATES = ("idle", "listening", "thinking", "speaking", "waiting_permission")
 CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "Personal", "Screen", "System", "Tasks")
 # The answers to a waiting question. The brain uses the same lists, so a typed "yes please" or a Telugu "సరే"
 # answers it here instead of cancelling it (anything else goes through interrupt(), which denies the question).
-YES_WORDS = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow",
+# The voice part uses them too.
+YES_WORDS = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow", "proceed",
              "yes please", "approved", "approve", "confirmed",
-             "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "हाँ", "हां", "ठीक है", "कर दो", "जी हाँ"}
+             "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "పంపు", "అలాగే",
+             "हाँ", "हां", "जी", "ठीक है", "कर दो", "जी हाँ", "भेज दो", "ज़रूर", "जरूर"}
 NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
             "no don't", "never mind", "nevermind", "stop",
-            "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "नहीं", "मत करो", "रहने दो"}
+            "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "ఆపు", "క్యాన్సిల్", "नहीं", "मत करो", "रहने दो", "कैंसल"}
+# Words that may follow a yes or no without making it a new request: "yes, go ahead please", "no thanks, not now".
+ANSWER_FILLER = {"please", "thanks", "thank", "you", "sir", "jarvis", "go", "ahead", "do", "it", "send", "now", "not",
+                 "right", "away", "that", "sure", "ok", "okay", "yes", "yeah", "no", "nope", "allow", "confirm"}
 
 
 def answer_word(text: str) -> str:
@@ -51,12 +56,16 @@ def answer_word(text: str) -> str:
 
 
 def answer_of(text: str) -> Optional[bool]:
-    """True/False when a short reply answers a question ("yes", "yes, go ahead", "no thanks, not now"), else None.
-    The same rule as the voice part: the whole reply is an answer, or a reply of up to four words starts with one."""
+    """True/False when a reply answers a question ("yes", "yes, go ahead", "no thanks, not now"), else None.
+    A yes or no followed by anything else ("ok open safari", "stop everything", "do it later") is a request, not
+    an answer, and must reach the brain."""
     c = answer_word(text)
     for words, value in ((YES_WORDS, True), (NO_WORDS, False)):
-        if c in words or (len(c.split()) <= 4 and any(c.startswith(x + " ") for x in words)):
+        if c in words:
             return value
+        for x in words:
+            if c.startswith(x + " ") and all(w in ANSWER_FILLER for w in c[len(x):].split()):
+                return value
     return None
 
 Listener = Callable[[dict], None]

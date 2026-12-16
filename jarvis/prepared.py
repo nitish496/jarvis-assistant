@@ -106,7 +106,8 @@ async def approve(item_id: str) -> str:
         from jarvis.tools import mail
         _sending.add(item_id)
         try:
-            out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"])
+            out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"],
+                                        message_id=item.get("message_id", ""))   # the very mail it was written for
         except Exception as e:  # noqa: BLE001 - keep it waiting so it can be tried again
             _set(item_id, last_error=str(e)[:160])
             return f"I could not send it, sir: {str(e)[:120]}"
@@ -140,7 +141,8 @@ async def _draft_mail_reply(row: dict) -> None:
     if not body or jobs.is_stopped():             # "stop everything" came while it was being written
         return
     item = add("mail_reply", f"Reply to {row.get('sender', 'them')}: {row.get('subject', '')}", body,
-               sender=row.get("sender", ""), subject=row.get("subject", ""), address=row.get("address", ""))
+               sender=row.get("sender", ""), subject=row.get("subject", ""), address=row.get("address", ""),
+               message_id=row.get("id", ""))
     line = f"Sir, I have a draft reply to {row.get('sender', 'someone')} ready for your approval."
     hub.activity(line, "ask")
     hub.say("jarvis", line)
@@ -151,6 +153,9 @@ def prepare_for(rows: list[dict]) -> None:
     """Start drafting replies for the mail that needs one. Never sends anything."""
     # Only mail in the Mail app can be answered (send_reply finds it there); the university feed and the extra
     # IMAP accounts are not in Mail, so a draft for them could never be sent.
+    from jarvis import jobs
+    if jobs.is_stopped():                         # "stop everything": no new model calls
+        return
     wanted = [r for r in rows if r.get("source") == "mailapp" and needs_reply(r)][:2]
     try:
         loop = asyncio.get_running_loop()

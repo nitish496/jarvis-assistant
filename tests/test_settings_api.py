@@ -121,6 +121,9 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(autopilot.quiet_now(dt.datetime(2026, 1, 1, 3, 0)))
         bad = await self.http.post(self.base + "/api/settings", json={"what": "quiet", "value": "late"})
         self.assertEqual(bad.status, 400)
+        for v in ("7-7", "22-24", "07-7"):              # hours quiet_window would ignore are refused, not saved
+            bad = await self.http.post(self.base + "/api/settings", json={"what": "quiet", "value": v})
+            self.assertEqual(bad.status, 400, v)
 
     async def test_conversation_switch(self):
         from jarvis.voice import controller

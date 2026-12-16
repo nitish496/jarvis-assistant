@@ -191,7 +191,7 @@ def _spoken(s: str) -> str:
 
 # ---------------------------------------------------------------- local intent matching
 from jarvis.core import NO_WORDS as _ALL_NO, YES_WORDS as _YES   # one list, shared with hub.submit
-_NO = _ALL_NO - {"stop"}             # here a bare "stop" is a stop (_STOP), not an answer
+_NO = _ALL_NO - {"stop", "ఆపు"}      # here a bare "stop" is a stop (_STOP), not an answer
 _STOP = {"stop", "wait", "cancel", "never mind", "nevermind", "stop it", "stop talking", "be quiet",
          "quiet", "enough", "hold on", "stop stop",
          "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "చాలు", "ఊరుకో", "रुको", "बस", "बंद करो", "चुप"}
@@ -355,7 +355,8 @@ _VIDEO = re.compile(r"^(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:(?:please|c
 
 
 MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, messages, calendar, meetings, the day.)"
-_ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
+_ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*"
+                       r"(?:(?:called|named|titled|to|for)\s+)?(.+)$", re.I)
 
 
 # Models that reject output_config.effort (Haiku 4.5, Sonnet 4.5 and older): the setting is left out for them.
@@ -400,7 +401,11 @@ def _job_just_asked() -> bool:
     he has not said anything and Jarvis has asked nothing else. Announcements in between (new mail, a reminder)
     do not count. Otherwise the yes answers the conversation."""
     from jarvis import agents
-    for ev in reversed(hub.transcript):
+    from jarvis.core import answer_of
+    events = list(hub.transcript)
+    if events and events[-1].get("role") == "user" and answer_of(str(events[-1].get("text", ""))) is not None:
+        events.pop()                                 # his own "yes", added by hub.submit just before this runs
+    for ev in reversed(events):
         text = str(ev.get("text", ""))
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
             return True
@@ -631,7 +636,7 @@ class Brain:
         if hub.has_pending_permission and n in _YES | _NO:
             hub.resolve_permission(None, n in _YES)
             return True
-        if re.fullmatch(r"(send|approve|yes send|send it|go ahead and send) (the |that |my )?(draft|reply|it)( now)?", n):
+        if re.fullmatch(r"(send|approve|yes send|go ahead and send) (the |that |my )?(draft|reply)( now)?", n):
             from jarvis import prepared
             item = prepared.latest_open()
             if item is None:

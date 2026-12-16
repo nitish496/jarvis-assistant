@@ -97,7 +97,11 @@ async def replay(text: str):
             return None                              # changed since it was learned, or dated: let the model handle it
         ok, out = await registry.execute(name, inp)
         if not ok:
-            return None
+            if not outs:
+                return None                          # nothing ran yet: the model can do the whole request
+            # Some steps already ran: handing the request to the model would run them again. Say what happened.
+            return (" ".join(outs)[:300] + f" But this step did not work: {name.replace('_', ' ')}"
+                    + (f" ({out[:120]})" if out else "") + ".")
         outs.append(out or "Done.")
     with _lock:
         d = _load()

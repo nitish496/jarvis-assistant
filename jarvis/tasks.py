@@ -15,6 +15,9 @@ from jarvis.core import hub
 _lock = threading.RLock()
 _DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_MONTH_WORDS = {"january": "jan", "february": "feb", "march": "mar", "april": "apr", "june": "jun", "july": "jul",
+                "august": "aug", "september": "sep", "sept": "sep", "october": "oct", "november": "nov",
+                "december": "dec", **{m: m for m in _MONTHS}}   # real month names only: "5 novels" is not 5 Nov
 
 
 # ---------------------------------------------------------------- storage
@@ -134,11 +137,12 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
         if s == d or s == d[:3]:
             delta = (i - today.weekday()) % 7 or 7
             return (today + timedelta(days=delta)).isoformat()
-    m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*", s) or \
-        re.fullmatch(r"([a-z]{3})[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?", s)
+    m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})", s) or \
+        re.fullmatch(r"([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?", s)
     if m:
         a, b = m[1], m[2]
-        day, mon = (int(a), b) if a.isdigit() else (int(b), a)
+        day, word = (int(a), b) if a.isdigit() else (int(b), a)
+        mon = _MONTH_WORDS.get(word, "")
         if mon in _MONTHS:
             for year in range(today.year, today.year + 5):      # the next time that day comes (29 Feb: a leap year)
                 try:

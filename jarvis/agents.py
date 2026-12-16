@@ -40,7 +40,7 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
             b._talk_only = talk_only
             if on_brain:
                 on_brain(b)
-            await asyncio.wait_for(b._chat(goal), seconds)
+            await (asyncio.wait_for(b._chat(goal), seconds) if seconds else b._chat(goal))
             if getattr(b, "failed", False):        # refused or cut off: its apology is not a report
                 raise RuntimeError(" ".join(p.strip() for p in b._parts if p.strip()) or "the request failed")
             return " ".join(p.strip() for p in b._parts if p.strip())
@@ -62,17 +62,21 @@ async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bo
     hub.emit("job_approval", job=job_id, approval=aid, tool=tool, summary=summary)
     hub.say("jarvis", ASK_LINE)
     hub.emit("announce", text=ASK_LINE)
-    deadline = time.time() + APPROVAL_SECONDS
-    while time.time() < deadline:
-        j = jobs.get_job(job_id)
-        if j is None or j["status"] in jobs.FINISHED:
-            return False                                 # stopped while waiting
-        a = next((x for x in j["approvals"] if x["id"] == aid), None)
-        if a and a["state"] != "pending":
-            return a["state"] == "allowed"
-        await asyncio.sleep(0.5)
-    jobs.answer_approval(job_id, aid, False)
-    return False
+    asked = time.time()
+    deadline = asked + APPROVAL_SECONDS
+    try:
+        while time.time() < deadline:
+            j = jobs.get_job(job_id)
+            if j is None or j["status"] in jobs.FINISHED:
+                return False                                 # stopped while waiting
+            a = next((x for x in j["approvals"] if x["id"] == aid), None)
+            if a and a["state"] != "pending":
+                return a["state"] == "allowed"
+            await asyncio.sleep(0.5)
+        jobs.answer_approval(job_id, aid, False)
+        return False
+    finally:
+        jobs.add_wait(job_id, time.time() - asked)           # waiting for him is not the job's working time
 
 
 async def _watch(job_id: str, holder: dict) -> None:
@@ -93,7 +97,8 @@ async def _run(job_id: str, goal: str) -> None:
     holder: dict = {}
     watcher = asyncio.ensure_future(_watch(job_id, holder))
     try:
-        report = await run_on_any("", goal, max_s + 30, on_brain=lambda b: holder.__setitem__("b", b))
+        report = await _within_budget(job_id, max_s + 30,
+                                      run_on_any("", goal, None, on_brain=lambda b: holder.__setitem__("b", b)))
         j = jobs.get_job(job_id)
         if j and j["status"] == jobs.RUNNING:
             jobs.finish(job_id, jobs.DONE, "Report: " + (report or "(no report)")[:1500])
@@ -114,6 +119,27 @@ async def _run(job_id: str, goal: str) -> None:
         jobs.set_live(job_id, "")
         jobs.reset_current(token)
         _tasks.pop(job_id, None)
+
+
+async def _within_budget(job_id: str, limit: float, work) -> str:
+    """Run the job's work, cancelling it once it has worked longer than limit seconds. Time spent waiting for an
+    approval is not counted (a plain timeout would cut off a job whose question he answers after ten minutes)."""
+    task = asyncio.ensure_future(work)
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=1.0)
+            j = jobs.get_job(job_id)
+            if not task.done() and j is not None and jobs.active_seconds(j) > limit:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                raise asyncio.TimeoutError()
+        return task.result()
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
 
 
 def _announce(text: str) -> None:
@@ -140,6 +166,18 @@ def stop_all() -> int:
         if not task.done():
             task.cancel()
     _tasks.clear()
+    return count
+
+
+STOPPED_LINE = ("Background jobs are stopped too, sir, and stay stopped until you say 'resume everything'.")
+
+
+def stop_all_and_say() -> int:
+    """The menu bar's Stop All: the kill switch stays on afterwards (standing jobs and mail drafts are skipped),
+    so say so and how to turn it off."""
+    count = stop_all()
+    hub.activity(STOPPED_LINE, "warn")
+    hub.say("jarvis", STOPPED_LINE)
     return count
 
 

@@ -54,6 +54,8 @@ def is_away() -> bool:
 
 def key(row: dict) -> str:
     raw = f"{row['source']}|{row['who']}|{' / '.join(row.get('texts') or [])}"
+    if row.get("id"):                     # two mails with the same sender and subject are two messages
+        raw += f"|{row['id']}"
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
@@ -93,7 +95,7 @@ async def gather() -> list[dict]:
     try:
         for m in await mail.unread_rows(quiet=True):
             if m.get("score", 0) >= 2 and m.get("source") == "mailapp":   # send_reply answers only Mail-app mail
-                rows.append({"source": "mail", "who": m["sender"], "texts": [m["subject"]],
+                rows.append({"source": "mail", "who": m["sender"], "texts": [m["subject"]], "id": m.get("id", ""),
                              "address": m.get("address", ""), "subject": m["subject"]})
     except ToolError as e:
         print(f"[away] {e}")

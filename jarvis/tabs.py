@@ -53,27 +53,39 @@ async def open_page(url: str) -> None:
     keep(asyncio.ensure_future(_learn_address(url)))
 
 
-def _host(url: str) -> str:
-    return urlparse(url).netloc.lower().removeprefix("www.")
+def _site(url: str) -> str:
+    """The site an address belongs to: "accounts.google.com" and "mail.google.com" are both google.com."""
+    host = urlparse(url).netloc.lower().split(":")[0]
+    return ".".join(host.split(".")[-2:])
 
 
 async def _learn_address(url: str) -> None:
-    """Once the page has loaded, record the address its tab shows (the front tab of a browser on the same site)."""
+    """Once the page has loaded, record the address its tab shows. Only the browser in front is read (the one the
+    page opened in), and only when its current tab is the newest one in the window: the tab that was just opened,
+    not one of his own that happens to be in front."""
     await asyncio.sleep(LOAD_WAIT)
-    for app in BROWSERS:
-        code, _ = await registry.sh(["pgrep", "-x", app], 5)
-        if code != 0:
-            continue
-        tab = "current tab of front window" if app == "Safari" else "active tab of front window"
-        code, out = await registry.osa(f'tell application "{app}" to get URL of {tab}', timeout=10)
-        shown = out.strip() if code == 0 else ""
-        if shown and shown != url and _host(shown) == _host(url):
-            items = _load()                       # read now: the list may have changed while this waited
-            for x in items:
-                if x.get("url") == url:
-                    x["seen"] = shown
-            _save(items)
-            return
+    code, app = await registry.osa('tell application "System Events" to get name of first application process '
+                                   'whose frontmost is true', timeout=5)
+    app = app.strip() if code == 0 else ""
+    if app not in BROWSERS:
+        return
+    if app == "Safari":
+        ask = ('tell application "Safari" to tell front window to return (index of current tab as string) & "|" & '
+               '((count of tabs) as string) & "|" & (URL of current tab)')
+    else:
+        ask = ('tell application "Google Chrome" to tell front window to return (active tab index as string) & "|" & '
+               '((count of tabs) as string) & "|" & (URL of active tab)')
+    code, out = await registry.osa(ask, timeout=10)
+    parts = out.strip().split("|", 2) if code == 0 else []
+    if len(parts) != 3 or parts[0] != parts[1]:
+        return                                    # he is on an older tab of his own: nothing to learn
+    shown = parts[2].strip()
+    if shown and shown != url and _site(shown) == _site(url):
+        items = _load()                           # read now: the list may have changed while this waited
+        for x in items:
+            if x.get("url") == url:
+                x["seen"] = shown
+        _save(items)
 
 
 def _match(url: str) -> list[str]:
@@ -84,7 +96,7 @@ def _match(url: str) -> list[str]:
         return []
     base = url.split("#", 1)[0]
     trimmed = base.rstrip("/")
-    return sorted({base, trimmed, trimmed + "/"})
+    return sorted({url, base, trimmed, trimmed + "/"})      # the full address too: Gmail's ends in "#inbox"
 
 
 async def close_recorded(older_than: float = 0.0) -> int:

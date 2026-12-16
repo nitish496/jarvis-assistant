@@ -83,11 +83,7 @@ STOP_SET = {"stop", "wait", "cancel", "quiet", "enough", "be quiet", "shut up", 
             "रुको", "रुकिए", "बस", "चुप", "बंद करो", "रुक जाओ", "रुको रुको"}
 STOP_FILLER = {"please", "now", "it", "jarvis", "talking", "that", "thats", "that's", "is", "up", "ok",
                "okay", "thanks", "thank", "you", "for", "a", "second", "moment", "just"}
-YES = {"yes", "yeah", "yep", "confirm", "do it", "go ahead", "sure", "okay", "ok", "proceed", "allow",
-       "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "పంపు", "అలాగే",
-       "हाँ", "हां", "जी", "ठीक है", "कर दो", "भेज दो", "ज़रूर", "जरूर"}
-NO = {"no", "nope", "don't", "do not", "cancel", "deny", "never mind", "stop", "వద్దు", "కాదు", "లేదు", "ఆపు", "క్యాన్సిల్",
-      "नहीं", "मत करो", "रहने दो", "कैंसल"}
+from jarvis.core import NO_WORDS as NO, YES_WORDS as YES   # one list for voice, typing and the phone
 
 
 END_CONVO = re.compile(r"^(?:ok(?:ay)?[ ,.]*)?(?:thanks?(?: you| a lot)?|thank you|that'?s all|that is all|never ?mind|"

@@ -405,7 +405,9 @@ def _make_app() -> web.Application:
             settings.put("conversation", "on" if b.get("value") else "off")
         elif what == "quiet":
             v = str(b.get("value", "")).strip().lower()
-            if v != "off" and not __import__("re").fullmatch(r"\d{1,2}-\d{1,2}", v):
+            m = __import__("re").fullmatch(r"(\d{1,2})-(\d{1,2})", v)
+            # the same rule as autopilot.quiet_window: hours 0-23, and two different ones
+            if v != "off" and not (m and int(m[1]) <= 23 and int(m[2]) <= 23 and int(m[1]) != int(m[2])):
                 return web.json_response({"ok": False, "error": "bad hours"}, status=400)
             settings.put("quiet", v)
         elif what == "accent":

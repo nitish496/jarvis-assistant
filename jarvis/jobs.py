@@ -195,7 +195,7 @@ def check_step(job_id: str) -> None:
             job["log"].append({"at": _now(), "text": f"Stopped: used the {job['max_steps']}-step budget."})
             _save(jobs)
             raise JobStopped("Step budget used up.")
-        if time.time() - job["started_at"] > job["max_seconds"]:
+        if active_seconds(job) > job["max_seconds"]:
             job["status"], job["ended"] = FAILED, _now()
             job["log"].append({"at": _now(), "text": f"Stopped: over the {job['max_seconds']}-second time budget."})
             _save(jobs)
@@ -239,6 +239,18 @@ def stop_one(job_id: str) -> bool:
         job["log"].append({"at": _now(), "text": "Stopped by you."})
         _save(jobs)
     return True
+
+
+def active_seconds(job: dict) -> float:
+    """How long the job has been working: time spent waiting for his OK does not count against its budget."""
+    return time.time() - job["started_at"] - job.get("waited", 0.0)
+
+
+def add_wait(job_id: str, seconds: float) -> None:
+    """Time the job spent waiting for an approval: added to its budget."""
+    def fn(j):
+        j["waited"] = j.get("waited", 0.0) + max(0.0, seconds)
+    _update(job_id, fn)
 
 
 def set_live(job_id: str, text: str) -> None:

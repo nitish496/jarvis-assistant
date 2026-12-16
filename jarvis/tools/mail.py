@@ -554,14 +554,17 @@ register(Tool("mail_attention", "Which unread mail needs him: university mail, d
 
 # ---------------------------------------------------------------- reply and trash
 
-async def _reply(sender: str, subject: str, body: str, send: bool) -> str:
+async def _reply(sender: str, subject: str, body: str, send: bool, message_id: str = "") -> str:
     if not body.strip():
         raise ToolError("What should the reply say?")
     cond = []
-    if sender.strip():
-        cond.append(f"sender contains {aq(sender.strip())}")
-    if subject.strip():
-        cond.append(f"subject contains {aq(subject.strip())}")
+    if message_id.strip():               # the exact message (a drafted reply knows it): no guessing by name and subject
+        cond.append(f"message id is {aq(message_id.strip())}")
+    else:
+        if sender.strip():
+            cond.append(f"sender contains {aq(sender.strip())}")
+        if subject.strip():
+            cond.append(f"subject contains {aq(subject.strip())}")
     if not cond:
         raise ToolError("Tell me who the mail is from or what it is about.")
     script = f'''
@@ -589,8 +592,8 @@ async def draft_reply(sender: str = "", subject: str = "", body: str = "") -> st
     return await _reply(sender, subject, body, send=False)
 
 
-async def send_reply(sender: str = "", subject: str = "", body: str = "") -> str:
-    return await _reply(sender, subject, body, send=True)
+async def send_reply(sender: str = "", subject: str = "", body: str = "", message_id: str = "") -> str:
+    return await _reply(sender, subject, body, send=True, message_id=message_id)
 
 
 async def trash_mail(sender: str = "", subject: str = "") -> str:

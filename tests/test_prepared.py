@@ -27,7 +27,7 @@ def test_only_people_get_a_reply_draft():
 def test_a_draft_waits_until_approved_and_then_sends(monkeypatch):
     sent = []
 
-    async def fake_send(sender="", subject="", body=""):
+    async def fake_send(sender="", subject="", body="", message_id=""):
         sent.append((sender, subject, body))
         return "Reply sent."
     monkeypatch.setattr(mail, "send_reply", fake_send)
@@ -95,7 +95,7 @@ async def _prepare(rows):
 def test_voice_sends_or_dismisses_the_latest_draft(monkeypatch):
     sent = []
 
-    async def fake_send(sender="", subject="", body=""):
+    async def fake_send(sender="", subject="", body="", message_id=""):
         sent.append(body)
         return "Reply sent."
     monkeypatch.setattr(mail, "send_reply", fake_send)
@@ -125,7 +125,7 @@ def test_approving_twice_at_once_sends_the_reply_once(monkeypatch):
     """Approve on the dashboard and 'send it' by voice while the Mail app is still sending: one mail, not two."""
     sent = []
 
-    async def slow_send(sender="", subject="", body=""):
+    async def slow_send(sender="", subject="", body="", message_id=""):
         sent.append(body)
         await asyncio.sleep(0.05)
         return "Reply sent."
