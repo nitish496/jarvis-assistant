@@ -10,3 +10,19 @@ models/
 notch/JarvisNotch.app/
 .env.*
 !.env.example
+
+# Private: never committed
+.private-words
+*.pem
+*.p12
+credentials*.json
+jarvis-backup-*.zip
+*.log
+# Jarvis data files, if a data folder is ever pointed inside the project
+memory.json
+usage.json
+conversation.json
+actions.jsonl
+feedback.jsonl
+timings.jsonl
+recordings/

@@ -436,8 +436,8 @@ def test_weather_uses_his_city(monkeypatch):
     from jarvis import config, memory
     from jarvis.tools import web
     monkeypatch.setattr(config, "HOME_CITY", "")
-    monkeypatch.setattr(memory, "facts", lambda: ["He is a university student.", "He lives in Warangal."])
-    assert web.home_city() == "Warangal"
+    monkeypatch.setattr(memory, "facts", lambda: ["He is a university student.", "He lives in Pune."])
+    assert web.home_city() == "Pune"
     monkeypatch.setattr(config, "HOME_CITY", "Hyderabad")
     assert web.home_city() == "Hyderabad"
 

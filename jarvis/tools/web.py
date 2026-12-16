@@ -151,7 +151,7 @@ async def read_webpage(url: str) -> str:
 
 
 def home_city() -> str:
-    """His city: JARVIS_CITY, or a remembered fact like "He lives in Warangal"."""
+    """His city: JARVIS_CITY, or a remembered fact like "He lives in Pune"."""
     from jarvis import config, memory
     if config.HOME_CITY:
         return config.HOME_CITY
