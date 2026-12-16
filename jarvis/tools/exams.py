@@ -17,15 +17,20 @@ def _day(text: str) -> dt.date:
     if t in ("tomorrow",):
         return today + dt.timedelta(days=1)
     for fmt in ("%Y-%m-%d", "%d %B %Y", "%d %b %Y", "%d %B", "%d %b", "%B %d", "%b %d"):
-        try:
-            d = dt.datetime.strptime(text.strip(), fmt).date()
-            if "%Y" not in fmt:
-                d = d.replace(year=today.year)
-                if d < today:
-                    d = d.replace(year=today.year + 1)
-            return d
-        except ValueError:
-            continue
+        if "%Y" in fmt:
+            try:
+                return dt.datetime.strptime(text.strip(), fmt).date()
+            except ValueError:
+                continue
+        # No year given: parse it with a year (strptime's default 1900 is no leap year, so "29 February" failed),
+        # the next time that day comes round.
+        for year in range(today.year, today.year + 5):
+            try:
+                d = dt.datetime.strptime(f"{text.strip()} {year}", fmt + " %Y").date()
+            except ValueError:
+                continue
+            if d >= today:
+                return d
     raise ToolError("I need the exam date, like 19 November or 2026-11-19.")
 
 

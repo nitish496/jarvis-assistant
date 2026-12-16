@@ -190,12 +190,8 @@ def _spoken(s: str) -> str:
 
 
 # ---------------------------------------------------------------- local intent matching
-_YES = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow",
-        "yes please", "approved", "approve", "confirmed",
-        "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "हाँ", "हां", "ठीक है", "कर दो", "जी हाँ"}
-_NO = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
-       "no don't", "never mind", "nevermind",
-       "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "नहीं", "मत करो", "रहने दो"}
+from jarvis.core import NO_WORDS as _ALL_NO, YES_WORDS as _YES   # one list, shared with hub.submit
+_NO = _ALL_NO - {"stop"}             # here a bare "stop" is a stop (_STOP), not an answer
 _STOP = {"stop", "wait", "cancel", "never mind", "nevermind", "stop it", "stop talking", "be quiet",
          "quiet", "enough", "hold on", "stop stop",
          "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "చాలు", "ఊరుకో", "रुको", "बस", "बंद करो", "चुप"}
@@ -385,6 +381,21 @@ def effort_for(model: str, effort: str) -> str:
     return effort
 
 
+def _job_just_asked() -> bool:
+    """A bare yes/no is a job's approval only when the last thing Jarvis said was that job's question; otherwise it
+    answers whatever he asked in the conversation."""
+    from jarvis import agents
+    said = [ev for ev in hub.transcript if ev.get("role") == "jarvis"]
+    return bool(said) and said[-1].get("text") == agents.ASK_LINE
+
+
+def _is_mute(text: str) -> bool:
+    """"mute the sound" mutes the Mac (instant.route), it does not stop the music."""
+    from jarvis import instant
+    r = instant.route(text)
+    return r is not None and r.tool == "set_mute"
+
+
 def _norm(text: str) -> str:
     from jarvis import textnorm
     return textnorm.clean(text, "'")
@@ -454,6 +465,8 @@ class Brain:
         return (model or config.MODEL).startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
 
     def _tool_list(self) -> list[dict]:
+        if self._chat_only or self._talk_only:       # a turn meant to call nothing gets no web search either
+            return []
         tools = [dict(t) for t in self._params()]
         if hub.capabilities.get("Web", True):
             tools.append(dict(WEB_SEARCH))
@@ -551,7 +564,7 @@ class Brain:
             if await self._fast_path(text):
                 return
             await self._chat(text)
-            if self._turn_steps and self._parts:            # answered with safe steps: remember them for next time
+            if self._turn_steps and self._parts and not self.failed:   # answered with safe steps: remember them for next time
                 from jarvis import learned
                 if learned.learn(text, self._turn_steps):
                     hub.activity("Learned this as a routine", "info")
@@ -605,7 +618,7 @@ class Brain:
             else:
                 await self._reply_short("I have no draft waiting, sir.")
             return True
-        if n in _YES | _NO:
+        if n in _YES | _NO and _job_just_asked():
             from jarvis import jobs
             waiting = [j for j in jobs.list_jobs(jobs.WAITING) if any(a["state"] == "pending" for a in j["approvals"])]
             if waiting:
@@ -616,6 +629,9 @@ class Brain:
                 return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
                         r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
+        if mjob and re.match(r"^(?:please )?create (?:a |an |one )?(?:background )?task\b", text.strip(), re.I) \
+                and not re.search(r"\bbackground\b", text, re.I):
+            mjob = None                                  # "create a task called buy milk" is a to-do (_ADD_TASK below)
         if mjob:
             from jarvis import agents
             try:
@@ -633,8 +649,8 @@ class Brain:
                 await self._reply_short(f"{len(live)} job{'s' if len(live) != 1 else ''} running: " + "; ".join(j['goal'][:60] for j in live[:4]) + ".")
             return True
         if re.fullmatch(r"(stop|halt|kill) (everything|all( jobs| tasks| agents)?)( now)?|emergency stop", n):
-            from jarvis import jobs
-            count = jobs.stop_all()
+            from jarvis import agents
+            count = agents.stop_all()
             await self._reply_short(f"Everything is stopped, sir. I ended {count} job{'s' if count != 1 else ''}.")
             return True
         if re.fullmatch(r"resume (everything|all)|start (everything|all) again", n):
@@ -644,7 +660,8 @@ class Brain:
             return True
         if re.search(r"\b(song|songs|music|video|audio|sound|playing|track)\b", n) and \
                 re.search(r"\b(stop|pause|quiet|silence|mute|turn off|shut up)\b", n) and \
-                not re.search(r"\b(play|plays|put on|queue|listen|start)\b", n):
+                not re.search(r"\b(play|plays|put on|queue|listen|start)\b", n) and \
+                not _is_mute(text):
             # "stop the song" is about the sound, not about Jarvis's voice: check what is playing and stop it.
             await self._reply_short(await self._stop_playing())
             return True
@@ -659,6 +676,8 @@ class Brain:
                 if not ok:
                     await self._reply_short(why)
                     return True
+                await self._reply_short(hub.set_provider(want, ready=(ok, why)))
+                return True
             await self._reply_short(hub.set_provider(want))
             return True
         ears = "multi" if _EARS_MULTI.match(n) else "en" if _EARS_EN.match(n) else None
@@ -1177,6 +1196,8 @@ class BrainHost:
         full = conversation.load()
         full = (full + [(text, reply)])[-conversation.KEEP:]
         conversation.save(full)
+        if self.mode == "local":                 # "nothing leaves this Mac": no fact extraction by a cloud model
+            return
         try:
             keep(asyncio.get_running_loop().create_task(learn.learn(text, reply)))
         except RuntimeError:

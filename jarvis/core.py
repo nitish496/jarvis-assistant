@@ -34,8 +34,20 @@ from typing import Any, Awaitable, Callable, Optional
 
 STATES = ("idle", "listening", "thinking", "speaking", "waiting_permission")
 CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "Personal", "Screen", "System", "Tasks")
-YES_WORDS = {"yes", "yeah", "yep", "confirm", "confirmed", "do it", "go ahead", "ok", "okay", "allow", "sure"}
-NO_WORDS = {"no", "nope", "don't", "do not", "deny", "cancel", "stop", "never mind"}
+# The answers to a waiting question. The brain uses the same lists, so a typed "yes please" or a Telugu "సరే"
+# answers it here instead of cancelling it (anything else goes through interrupt(), which denies the question).
+YES_WORDS = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow",
+             "yes please", "approved", "approve", "confirmed",
+             "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "हाँ", "हां", "ठीक है", "कर दो", "जी हाँ"}
+NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
+            "no don't", "never mind", "nevermind", "stop",
+            "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "नहीं", "मत करो", "रहने दो"}
+
+
+def answer_word(text: str) -> str:
+    """A reply as the yes/no lists spell it: lower case, no punctuation, single spaces."""
+    from . import textnorm
+    return textnorm.clean(text, "'")
 
 Listener = Callable[[dict], None]
 CommandHandler = Callable[[str, str], Awaitable[None]]      # (text, source)
@@ -105,12 +117,14 @@ class Hub:
         self.ears = mode
         self.emit("ears", mode=mode)
 
-    def set_provider(self, mode: str) -> str:
-        """Switch the thinking model ("cloud" or "local"). Returns one line to say to the user."""
+    def set_provider(self, mode: str, ready: Optional[tuple] = None) -> str:
+        """Switch the thinking model ("cloud" or "local"). Returns one line to say to the user. ready: the local
+        model's readiness, already checked off the event loop (the check blocks)."""
         if self._provider_handler is None:
             return "The model cannot be switched right now."
         before = self.provider
-        self.provider, self.provider_model, line = self._provider_handler(mode)
+        out = self._provider_handler(mode) if ready is None else self._provider_handler(mode, ready=ready)
+        self.provider, self.provider_model, line = out
         self.emit("provider", mode=self.provider, model=self.provider_model)
         if self.provider != before:
             self.activity(f"Thinking with the {self.provider} model ({self.provider_model})", "info")
@@ -182,7 +196,7 @@ class Hub:
         # A typed/spoken yes or no answers a waiting permission question. It must
         # not go through interrupt(), which would deny the question first.
         if self._pending:
-            word = text.lower().strip(" .!,")
+            word = answer_word(text)
             if word in YES_WORDS or word in NO_WORDS:
                 self.say("user", text, source)
                 self.resolve_permission(None, word in YES_WORDS)

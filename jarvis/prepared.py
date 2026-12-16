@@ -145,7 +145,9 @@ async def _draft_mail_reply(row: dict) -> None:
 
 def prepare_for(rows: list[dict]) -> None:
     """Start drafting replies for the mail that needs one. Never sends anything."""
-    wanted = [r for r in rows if needs_reply(r)][:2]
+    # Only mail in the Mail app can be answered (send_reply finds it there); the university feed and the extra
+    # IMAP accounts are not in Mail, so a draft for them could never be sent.
+    wanted = [r for r in rows if r.get("source") == "mailapp" and needs_reply(r)][:2]
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:

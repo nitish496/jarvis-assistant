@@ -188,14 +188,17 @@ def _rank(n: dict) -> float:
     return (100 if n.get("pinned") else 0) + (5 if n.get("kind") == "identity" else 0) + 2 * recency + min(n.get("used", 0), 20) * .1
 
 
-def context(query: str = "", limit: int = CONTEXT_LIMIT) -> list[str]:
+def context(query: str = "", limit: int = CONTEXT_LIMIT, require_match: bool = False) -> list[str]:
     """The notes that matter for this request: pinned and identity basics, then what the words match,
-    then the most recently used or updated. Bumps their use counts."""
+    then the most recently used or updated. Bumps their use counts. require_match: only notes that share a word
+    with the query (a lookup must not answer with unrelated notes)."""
     notes = _load()
     q = _tokens(query or _focus)
     scored = []
     for n in notes:
         overlap = len(q & _tokens(n["text"])) if q else 0
+        if require_match and q and not overlap:
+            continue
         scored.append((_rank(n) + overlap * 8, n))
     scored.sort(key=lambda x: x[0], reverse=True)
     picked = [n for _, n in scored[:limit]]

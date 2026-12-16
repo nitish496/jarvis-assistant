@@ -42,7 +42,9 @@ def _parse(when: str) -> dt.datetime:
             hour = 0
         if hour < 24 and minute < 60:
             d = today.replace(hour=hour, minute=minute)
-            return d + dt.timedelta(days=1) if m.group(1) == "tomorrow" else d
+            if m.group(1) == "tomorrow" or (not m.group(1) and d < today):   # "6 pm" said at 8 pm: tomorrow
+                return d + dt.timedelta(days=1)
+            return d
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
         try:
             d = dt.datetime.strptime(when, fmt)

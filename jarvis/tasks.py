@@ -168,7 +168,7 @@ def split_due(title: str) -> tuple[str, Optional[str]]:
         phrase = m.group(2)
         if not m.group(1) and phrase.lower() in _SHORT_DAYS:
             return title.strip(), None
-        iso = parse_due(phrase.lower().replace("tues", "tue").replace("thurs", "thu"))
+        iso = parse_due(re.sub(r"\b(tue)s\b|\b(thu)rs?\b", lambda d: d.group(1) or d.group(2), phrase.lower()))
         if iso and title[:m.start()].strip():
             return title[:m.start()].strip(" ,"), iso
     return title.strip(), None

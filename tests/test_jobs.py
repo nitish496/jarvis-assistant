@@ -263,9 +263,30 @@ def test_voice_starts_a_job_and_yes_answers_its_approval(monkeypatch):
 
     j = jobs.create("send the reply")
     aid = jobs.request_approval(j["id"], "send_message", {}, "send a message")
+    from jarvis.core import hub
+    hub.say("jarvis", agents.ASK_LINE)                  # the yes answers the job's question Jarvis just asked
     assert asyncio.run(B.Brain._fast_path(h, "yes")) is True
     got = jobs.get_job(j["id"])
     assert got["approvals"][0]["state"] == "allowed" and got["status"] == jobs.RUNNING
+
+
+def test_a_yes_to_jarvis_own_question_does_not_approve_a_waiting_job(monkeypatch):
+    import asyncio
+
+    from jarvis import agents
+    from jarvis import brain as B
+    from jarvis.core import hub
+
+    class H:
+        async def _reply_short(self, text):
+            pass
+
+    j = jobs.create("mail the landlord")
+    jobs.request_approval(j["id"], "send_mail", {}, "send a mail")
+    hub.say("jarvis", agents.ASK_LINE)
+    hub.say("jarvis", "Shall I set that up as a daily task?")   # a later question of his own
+    assert asyncio.run(B.Brain._fast_path(H(), "yes")) is False
+    assert jobs.get_job(j["id"])["approvals"][0]["state"] == "pending"
 
 
 def test_live_thinking_is_kept_and_action_is_logged(monkeypatch):

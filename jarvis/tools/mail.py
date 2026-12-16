@@ -230,6 +230,25 @@ _BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "yout
          "coursera", "udemy", "naukri", "hackerrank", "geeksforgeeks")
 
 
+_STEMS = ("reschedul",)                 # word starts: "rescheduled", "rescheduling"
+
+
+def _hits(words: tuple, text: str) -> list[str]:
+    """The listed words found in text as whole words (a plural s allowed), each place counted once: "fee" is not
+    in "feedback" or "coffee", "exam" is not in "example", and "fees" is not also counted as "fee"."""
+    import re
+    taken: list[tuple[int, int]] = []
+    found: list[tuple[int, str]] = []
+    for w in sorted({x.strip() for x in words}, key=len, reverse=True):
+        tail = r"\w*" if w in _STEMS else r"s?(?!\w)"
+        for m in re.finditer(r"(?<!\w)" + re.escape(w) + tail, text):
+            if not any(m.start() < b and a < m.end() for a, b in taken):
+                taken.append(m.span())
+                if w not in (f for _, f in found):
+                    found.append((m.start(), w))
+    return [w for _, w in sorted(found)]
+
+
 def uni_domains() -> list[str]:
     from jarvis import config
     return [d.strip().lower() for d in config.UNI_DOMAINS if d.strip()]
@@ -239,9 +258,9 @@ def judge(sender: str, address: str, subject: str, to_uni: bool = False) -> tupl
     """How much one message needs him: (score, why). 2 and up is worth telling him about."""
     addr, subj = address.lower(), subject.lower()
     uni = to_uni or any(addr.endswith("@" + d) or addr.endswith("." + d) for d in uni_domains())
-    hits = [w.strip() for w in _URGENT if w in subj]
+    hits = _hits(_URGENT, subj)
     score = (2 if uni else 0) + min(3, len(hits)) * 2
-    if any(b in addr for b in _BULK) or any(n in subj for n in _NOISE):
+    if any(b in addr for b in _BULK) or _hits(_NOISE, subj):
         score -= 4
     why = ("university" if uni else "") + (", " if uni and hits else "") + (", ".join(hits[:2]) if hits else "")
     return score, why
@@ -298,7 +317,7 @@ end tell'''
         days = int(ages[k]) if ages[k].strip().lstrip("-").isdigit() else 0
         if days > (FRESH_UNI if "university" in why or accs[k] in uni_accounts else FRESH):
             score = min(score, 1)                    # old news: listed as unread, not as needing him
-        rows.append({"n": str(k + 1), "id": ids[k], "sender": name or address, "address": address, "subject": subject,
+        rows.append({"n": str(k + 1), "id": ids[k], "source": "mailapp", "sender": name or address, "address": address, "subject": subject,
                      "date": shown[k], "account": accs[k], "uni": accs[k] in uni_accounts or "university" in why,
                      "score": score, "why": why})
     return rows

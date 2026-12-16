@@ -513,8 +513,7 @@ def _handle(d: dict) -> None:
     elif t == "capability":
         hub.set_capability(str(d.get("group")), bool(d.get("on")))
     elif t == "provider":
-        line = hub.set_provider(str(d.get("mode")))
-        hub.say("jarvis", line)
+        keep(asyncio.ensure_future(_switch_provider(str(d.get("mode")))))
     elif t == "ears":
         hub.say("jarvis", hub.set_ears(str(d.get("mode"))))
     elif t == "listening":
@@ -529,6 +528,16 @@ def _handle(d: dict) -> None:
         _tasks_mod().set_done(d.get("id"), bool(d.get("done", True)))
     elif t == "task_delete":
         _tasks_mod().delete_task(d.get("id"))
+
+
+async def _switch_provider(mode: str) -> None:
+    """The dashboard's Local/Cloud switch. Checking (and maybe starting) Ollama blocks for seconds, so it runs off
+    the event loop and its answer is handed to the switch."""
+    ready = None
+    if mode == "local" and hub.provider != "local":
+        from .ollama_brain import ollama_ready
+        ready = await asyncio.to_thread(ollama_ready, True)
+    hub.say("jarvis", hub.set_provider(mode, ready=ready))
 
 
 async def _pick(kind: str) -> None:

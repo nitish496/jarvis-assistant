@@ -117,7 +117,10 @@ async def _fetch(url: str, timeout: float, headers: dict | None, resolver) -> st
                     if not chunk:
                         break
                     raw += chunk
-                return raw.decode(r.charset or "utf-8", errors="replace")
+                try:
+                    return raw.decode(r.charset or "utf-8", errors="replace")
+                except LookupError:                   # a misspelled charset ("utf8mb4"): read it as UTF-8
+                    return raw.decode("utf-8", errors="replace")
         raise ToolError("That page sent me round too many redirects.")
 
 

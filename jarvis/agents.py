@@ -12,6 +12,7 @@ import time
 from jarvis import jobs
 from jarvis.core import hub
 
+ASK_LINE = "Sir, one of my jobs needs your OK before it goes on."
 APPROVAL_SECONDS = 900          # a waiting approval is refused after this long
 _tasks: dict[str, asyncio.Task] = {}
 NOTE = ("\n\nYou are a background agent working on one job for the user. Work on it with tools, step by step, "
@@ -27,13 +28,16 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
     if hub.spawn_agent is None:
         raise RuntimeError("Background agents are not available right now.")
     last: Exception | None = None
-    for name in [None] + [n for n in config.cloud_chain() if n != "local"]:
+    others = [] if hub.provider == "local" else [n for n in config.cloud_chain() if n != "local"]
+    for name in [None] + others:                   # on the local model nothing may go to a cloud server
         try:
             b = hub.spawn_agent(NOTE + note) if name is None else hub.spawn_agent(NOTE + note, name)
             b._talk_only = talk_only
             if on_brain:
                 on_brain(b)
             await asyncio.wait_for(b._chat(goal), seconds)
+            if getattr(b, "failed", False):        # refused, cut off or errored: its apology is not a report
+                raise RuntimeError(" ".join(p.strip() for p in b._parts if p.strip()) or "the request failed")
             return " ".join(p.strip() for p in b._parts if p.strip())
         except (asyncio.CancelledError, asyncio.TimeoutError):
             raise                                  # out of time or stopped: not a server problem
@@ -48,8 +52,8 @@ async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bo
     aid = jobs.request_approval(job_id, tool, args, summary)
     hub.activity(f"A job needs your OK: {summary}", "ask")
     hub.emit("job_approval", job=job_id, approval=aid, tool=tool, summary=summary)
-    hub.say("jarvis", "Sir, one of my jobs needs your OK before it goes on.")
-    hub.emit("announce", text="Sir, one of my jobs needs your OK before it goes on.")
+    hub.say("jarvis", ASK_LINE)
+    hub.emit("announce", text=ASK_LINE)
     deadline = time.time() + APPROVAL_SECONDS
     while time.time() < deadline:
         j = jobs.get_job(job_id)
@@ -117,6 +121,17 @@ def start(goal: str, max_steps: int = jobs.DEFAULT_MAX_STEPS, max_seconds: int =
     task = asyncio.get_running_loop().create_task(_run(job["id"], goal))
     _tasks[job["id"]] = task
     return job
+
+
+def stop_all() -> int:
+    """The kill switch: mark every job stopped and cancel the sub-agents still running, so none keeps calling the
+    model. Returns how many jobs were ended."""
+    count = jobs.stop_all()
+    for task in list(_tasks.values()):
+        if not task.done():
+            task.cancel()
+    _tasks.clear()
+    return count
 
 
 def stop(job_id: str) -> bool:

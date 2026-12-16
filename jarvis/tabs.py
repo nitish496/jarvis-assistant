@@ -2,7 +2,8 @@
 
 Every page Jarvis opens (search results, a site it types into, a link he asked for) is written down
 with its address and time. Tabs are closed after TAB_TTL minutes, or at once when he says "close the
-tabs". Only tabs whose address Jarvis itself recorded are ever closed; his own tabs are left alone.
+tabs". Only tabs showing exactly the address Jarvis recorded are closed (query included); his own tabs on the
+same site are left alone. A page that redirected somewhere else is not closed, only forgotten.
 """
 from __future__ import annotations
 
@@ -47,10 +48,15 @@ async def open_page(url: str) -> None:
     record(url)
 
 
-def _match(url: str) -> str:
-    """The part of an address that identifies its tab: host and path, no query."""
+def _match(url: str) -> list[str]:
+    """The addresses a tab Jarvis opened can show: the recorded one, with or without a trailing slash. A plain
+    "contains host and path" test would also close his own tabs on that site (all his Gmail or ChatGPT tabs)."""
     p = urlparse(url)
-    return (p.netloc.lower().removeprefix("www.") + p.path.rstrip("/")).strip("/")
+    if not p.scheme or not p.netloc:
+        return []
+    base = url.split("#", 1)[0]
+    trimmed = base.rstrip("/")
+    return sorted({base, trimmed, trimmed + "/"})
 
 
 async def close_recorded(older_than: float = 0.0) -> int:
@@ -60,7 +66,7 @@ async def close_recorded(older_than: float = 0.0) -> int:
     due = [x for x in items if now - x.get("at", 0) >= older_than]
     if not due:
         return 0
-    keys = sorted({_match(x["url"]) for x in due if _match(x["url"])})
+    keys = sorted({k for x in due for k in _match(x["url"])})
     if not keys:                                   # nothing that can name a tab: just forget these entries
         _save([x for x in items if x not in due])
         return 0
@@ -69,7 +75,7 @@ async def close_recorded(older_than: float = 0.0) -> int:
         code, _ = await registry.sh(["pgrep", "-x", app], 5)
         if code != 0:
             continue
-        conds = " or ".join(f"tabURL contains {aq(k)}" for k in keys)
+        conds = " or ".join(f"tabURL is {aq(k)}" for k in keys)
         script = f'''
 tell application "{app}"
     set n to 0
