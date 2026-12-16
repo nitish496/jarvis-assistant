@@ -27,6 +27,7 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match VERSION ($V). Put the number in VERSION, commit, tag that commit."
             exit 1
           fi
+          echo "V=$V" >> "$GITHUB_ENV"
       - run: pip install -r requirements-ci.txt
       - run: python -m pytest -q -p no:cacheprovider tests
       - name: Build the archive
@@ -35,6 +36,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="$(cat VERSION)"
           gh release create "v$V" dist/jarvis-$V.tar.gz dist/jarvis-$V.tar.gz.sha256 \
             --verify-tag --draft --title "Jarvis $V" --notes-file dist/release-notes.md

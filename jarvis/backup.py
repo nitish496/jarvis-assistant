@@ -32,7 +32,7 @@ def _files(root: Path) -> list[Path]:
     out = []
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
-        if not p.is_file() or p.is_symlink() or rel.parts[0] in SKIP_DIRS or p.name in SKIP or _is_pid_file(p.name) \
+        if not p.is_file() or p.is_symlink() or rel.parts[0] in SKIP_DIRS or p.name in SKIP or _is_pid_file(p.name) or "\\" in str(rel) \
                 or p.name.endswith((".tmp", ".part")) or p.name.startswith("."):
             continue
         out.append(p)
@@ -78,11 +78,13 @@ def _app_alive(folder: Path | None = None) -> bool:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
+            f.unlink(missing_ok=True)               # left by a Jarvis that died without cleaning up
             continue
         except PermissionError:
             pass
         if any(x in _command_line(pid) for x in APP_COMMAND):
             return True
+        f.unlink(missing_ok=True)                   # the number now belongs to some other program
     return False
 
 
@@ -128,9 +130,10 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
             parts = Path(name).parts
             if name == MARK or name.endswith("/"):
                 continue
-            if (name.startswith("/") or ".." in parts or "\\" in name
-                    or (info.external_attr >> 16) & 0o170000 == 0o120000):        # no links, nothing outside
-                raise ValueError(f"That backup holds an unsafe entry ({name}); I will not restore it.")
+            if name.startswith("/") or ".." in parts or (info.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError(f"That backup holds an unsafe entry ({name}); I will not restore it.")   # links, outside
+            if "\\" in name:
+                continue                            # not a name Jarvis writes (and a path separator on other systems)
             if parts[0] in SKIP_DIRS or Path(name).name in SKIP or _is_pid_file(Path(name).name):
                 continue
             members.append(info)

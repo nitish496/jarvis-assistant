@@ -571,13 +571,13 @@ def test_easy_check_matches_job_words_only_at_a_word_start():
 
 def test_easy_check_matches_whole_job_words_with_their_endings():
     for easy in ("how far is the nearest planet", "what is a light fixture", "answer briefly",
-                 "what are codes of conduct"):
+                 "what are codes of conduct", "open my codespace", "a banana plantation", "what is a plant"):
         assert B.Brain.is_easy(easy), easy
     for hard in ("set a reminder for six", "rewrite this", "summarize this page", "coding help",
                  "translate hello", "compare two phones", "fixing my wifi", "my morning briefing",
                  "an explanation of this contract", "summarization of my inbox", "comparisons of phones",
                  "translations please", "explain the codebase", "he reminds me", "review my code",
-                 "debug the code", "check this code"):
+                 "debug the code", "check this code", "coder help", "plan the trip", "fix my laptop"):
         assert not B.Brain.is_easy(hard), hard
 
 

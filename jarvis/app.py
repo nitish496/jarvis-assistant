@@ -312,7 +312,7 @@ class JarvisApp:
                 await asyncio.wait_for(stop_server(self.runner), 2.0)
             except Exception as e:
                 log.error("stop_server: %r", e)
-        _clear_pid()                    # last: until the data is written, restore must still see Jarvis running
+        _clear_pid()
         self.stopped.set()
 
     # ---------------------------------------------------------------- controls (thread-safe)

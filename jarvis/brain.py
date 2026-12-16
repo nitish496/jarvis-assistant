@@ -478,10 +478,10 @@ class Brain:
             return False
         # Job words match from their start ("reminder", "summarization", "explanation", "codebase" all count), except
         # the few ordinary words that only begin the same way.
-        t2 = re.sub(r"\b(planet|planets|plane|planes|plant|plants|fixture|fixtures|briefly|codes)", " ", t)
+        t2 = re.sub(r"\b((planet|plane|plant)s?|fixtures?|briefly|codes|codespaces?|plantations?)\b", " ", t)
         if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or re.search(
                 r"\b(remind|write|rewrit|wrote|writing|explain|explanation|plan\b|plans\b|planning|planned|research"
-                r"|compar|summar|translat|code\b|codebase|coding|fix\b|fixes|fixed|fixing|build|brief\b|briefing|morning)", t2):
+                r"|compar|summar|translat|code|coding|fix|build|brief\b|briefing|morning)", t2):
             return False
         return True
 

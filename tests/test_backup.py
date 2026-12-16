@@ -200,3 +200,26 @@ def test_the_pid_file_goes_last_in_shutdown():
     from jarvis import app
     src = inspect.getsource(app.JarvisApp._shutdown)
     assert src.index("stop_server") < src.index("_clear_pid()") < src.index("self.stopped.set()")
+
+
+def test_a_file_name_with_a_backslash_does_not_make_a_backup_unrestorable(data):
+    (data / "recipes" / "a\\b.md").write_text("# odd name\n")
+    out = backup.create()
+    assert "recipes/a\\b.md" not in zipfile.ZipFile(out).namelist()      # not written ...
+    assert backup.restore(out)[0] >= 3                                    # ... and restore does not choke
+
+
+def test_restore_skips_a_backslash_entry_in_a_backup_made_elsewhere(data, tmp_path):
+    z = tmp_path / "x.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr(backup.MARK, "x")
+        f.writestr("memory.json", "{}")
+        f.writestr("recipes\\odd.md", "x")
+    assert backup.restore(z)[0] == 1
+
+
+def test_stale_pid_files_are_removed(tmp_path):
+    f = tmp_path / "app.999999.pid"
+    f.write_text("999999")                                   # no such process
+    assert not backup._app_alive(tmp_path)
+    assert not f.exists()

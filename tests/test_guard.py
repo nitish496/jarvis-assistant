@@ -149,3 +149,12 @@ def test_view_file_opens_the_file_it_checked_not_a_link_swapped_in(tmp_path):
     link.symlink_to(real)
     got = files._view_path(str(link))
     assert got == real.resolve() and not got.is_symlink()
+
+
+def test_view_file_takes_only_pictures_pdfs_audio_and_video_from_outside_home(tmp_path, monkeypatch):
+    """A key file copied under a name no pattern knows is still never uploaded: only media types go to Gemini."""
+    from jarvis.tools import screen
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    for name in ("/Volumes/Backup/keys/ssh-copy/id_work", "/Volumes/Backup/keys/vault", "/Volumes/Backup/keys/a.kdbx"):
+        with pytest.raises(ToolError):
+            asyncio.run(screen.view_file(name))
