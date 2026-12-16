@@ -53,10 +53,19 @@ def is_away() -> bool:
 
 
 def key(row: dict) -> str:
-    raw = f"{row['source']}|{row['who']}|{' / '.join(row.get('texts') or [])}"
+    raw = _old_raw(row)
     if row.get("id"):                     # two mails with the same sender and subject are two messages
         raw += f"|{row['id']}"
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def _old_raw(row: dict) -> str:
+    return f"{row['source']}|{row['who']}|{' / '.join(row.get('texts') or [])}"
+
+
+def old_key(row: dict) -> str:
+    """The key before mail rows carried their id: drafts and seen lists saved by an older version use it."""
+    return hashlib.sha1(_old_raw(row).encode()).hexdigest()[:16]
 
 
 async def write_draft(row: dict) -> str:
@@ -112,7 +121,7 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
     new = []
     for row in rows:
         k = key(row)
-        if k in have:
+        if k in have or old_key(row) in have:     # handled already (perhaps under the older key)
             continue
         draft = await write_draft(row)
         new.append({**row, "key": k, "draft": draft, "at": time.time(), "status": "held"})
@@ -215,7 +224,8 @@ async def _send(x: dict, text: str) -> str:
         out = await instagram_send(x["who"], body)
     elif x["source"] == "mail":
         from jarvis.tools.mail import send_reply
-        out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body)
+        out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body,
+                               message_id=x.get("id", ""))   # the very mail it was drafted for
     else:
         raise ToolError("I do not know how to send that one.")
     # Sending takes seconds; the away check may have saved new drafts meanwhile. Mark this one on the file as it

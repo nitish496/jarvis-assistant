@@ -53,10 +53,16 @@ async def open_page(url: str) -> None:
     keep(asyncio.ensure_future(_learn_address(url)))
 
 
-def _site(url: str) -> str:
-    """The site an address belongs to: "accounts.google.com" and "mail.google.com" are both google.com."""
-    host = urlparse(url).netloc.lower().split(":")[0]
-    return ".".join(host.split(".")[-2:])
+_SERVICES = ("google.com", "youtube.com", "microsoft.com", "live.com", "apple.com", "amazon.com")
+
+
+def _same_site(a: str, b: str) -> bool:
+    """Two addresses on one site: the same host (without "www."), or two hosts of one big service that moves
+    between them (accounts.google.com -> mail.google.com). "Last two labels" would join every .co.uk address."""
+    ha, hb = (urlparse(u).netloc.lower().split(":")[0].removeprefix("www.") for u in (a, b))
+    if ha == hb:
+        return True
+    return any((ha == s or ha.endswith("." + s)) and (hb == s or hb.endswith("." + s)) for s in _SERVICES)
 
 
 async def _learn_address(url: str) -> None:
@@ -80,7 +86,7 @@ async def _learn_address(url: str) -> None:
     if len(parts) != 3 or parts[0] != parts[1]:
         return                                    # he is on an older tab of his own: nothing to learn
     shown = parts[2].strip()
-    if shown and shown != url and _site(shown) == _site(url):
+    if shown and shown != url and _same_site(shown, url):
         items = _load()                           # read now: the list may have changed while this waited
         for x in items:
             if x.get("url") == url:

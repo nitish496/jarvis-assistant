@@ -154,11 +154,10 @@ def is_stop(text: str) -> bool:
 
 
 def _answer(text: str, words: set) -> bool:
-    w = _words(text)
-    c = " ".join(w)
-    if c in words:
-        return True
-    return len(w) <= 4 and any(c.startswith(x + " ") for x in words)
+    """Does this reply answer yes (words=YES) or no (words=NO)? The same rule as typing (core.answer_of): "stop
+    everything" or "ok open safari" are requests, not answers."""
+    from jarvis.core import answer_of
+    return answer_of(text) is (words is YES)
 
 
 def frames_from_audio(a: np.ndarray, lead_silence: float = 1.0, tail_silence: float = 1.2):
@@ -949,11 +948,13 @@ class VoiceController:
             self._convo_turn = True
             self._convo_turn_t = self._clock
         if hub.has_pending_permission and hub.loop:
-            if _answer(text, YES):
+            from jarvis.core import answer_of
+            said = answer_of(text)
+            if said is True:
                 hub.loop.call_soon_threadsafe(hub.resolve_permission, None, True)
                 self._decide("permission-yes", text)
                 return
-            if _answer(text, NO):
+            if said is False:
                 hub.loop.call_soon_threadsafe(hub.resolve_permission, None, False)
                 self._decide("permission-no", text)
                 return

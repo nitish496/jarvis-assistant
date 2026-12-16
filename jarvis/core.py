@@ -44,6 +44,7 @@ YES_WORDS = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay"
 NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
             "no don't", "never mind", "nevermind", "stop",
             "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "ఆపు", "క్యాన్సిల్", "नहीं", "मत करो", "रहने दो", "कैंसल"}
+_NEGATIVE = {"no", "nope", "not"}
 # Words that may follow a yes or no without making it a new request: "yes, go ahead please", "no thanks, not now".
 ANSWER_FILLER = {"please", "thanks", "thank", "you", "sir", "jarvis", "go", "ahead", "do", "it", "send", "now", "not",
                  "right", "away", "that", "sure", "ok", "okay", "yes", "yeah", "no", "nope", "allow", "confirm"}
@@ -63,8 +64,9 @@ def answer_of(text: str) -> Optional[bool]:
     for words, value in ((YES_WORDS, True), (NO_WORDS, False)):
         if c in words:
             return value
+        filler = ANSWER_FILLER if not value else ANSWER_FILLER - _NEGATIVE   # "ok, no thanks" is not a yes
         for x in words:
-            if c.startswith(x + " ") and all(w in ANSWER_FILLER for w in c[len(x):].split()):
+            if c.startswith(x + " ") and all(w in filler for w in c[len(x):].split()):
                 return value
     return None
 

@@ -83,6 +83,10 @@ def lookup(text: str):
     return hit["steps"] if hit else None
 
 
+class Partial(str):
+    """replay()'s answer when some steps ran and then one failed (a str, so callers can say it as it is)."""
+
+
 async def replay(text: str):
     """Run the saved steps through the gate. Returns the reply text, or None if there is nothing to replay."""
     steps = lookup(text)
@@ -99,9 +103,15 @@ async def replay(text: str):
         if not ok:
             if not outs:
                 return None                          # nothing ran yet: the model can do the whole request
-            # Some steps already ran: handing the request to the model would run them again. Say what happened.
-            return (" ".join(outs)[:300] + f" But this step did not work: {name.replace('_', ' ')}"
-                    + (f" ({out[:120]})" if out else "") + ".")
+            # Some steps already ran: handing the request to the model would run them again. Say what happened,
+            # and forget the routine, so next time the model does the request instead of failing the same way.
+            with _lock:
+                d = _load()
+                if d.pop(_key(text), None) is not None:
+                    _save(d)
+            why = out.strip().rstrip(".")[:120] if out else ""
+            return Partial(" ".join(outs)[:300] + f" But this step did not work: {name.replace('_', ' ')}"
+                           + (f" ({why})" if why else "") + ".")
         outs.append(out or "Done.")
     with _lock:
         d = _load()

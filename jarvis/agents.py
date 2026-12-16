@@ -62,8 +62,7 @@ async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bo
     hub.emit("job_approval", job=job_id, approval=aid, tool=tool, summary=summary)
     hub.say("jarvis", ASK_LINE)
     hub.emit("announce", text=ASK_LINE)
-    asked = time.time()
-    deadline = asked + APPROVAL_SECONDS
+    deadline = time.time() + APPROVAL_SECONDS
     try:
         while time.time() < deadline:
             j = jobs.get_job(job_id)
@@ -76,7 +75,7 @@ async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bo
         jobs.answer_approval(job_id, aid, False)
         return False
     finally:
-        jobs.add_wait(job_id, time.time() - asked)           # waiting for him is not the job's working time
+        jobs.settle_wait(job_id, aid)                        # waiting for him is not the job's working time
 
 
 async def _watch(job_id: str, holder: dict) -> None:

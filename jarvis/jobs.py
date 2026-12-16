@@ -25,6 +25,7 @@ DEFAULT_MAX_STEPS = 30
 DEFAULT_MAX_SECONDS = 600
 RUNNING, WAITING, DONE, FAILED, STOPPED, INTERRUPTED = "running", "waiting", "done", "failed", "stopped", "interrupted"
 FINISHED = (DONE, FAILED, STOPPED, INTERRUPTED)
+KEEP_FINISHED = 200       # finished jobs kept in jobs.json (it is read every second while a job runs)
 
 _lock = threading.RLock()
 _stopped = False          # the global kill switch
@@ -58,6 +59,8 @@ def _load() -> list[dict]:
 
 
 def _save(jobs: list[dict]) -> None:
+    unfinished = sum(1 for j in jobs if j.get("status") not in FINISHED)
+    jobs = config.trim_finished(jobs, KEEP_FINISHED + unfinished, lambda j: j.get("status") in FINISHED)
     JOBS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = JOBS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(jobs, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -209,7 +212,8 @@ def request_approval(job_id: str, tool: str, args: dict, reason: str = "") -> st
     aid = uuid.uuid4().hex[:6]
 
     def fn(j):
-        j["approvals"].append({"id": aid, "tool": tool, "args": args, "reason": reason, "state": "pending"})
+        j["approvals"].append({"id": aid, "tool": tool, "args": args, "reason": reason, "state": "pending",
+                               "asked_at": time.time()})
         j["status"] = WAITING
         j["log"].append({"at": _now(), "text": f"Waiting for your OK to run {tool}."})
     _update(job_id, fn)
@@ -222,6 +226,7 @@ def answer_approval(job_id: str, aid: str, allow: bool) -> Optional[dict]:
         for a in j["approvals"]:
             if a["id"] == aid and a["state"] == "pending":
                 a["state"] = "allowed" if allow else "refused"
+                a["answered_at"] = time.time()
                 j["log"].append({"at": _now(), "text": f"{'Allowed' if allow else 'Refused'}: {a['tool']}."})
                 if j["status"] == WAITING and not any(x["state"] == "pending" for x in j["approvals"]):
                     j["status"] = RUNNING
@@ -242,8 +247,22 @@ def stop_one(job_id: str) -> bool:
 
 
 def active_seconds(job: dict) -> float:
-    """How long the job has been working: time spent waiting for his OK does not count against its budget."""
-    return time.time() - job["started_at"] - job.get("waited", 0.0)
+    """How long the job has been working: time spent waiting for his OK does not count against its budget, also
+    while a question is still waiting (or answered but not yet settled by settle_wait)."""
+    now = time.time()
+    open_waits = sum((a.get("answered_at") or now) - a["asked_at"] for a in job.get("approvals", [])
+                     if a.get("asked_at") and not a.get("settled"))
+    return now - job["started_at"] - job.get("waited", 0.0) - max(0.0, open_waits)
+
+
+def settle_wait(job_id: str, aid: str) -> None:
+    """Move one approval's waiting time into the job's "waited" total, once."""
+    def fn(j):
+        for a in j.get("approvals", []):
+            if a["id"] == aid and a.get("asked_at") and not a.get("settled"):
+                j["waited"] = j.get("waited", 0.0) + max(0.0, (a.get("answered_at") or time.time()) - a["asked_at"])
+                a["settled"] = True
+    _update(job_id, fn)
 
 
 def add_wait(job_id: str, seconds: float) -> None:

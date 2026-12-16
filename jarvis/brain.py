@@ -409,8 +409,8 @@ def _job_just_asked() -> bool:
         text = str(ev.get("text", ""))
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
             return True
-        if ev.get("role") != "jarvis" or text.rstrip().endswith("?"):
-            return False
+        if ev.get("role") != "jarvis" or text.rstrip().endswith("?") or "approv" in text.lower():
+            return False                             # he spoke, or Jarvis asked something else (a draft to approve)
     return False
 
 
@@ -652,14 +652,16 @@ class Brain:
             else:
                 await self._reply_short("I have no draft waiting, sir.")
             return True
-        if n in _YES | _NO and _job_just_asked():
+        from jarvis.core import answer_of
+        said = answer_of(text)                         # "yes", "yes, go ahead please", "no thanks"
+        if said is not None and n not in _ALL_NO - _NO and _job_just_asked():   # a bare "stop" stays a stop
             from jarvis import jobs
-            waiting = [j for j in jobs.list_jobs(jobs.WAITING) if any(a["state"] == "pending" for a in j["approvals"])]
-            if waiting:
-                j = waiting[-1]
-                a = next(x for x in j["approvals"] if x["state"] == "pending")
-                jobs.answer_approval(j["id"], a["id"], n in _YES)
-                await self._reply_short("Allowed, sir." if n in _YES else "Refused, sir. The job will go around that step.")
+            pending = [(a.get("asked_at", 0), j["id"], a["id"]) for j in jobs.list_jobs(jobs.WAITING)
+                       for a in j["approvals"] if a["state"] == "pending"]
+            if pending:
+                _, jid, aid = max(pending)             # the question asked last: the one he just heard
+                jobs.answer_approval(jid, aid, said)
+                await self._reply_short("Allowed, sir." if said else "Refused, sir. The job will go around that step.")
                 return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
                         r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
@@ -685,7 +687,8 @@ class Brain:
         if re.fullmatch(r"(stop|halt|kill) (everything|all( jobs| tasks| agents)?)( now)?|emergency stop", n):
             from jarvis import agents
             count = agents.stop_all()
-            await self._reply_short(f"Everything is stopped, sir. I ended {count} job{'s' if count != 1 else ''}.")
+            await self._reply_short(f"Everything is stopped, sir. I ended {count} job{'s' if count != 1 else ''}. "
+                                    "Background work stays off until you say 'resume everything'.")
             return True
         if re.fullmatch(r"resume (everything|all)|start (everything|all) again", n):
             from jarvis import jobs
@@ -761,7 +764,10 @@ class Brain:
             return True
         taught = await learned.replay(text)                # a request that worked before: run it, no model
         if taught is not None:
-            hub.activity("Done from a routine I learned", "info")
+            if isinstance(taught, learned.Partial):
+                hub.activity("A routine I learned failed partway; I forgot it", "warn")
+            else:
+                hub.activity("Done from a routine I learned", "info")
             await self._reply_short(taught)
             return True
         from jarvis import instant
@@ -791,7 +797,14 @@ class Brain:
             return True
         m = _ADD_TASK.match(text.strip())
         if m:
-            title, due = tasks.split_due(m.group(1).strip().rstrip("."))
+            raw = m.group(1).strip().rstrip(".")
+            # "add a task to my list: buy milk": the list is not part of the title
+            raw = re.sub(r"^(?:(?:to|on|in) )?(?:my|the) (?:to-?do |task )?list\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
+            head = re.match(r"^([^:]{1,30}):\s*(.+)$", raw)       # "create a task for tomorrow: call mom"
+            if head and tasks.parse_due(head.group(1)):
+                title, due = head.group(2).strip(), tasks.parse_due(head.group(1))
+            else:
+                title, due = tasks.split_due(raw)
             ok, out = await registry.execute("add_task", {"title": title, **({"due": due} if due else {})})
             await self._reply_short("Added." if ok else out)
             return True
