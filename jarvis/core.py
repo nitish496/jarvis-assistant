@@ -187,6 +187,8 @@ class Hub:
                 return None
         if self._command_handler is None:
             return None
+        if not show and self._pending:
+            return None                     # a request of his own does not start next to a question he is answering
         old = self._current
         if show or self.busy:
             # A request of his own cuts in on everything. One Jarvis makes himself (show=False) with nothing running

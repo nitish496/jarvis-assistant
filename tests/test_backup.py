@@ -123,7 +123,7 @@ def test_the_app_marks_itself_running_and_clears_it(tmp_path):
     from jarvis import app
     app._mark_running(tmp_path)
     f = tmp_path / f"app.{os.getpid()}.pid"
-    assert f.read_text() == str(os.getpid())
+    assert f.read_text().splitlines()[0] == str(os.getpid())      # then the command line it was started with
     app._clear_pid()
     assert not f.exists()
 
@@ -202,20 +202,59 @@ def test_the_pid_file_goes_last_in_shutdown():
     assert src.index("stop_server") < src.index("_clear_pid()") < src.index("self.stopped.set()")
 
 
-def test_a_file_name_with_a_backslash_does_not_make_a_backup_unrestorable(data):
-    (data / "recipes" / "a\\b.md").write_text("# odd name\n")
+def test_a_file_name_with_a_backslash_is_backed_up_and_restored_like_any_other(data):
+    odd = data / "recipes" / "a\\b.md"
+    odd.write_text("# odd name\n")
     out = backup.create()
-    assert "recipes/a\\b.md" not in zipfile.ZipFile(out).namelist()      # not written ...
-    assert backup.restore(out)[0] >= 3                                    # ... and restore does not choke
+    assert "recipes/a\\b.md" in zipfile.ZipFile(out).namelist()
+    odd.unlink()
+    backup.restore(out)
+    assert odd.exists()
 
 
-def test_restore_skips_a_backslash_entry_in_a_backup_made_elsewhere(data, tmp_path):
+def test_an_entry_with_no_name_is_skipped_not_a_crash(data, tmp_path):
     z = tmp_path / "x.zip"
     with zipfile.ZipFile(z, "w") as f:
         f.writestr(backup.MARK, "x")
         f.writestr("memory.json", "{}")
-        f.writestr("recipes\\odd.md", "x")
+        f.writestr(zipfile.ZipInfo("."), "")
     assert backup.restore(z)[0] == 1
+
+
+def test_a_restore_that_fails_half_way_says_where_the_old_data_is(data, monkeypatch):
+    out = backup.create()
+    (data / "extra.json").write_text("{}")
+    real = Path.unlink
+
+    def boom(self, *a, **k):
+        if self.name == "extra.json":
+            raise PermissionError("locked")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", boom)
+    with pytest.raises(RuntimeError, match="saved in .*jarvis-backup"):
+        backup.restore(out)
+
+
+def test_jarvis_is_found_by_the_command_line_it_recorded_even_with_another_launcher(tmp_path, monkeypatch):
+    import subprocess as sp
+    import sys
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "some-other-launcher"])
+    try:
+        line = backup._command_line(child.pid).strip()
+        (tmp_path / f"app.{child.pid}.pid").write_text(f"{child.pid}\n{line}")
+        assert backup._app_alive(tmp_path)               # no 'jarvis.app' in it, but it said it was Jarvis
+        assert (tmp_path / f"app.{child.pid}.pid").exists()
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_starting_sweeps_the_pid_files_of_jarvises_that_died(tmp_path):
+    from jarvis import app
+    (tmp_path / "app.999999.pid").write_text("999999")
+    app._mark_running(tmp_path)
+    app._clear_pid()
+    assert not list(tmp_path.glob("app.*.pid"))
 
 
 def test_stale_pid_files_are_removed(tmp_path):

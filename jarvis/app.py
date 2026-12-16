@@ -450,10 +450,12 @@ def _mark_running(folder: Path) -> None:
     that Jarvis is running."""
     import atexit
     global _PID_FILE
+    from jarvis import backup
     f = Path(folder) / f"app.{os.getpid()}.pid"
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(str(os.getpid()))
+        backup._app_alive(folder)          # sweeps the files of Jarvises that died without cleaning up
+        f.write_text(f"{os.getpid()}\n{backup._command_line(os.getpid()).strip()}")
     except OSError:
         return
     _PID_FILE = f

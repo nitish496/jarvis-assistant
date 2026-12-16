@@ -278,8 +278,8 @@ def test_a_request_jarvis_makes_himself_leaves_a_waiting_question_alone():
         hub._pending["q1"] = fut                                  # a standing job is asking him something
         try:
             task = hub.submit("Give me my daily briefing.", "system", show=False)
-            await task
-            assert not fut.done()                                  # not refused or expired
+            assert task is None                                    # does not start next to the open question
+            assert not fut.done()                                  # and does not refuse or expire it
         finally:
             hub._pending.pop("q1", None)
             hub._command_handler = old

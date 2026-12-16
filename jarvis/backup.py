@@ -32,7 +32,7 @@ def _files(root: Path) -> list[Path]:
     out = []
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
-        if not p.is_file() or p.is_symlink() or rel.parts[0] in SKIP_DIRS or p.name in SKIP or _is_pid_file(p.name) or "\\" in str(rel) \
+        if not p.is_file() or p.is_symlink() or rel.parts[0] in SKIP_DIRS or p.name in SKIP or _is_pid_file(p.name) \
                 or p.name.endswith((".tmp", ".part")) or p.name.startswith("."):
             continue
         out.append(p)
@@ -70,7 +70,8 @@ def _app_alive(folder: Path | None = None) -> bool:
     folder = Path(folder) if folder else Path(config.DATA_DIR)
     for f in sorted(folder.glob("app.*.pid")) + [folder / "app.pid"]:
         try:
-            pid = int(f.read_text().strip())
+            first, _, stored = f.read_text().partition("\n")
+            pid = int(first.strip())
         except (OSError, ValueError):
             continue
         if pid == os.getpid():
@@ -82,8 +83,9 @@ def _app_alive(folder: Path | None = None) -> bool:
             continue
         except PermissionError:
             pass
-        if any(x in _command_line(pid) for x in APP_COMMAND):
-            return True
+        now = _command_line(pid).strip()
+        if any(x in now for x in APP_COMMAND) or (stored.strip() and now == stored.strip()):
+            return True                             # recognised by name, or by the line it recorded for itself
         f.unlink(missing_ok=True)                   # the number now belongs to some other program
     return False
 
@@ -128,12 +130,10 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
         for info in z.infolist():
             name = info.filename
             parts = Path(name).parts
-            if name == MARK or name.endswith("/"):
+            if name == MARK or name.endswith("/") or not parts:
                 continue
             if name.startswith("/") or ".." in parts or (info.external_attr >> 16) & 0o170000 == 0o120000:
                 raise ValueError(f"That backup holds an unsafe entry ({name}); I will not restore it.")   # links, outside
-            if "\\" in name:
-                continue                            # not a name Jarvis writes (and a path separator on other systems)
             if parts[0] in SKIP_DIRS or Path(name).name in SKIP or _is_pid_file(Path(name).name):
                 continue
             members.append(info)
@@ -144,19 +144,23 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
         if data.exists() and _files(data):
             before = create(FOLDER)
         data.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
-            for info in members:
-                z.extract(info, tmp)
-            for info in members:
-                dst = data / info.filename
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(Path(tmp) / info.filename, dst)
-        # The data now is the backup's: what was added since (a recipe, a task) goes, so nothing half-old is left.
-        # It is all in the safety backup made above.
-        keep = {Path(info.filename).as_posix() for info in members}
-        for p in _files(data):
-            if p.relative_to(data).as_posix() not in keep:
-                p.unlink()
+        try:
+            with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
+                for info in members:
+                    z.extract(info, tmp)
+                for info in members:
+                    dst = data / info.filename
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(Path(tmp) / info.filename, dst)
+            # The data now is the backup's: what was added since (a recipe, a task) goes, so nothing half-old is
+            # left. It is all in the safety backup made above.
+            keep = {Path(info.filename).as_posix() for info in members}
+            for p in _files(data):
+                if p.relative_to(data).as_posix() not in keep:
+                    p.unlink()
+        except Exception as e:
+            raise RuntimeError(f"Restore stopped half-way ({e}). The data is part old, part restored; what was "
+                               f"there before is saved in {before or 'nowhere (the folder was empty)'}.") from e
     return len(members), before
 
 
