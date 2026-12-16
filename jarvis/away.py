@@ -21,6 +21,7 @@ DIR = config.DATA_DIR
 STATE = DIR / "away.json"
 EVERY = 5 * 60                       # seconds between checks while away
 HARD_CAP = 500                       # even replies still held: days away with a busy inbox must not grow the file for ever
+SEEN_CAP = 3000                      # keys of handled messages whose drafts were trimmed
 KEEP = 50                            # drafts kept at most
 
 DRAFT_PROMPT = """You write a short reply to a message, on behalf of the user (he is away right now). Write it the way he would text: first person, casual, warm, short, in the same language as the message. You are not Jarvis in this reply; you are him.
@@ -39,7 +40,11 @@ def _load() -> dict:
 
 
 def _save(d: dict) -> None:
-    d["drafts"] = config.trim_finished(d.get("drafts", []), KEEP, lambda x: x.get("status") != "held")[-HARD_CAP:]
+    kept = config.trim_finished(d.get("drafts", []), KEEP, lambda x: x.get("status") != "held")[-HARD_CAP:]
+    gone = [x["key"] for x in d.get("drafts", []) if x not in kept and x.get("key")]
+    if gone:                           # a trimmed reply is still handled: its message must not be drafted again
+        d["seen"] = (d.get("seen", []) + gone)[-SEEN_CAP:]
+    d["drafts"] = kept
     config.save_text(STATE, json.dumps(d, indent=1))
 
 
@@ -101,7 +106,7 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
     if not d.get("away"):
         return 0
     rows = await gather() if rows is None else rows
-    have = {x["key"] for x in d.get("drafts", [])}
+    have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
     new = []
     for row in rows:
         k = key(row)
@@ -115,7 +120,7 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
     d = _load()
     if not d.get("away"):
         return 0                        # he said he is back while the replies were being written: hold nothing
-    have = {x.get("key") for x in d.get("drafts", [])}
+    have = {x.get("key") for x in d.get("drafts", [])} | set(d.get("seen", []))
     new = [x for x in new if x["key"] not in have]
     added = len(new)
     if added:

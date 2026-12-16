@@ -169,3 +169,13 @@ def test_view_file_takes_the_type_from_the_name_given_when_it_is_a_link(tmp_path
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(ToolError, match="Gemini key"):          # got past the type check
         asyncio.run(screen.view_file(str(link)))
+
+
+def test_view_file_never_uploads_text_or_data_files_from_the_temp_folder(tmp_path, monkeypatch):
+    from jarvis.tools import screen
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    for name in ("session.json", "token.txt", "cache.db"):
+        f = tmp_path / name
+        f.write_text("secret")
+        with pytest.raises(ToolError, match="images, PDFs"):
+            asyncio.run(screen.view_file(str(f)))

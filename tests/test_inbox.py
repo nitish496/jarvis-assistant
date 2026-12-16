@@ -245,3 +245,24 @@ def test_held_replies_have_a_hard_cap_too(tmp_path, monkeypatch):
     away._save({"away": True, "drafts": drafts})
     kept = away._load()["drafts"]
     assert len(kept) == away.HARD_CAP and kept[-1]["key"] == str(away.HARD_CAP + 19)
+
+
+def test_a_message_whose_draft_was_trimmed_is_not_drafted_again(tmp_path, monkeypatch):
+    from jarvis import away
+    monkeypatch.setattr(away, "STATE", tmp_path / "away.json")
+
+    async def plain(row):
+        return "reply"
+    monkeypatch.setattr(away, "write_draft", plain)
+    first = {"source": "whatsapp", "who": "Ravi", "texts": ["old and still unread"]}
+    asyncio.run(away.set_away(True))
+    assert asyncio.run(away.check(rows=[first])) == 1
+    d = away._load()
+    d["drafts"][0]["status"] = "sent"                       # he answered it
+    away._save(d)
+    for i in range(away.KEEP + 3):                          # many more arrive and are handled
+        asyncio.run(away.check(rows=[{"source": "whatsapp", "who": f"P{i}", "texts": [f"m{i}"]}]))
+        d = away._load()
+        d["drafts"][-1]["status"] = "sent"
+        away._save(d)
+    assert asyncio.run(away.check(rows=[first])) == 0       # still unread, still not offered again

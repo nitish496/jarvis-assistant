@@ -269,3 +269,26 @@ def test_restore_tells_how_many_files_it_removed(data, capsys):
     (data / "newer-feature.json").write_text("{}")
     assert backup.main(["restore", str(out)]) == 0
     assert "1 files that were not in the backup were removed" in capsys.readouterr().out
+
+
+def test_restore_removes_folders_it_left_empty(data):
+    out = backup.create()
+    (data / "extras").mkdir()
+    (data / "extras" / "x.json").write_text("{}")
+    backup.restore(out)
+    assert not (data / "extras").exists()
+    assert (data / "uploads").exists()                      # his own dropped files stay where they were
+
+
+def test_an_unreadable_command_line_counts_as_running_and_keeps_the_file(tmp_path, monkeypatch):
+    import subprocess as sp
+    import sys
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "x"])
+    try:
+        f = tmp_path / f"app.{child.pid}.pid"
+        f.write_text(str(child.pid))
+        monkeypatch.setattr(backup, "_command_line", lambda pid: "")
+        assert backup._app_alive(tmp_path) and f.exists()
+    finally:
+        child.kill()
+        child.wait()

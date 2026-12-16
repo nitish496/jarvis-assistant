@@ -577,7 +577,8 @@ def test_easy_check_matches_whole_job_words_with_their_endings():
                  "translate hello", "compare two phones", "fixing my wifi", "my morning briefing",
                  "an explanation of this contract", "summarization of my inbox", "comparisons of phones",
                  "translations please", "explain the codebase", "he reminds me", "review my code",
-                 "debug the code", "check this code", "coder help", "plan the trip", "fix my laptop", "a written reply to this", "two briefs"):
+                 "debug the code", "check this code", "coder help", "plan the trip", "fix my laptop", "a written reply to this", "two briefs", "rewrote this email please", "my planner",
+                 "planners for kids"):
         assert not B.Brain.is_easy(hard), hard
 
 

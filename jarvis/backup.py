@@ -84,6 +84,8 @@ def _app_alive(folder: Path | None = None) -> bool:
         except PermissionError:
             pass
         now = _command_line(pid).strip()
+        if not now:
+            return True                             # the process is there but its command line could not be read
         if any(x in now for x in APP_COMMAND) or (stored.strip() and now == stored.strip()):
             return True                             # recognised by name, or by the line it recorded for itself
         f.unlink(missing_ok=True)                   # the number now belongs to some other program
@@ -165,6 +167,9 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
                 if p.relative_to(data).as_posix() not in keep:
                     p.unlink()
                     removed += 1
+            for d in sorted((x for x in data.rglob("*") if x.is_dir() and not x.is_symlink()), reverse=True):
+                if d.relative_to(data).parts[0] not in SKIP_DIRS and not any(d.iterdir()):
+                    d.rmdir()                       # a folder left empty by the removals
         except Exception as e:
             raise RuntimeError(f"Restore stopped half-way ({e}). The data is part old, part restored; what was "
                                f"there before is saved in {before or 'nowhere (the folder was empty)'}.") from e

@@ -480,7 +480,7 @@ class Brain:
         # the few ordinary words that only begin the same way.
         t2 = re.sub(r"\b((planet|plane|plant)s?|fixtures?|briefly|codes|codespaces?|plantations?)\b", " ", t)
         if re.search(r"\b(and|then|after|also|every|why|how do)\b", t) or re.search(
-                r"\b(remind|writ|wrote|rewrit|explain|explanation|plan\b|plans\b|planning|planned|research"
+                r"\b(remind|writ|wrote|rewr|explain|explanation|plan(?![etk])|research"
                 r"|compar|summar|translat|code|coding|fix|build|brief|morning)", t2):
             return False
         return True
