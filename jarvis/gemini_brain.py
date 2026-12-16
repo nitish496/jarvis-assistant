@@ -89,7 +89,9 @@ class GeminiBrain(Brain):
             results = []
             for p in calls:
                 fc = p.function_call
-                ok, out = await registry.execute(fc.name, dict(fc.args or {}))
+                args = dict(fc.args or {})
+                ok, out = await registry.execute(fc.name, args)
+                self._turn_steps.append((fc.name, args, bool(ok)))     # for learned routines, as Claude does
                 payload = {"result": out or "Done."} if ok else {"error": out or "Failed."}
                 results.append(types.Part.from_function_response(name=fc.name, response=payload))
             self.history.append(types.Content(role="user", parts=results))
@@ -201,12 +203,15 @@ class GeminiBrain(Brain):
                 if tasks:
                     done, _ = await asyncio.wait(set(tasks), timeout=self.HEDGE_AFTER if stages else None,
                                                  return_when=asyncio.FIRST_COMPLETED)
-                    for t in done:
+                    winner = None
+                    for t in done:                          # read every finished one, so no error goes unread
                         tasks.remove(t)
-                        if t.exception() is None:
-                            for rest in tasks:
-                                rest.cancel()
-                            return t.result()
+                        if t.exception() is None and winner is None:
+                            winner = t
+                    if winner is not None:
+                        for rest in tasks:
+                            rest.cancel()
+                        return winner.result()
                     if done and tasks:                      # one failed, others are still going: keep waiting
                         continue
                 if not stages:
@@ -297,6 +302,6 @@ class GeminiBrain(Brain):
         if len(self.history) <= HISTORY_LIMIT:
             return
         for i in range(len(self.history) - HISTORY_LIMIT, len(self.history)):
-            if isinstance(self.history[i], dict):       # a plain user command: safe place to cut
+            if isinstance(self.history[i], dict) and self.history[i].get("role") == "user":   # a plain user command: safe place to cut
                 del self.history[:i]
                 return

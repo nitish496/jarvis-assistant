@@ -142,6 +142,10 @@ class MicStream:
 
     def stop(self):
         self._stop.set()
+        t = self._thread
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout=2.0)                   # the old watcher must be gone before a new start()
+        self._thread = None
         self._close()
 
     def read(self, timeout: float = 0.2):

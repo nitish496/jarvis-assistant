@@ -63,10 +63,11 @@ async def _vision(image: bytes, prompt: str, sharp: bool = False) -> str:
     last: Exception | None = None
     # sharp=True (finding where to click) puts the stronger model first; reading text uses the fast one.
     models = config.VISION_MODELS if sharp else [config.GEMINI_MODEL] + list(config.GEMINI_BACKUPS)
+    mime = "image/png" if image.startswith(b"\x89PNG") else "image/jpeg"     # phone screenshots are PNG
     for model in models:
         try:
             r = await client.aio.models.generate_content(
-                model=model, contents=[types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt])
+                model=model, contents=[types.Part.from_bytes(data=image, mime_type=mime), prompt])
             return (r.text or "").strip()
         except asyncio.CancelledError:
             raise

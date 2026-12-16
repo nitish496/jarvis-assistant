@@ -529,9 +529,9 @@ tell application "Mail"
     set hits to (messages of inbox whose {" and ".join(cond)})
     if (count of hits) is 0 then return "NONE"
     set m to item 1 of hits
-    set r to reply m opening window false
+    set r to reply m opening window {"false" if send else "true"}
     set content of r to {_aqml(_body(body))} & linefeed & linefeed & (content of r)
-    {"send r" if send else ""}
+    {"send r" if send else "activate"}
     return (subject of m) & "{MARK}" & (sender of m)
 end tell'''
     code, out = await registry.osa(script, timeout=40)

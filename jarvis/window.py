@@ -54,7 +54,7 @@ def open_window(url: str | None = None) -> int:
         except Exception:
             pass
         return pid
-    p = subprocess.Popen([sys.executable, "-m", "jarvis.window"], cwd=str(config.ROOT),
+    p = subprocess.Popen([sys.executable, "-m", "jarvis.window"] + ([url] if url else []), cwd=str(config.ROOT),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     return p.pid

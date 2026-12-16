@@ -145,7 +145,7 @@ async def browser_click(target: str = "", index: int = 0) -> str:
         js = (f"(function(){{var w={json.dumps(want)};var best=null,score=0;"
               "document.querySelectorAll('a[href],button,input,[role=button],[role=link]').forEach(function(e){"
               "var r=e.getBoundingClientRect();if(r.width<2)return;"
-              "var t=((e.getAttribute('aria-label')||'')+' '+(e.innerText||'')+' '+(e.value||'')+' '+(e.title||'')).toLowerCase().replace(/\\s+/g,' ');"
+              "var t=((e.getAttribute('aria-label')||'')+' '+(e.innerText||'')+' '+(e.value||'')+' '+(e.title||'')).toLowerCase().replace(/\\s+/g,' ').trim();"
               "var s=t===w?3:(t.indexOf(w)>=0?2:0);if(s>score){score=s;best=e;}});"
               "if(!best)return 'missing';"
               "var lab=((best.getAttribute('aria-label')||'')+' '+(best.innerText||'')+' '+(best.value||'')+' '+(best.title||'')+' '+(best.getAttribute('alt')||'')+' '+(best.getAttribute('placeholder')||'')).replace(/\\s+/g,' ').trim();"

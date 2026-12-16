@@ -38,7 +38,7 @@ def _num(token: str) -> Optional[int]:
 
 
 def _sum(text: str) -> Optional[Instant]:
-    m = re.fullmatch(r"(?:what is|what's|whats|calculate|compute) " + _NUM + r" ?(times|x|\*|multiplied by|plus|\+|minus|-|divided by|over|/) " + _NUM + r"\??", text)
+    m = re.fullmatch(r"(?:what is|what's|whats|calculate|compute) " + _NUM + r" ?(times|x|\*|multiplied by|plus|\+|minus|-|divided by|over|/) ?" + _NUM + r"\??", text)
     if not m:
         return None
     a, op, b = _num(m.group(1)), m.group(2), _num(m.group(3))
@@ -63,7 +63,8 @@ def route(text: str) -> Optional[Instant]:
     t = textnorm.clean(text, "'").replace("'", "").strip()
     if not t:
         return None
-    s = _sum(t)
+    t = re.sub(r"\bwi fi\b", "wifi", t)                   # "wi-fi" comes out of clean() as "wi fi"
+    s = _sum(textnorm.clean(text, "'+*/-").replace("'", "").strip())   # keep the sum signs for sums only
     if s:
         return s
     m = re.fullmatch(r"(?:set |turn |put )?(?:the )?volume (?:to )?" + _NUM + r"(?: percent| per cent)?", t)

@@ -152,7 +152,7 @@ async def search_web(query: str) -> str:
 
 
 async def read_webpage(url: str) -> str:
-    if not re.match(r"https?://", url):
+    if not re.match(r"https?://", url, re.I):
         url = "https://" + url
     text = _text(await _get(url, public_only=True))
     if len(text) < 80:
@@ -188,7 +188,7 @@ async def weather(place: str = "") -> str:
 async def ask_site(site: str, text: str) -> str:
     import asyncio
     key = site.lower().strip().replace("chat gpt", "chatgpt").replace(" ", "")
-    q = urllib.parse.quote(text)
+    q = urllib.parse.quote(text, safe="")         # a '/' in the words must not become part of the path
     if key in ASK_SITES:
         from jarvis.tabs import open_page
         await open_page(ASK_SITES[key].format(q=q))
