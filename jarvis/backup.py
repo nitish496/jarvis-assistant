@@ -53,10 +53,14 @@ def create(dest: Path | None = None) -> Path:
         n += 1
         out = folder / time.strftime(f"jarvis-backup-%Y%m%d-%H%M%S-{n}.zip")
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)       # personal: only he can read it
-    with os.fdopen(fd, "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(MARK, f"Jarvis {__version__} backup, {time.strftime('%Y-%m-%d %H:%M')}\n")
-        for p in _files(data):
-            z.write(p, p.relative_to(data).as_posix())
+    try:
+        with os.fdopen(fd, "wb") as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(MARK, f"Jarvis {__version__} backup, {time.strftime('%Y-%m-%d %H:%M')}\n")
+            for p in _files(data):
+                z.write(p, p.relative_to(data).as_posix())
+    except BaseException:
+        out.unlink(missing_ok=True)       # a half-written zip under a backup's name would fail only on restore
+        raise
     return out
 
 

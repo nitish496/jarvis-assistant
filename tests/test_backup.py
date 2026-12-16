@@ -350,3 +350,14 @@ def test_a_taken_port_is_named_instead_of_blaming_jarvis(data, monkeypatch):
     monkeypatch.setattr(backup, "_running", lambda: "port")
     with pytest.raises(RuntimeError, match=f"Port {config.PORT} is in use"):
         backup.restore(out)
+
+
+def test_a_backup_that_fails_part_way_leaves_no_broken_zip(data, tmp_path, monkeypatch):
+    out = tmp_path / "out"
+
+    def full(self, *a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(zipfile.ZipFile, "write", full)
+    with pytest.raises(OSError):
+        backup.create(out)
+    assert list(out.glob("*.zip")) == []
