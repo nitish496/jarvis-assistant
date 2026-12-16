@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import fnmatch
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -45,7 +44,9 @@ def create(dest: Path | None = None) -> Path:
     data = Path(config.DATA_DIR)
     if not data.exists() or not _files(data):
         raise ValueError("There is nothing to back up yet.")
-    folder = Path(dest) if dest else FOLDER
+    folder = Path(dest).expanduser() if dest else FOLDER
+    if _inside(folder, data):
+        raise ValueError("Choose a folder outside Jarvis's data folder: a backup there would hold a copy of itself.")
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / time.strftime("jarvis-backup-%Y%m%d-%H%M%S.zip")
     n = 1
@@ -62,6 +63,27 @@ def create(dest: Path | None = None) -> Path:
         out.unlink(missing_ok=True)       # a half-written zip under a backup's name would fail only on restore
         raise
     return out
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    try:
+        p, f = Path(path).resolve(), Path(folder).resolve()
+    except OSError:
+        p, f = Path(path), Path(folder)
+    return p == f or f in p.parents
+
+
+def left_out() -> list[Path]:
+    """Memory or settings kept outside the data folder (JARVIS_MEMORY_FILE, JARVIS_SETTINGS_FILE): a backup does not
+    hold them, so say so instead of leaving them out silently."""
+    data = Path(config.DATA_DIR)
+    return [Path(f) for f in (config.MEMORY_FILE, config.SETTINGS_FILE) if Path(f).exists() and not _inside(f, data)]
+
+
+def left_out_note() -> str:
+    gone = left_out()
+    return (" Not in it: " + ", ".join(str(f) for f in gone) + " (kept outside the data folder; copy it yourself)."
+            if gone else "")
 
 
 def _is_pid_file(name: str) -> bool:
@@ -128,14 +150,7 @@ def _running() -> str:
     (perhaps by another program), "" when nothing is in the way."""
     if _app_alive():
         return "jarvis"
-    s = socket.socket()
-    try:
-        s.bind((config.HOST, config.PORT))
-        return ""
-    except OSError:
-        return "port"
-    finally:
-        s.close()
+    return "port" if config.port_taken() else ""
 
 
 class Restored(tuple):
@@ -227,6 +242,8 @@ def main(argv=None) -> int:
                   + (f" What was there before is saved in {before}." if before else ""))
         else:
             print(f"Backed up to {create(Path(argv[1]) if argv else None)}")
+            if left_out():
+                print(left_out_note().strip())
         return 0
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as e:
         print(f"Could not do it: {e}")

@@ -35,7 +35,8 @@ _EXAMPLE = re.compile(r"\.(example|sample|template)$", re.I)
 
 def _p(path: str, write: bool = False) -> Path:
     """The path he named, checked: file tools stay inside his home folder and never touch secrets (SSH keys,
-    cloud logins, Keychain, files of API keys). write=True (creating, moving into): never into ~/Library or a
+    cloud logins, Keychain, files of API keys). write=True (creating, moving into): never into ~/Library (but for
+    the synced iCloud and cloud-drive folders in it) or a
     hidden file or folder, where a new file runs code at the next login (LaunchAgents, .zshrc) or changes how
     apps behave. Anything else is refused with a plain reason."""
     p = Path(os.path.expanduser(path)).expanduser()
@@ -52,7 +53,8 @@ def _p(path: str, write: bool = False) -> Path:
         raise ToolError("That file holds secrets (keys or logins), so I will not touch it.")
     if write:
         parts = real.relative_to(HOME).parts
-        if parts and (parts[0] == "Library" or any(x.startswith(".") for x in parts)):
+        synced = parts[:2] in (("Library", "Mobile Documents"), ("Library", "CloudStorage"))   # iCloud, Drive...
+        if parts and ((parts[0] == "Library" and not synced) or any(x.startswith(".") for x in parts)):
             raise ToolError("I do not create or move files into Library or hidden folders: a file there can run "
                             "code or change how apps behave. Do that one yourself.")
     return p

@@ -446,7 +446,7 @@ class VoiceController:
     def _hotkey_down(self) -> None:
         # Option+Space while Jarvis talks or works: cut it off, then listen.
         if self.speaker.is_speaking or self.hub.busy or self.hub.state in ("speaking", "thinking"):
-            self.hub.interrupt_threadsafe()
+            self.hub.interrupt_threadsafe(False)    # a cut-in to give a command, not a Stop
             self.speaker.stop()
         self.ptt_down()
 
@@ -818,6 +818,7 @@ class VoiceController:
         if u.cut and not has_wake and not u.ptt:
             # He cut in on Jarvis mid-sentence: whatever he said is for Jarvis, correction or new idea alike.
             if is_stop(text):
+                self.hub.interrupt_threadsafe()     # the cut-in already stopped it; this marks it as his Stop
                 self._decide("cut-stop", text)
                 return
             self._decide("cut-in", text)

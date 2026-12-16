@@ -192,3 +192,25 @@ def trim_finished(items: list, keep: int, finished) -> list:
         return list(items)
     drop = {id(x) for x in [x for x in items if finished(x)][:over]}
     return [x for x in items if id(x) not in drop]
+
+
+def port_taken(host: str | None = None, port: int | None = None) -> bool:
+    """True when something listens on Jarvis's dashboard port. A plain bind() test also fails for a minute after
+    Jarvis quits (closed connections linger in TIME_WAIT), so the probe allows reuse, as the dashboard itself does,
+    and a live listener is also found by connecting to it."""
+    import socket
+    host, port = host or HOST, port or PORT
+    try:
+        with socket.create_connection((host if host not in ("0.0.0.0", "") else "127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        pass
+    s = socket.socket()
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((host, port))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()

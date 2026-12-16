@@ -64,6 +64,8 @@ class Hub:
         self.provider_model: str = ""
         self._provider_handler: Optional[Callable[[str], tuple]] = None
         self.stop_event = asyncio.Event()           # set while a Stop All is in force
+        self.stopped_at = 0.0                       # when the last real Stop came (monotonic clock)
+        self.submitted_at = 0.0                     # when he last gave a command of his own (monotonic clock)
 
     # ---------------------------------------------------------------- setup
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -197,6 +199,7 @@ class Hub:
             self.interrupt(announce=False)
         self.stop_event.clear()
         if show:
+            self.submitted_at = time.monotonic()    # the briefing waiting after a cut-in goes by it
             self.say("user", text, source)
 
         async def _run() -> None:
@@ -252,6 +255,7 @@ class Hub:
         for pid in list(self._pending):
             self.resolve_permission(pid, False, status="expired")
         if announce:
+            self.stopped_at = time.monotonic()      # a real Stop (not a barge-in): the briefing goes by it
             self.emit("stop")
             self.activity("Stopped", "warn")
             self.set_state("idle")

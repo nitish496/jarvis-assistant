@@ -22,7 +22,7 @@ async def backup_data() -> str:
     except ValueError as e:
         from jarvis.tools.registry import ToolError
         raise ToolError(str(e))
-    return f"Backed up to {path}. Keys are not in it; they stay in the .env file."
+    return f"Backed up to {path}. Keys are not in it; they stay in the .env file.{backup.left_out_note()}"
 
 
 register(Tool("backup_data", "Back up what Jarvis knows about him (memory, tasks, reminders, recipes, habits, "

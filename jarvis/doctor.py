@@ -7,8 +7,6 @@ accepted, with one free request (the model list). Exit code 1 when anything need
 from __future__ import annotations
 
 import importlib.util
-import os
-import socket
 import stat
 import sys
 from pathlib import Path
@@ -92,15 +90,10 @@ def _data_dir() -> tuple[str, str, str]:
 
 
 def _port() -> tuple[str, str, str]:
-    s = socket.socket()
-    try:
-        s.bind((config.HOST, config.PORT))
+    if not config.port_taken():
         return OK, f"Dashboard port {config.PORT} free", ""
-    except OSError:
-        return NOTE, f"Port {config.PORT} is in use (Jarvis may already be running)", \
-            "If Jarvis is not running, start it with: scripts/run.sh --port 8800"
-    finally:
-        s.close()
+    return NOTE, f"Port {config.PORT} is in use (Jarvis may already be running)", \
+        "If Jarvis is not running, start it with: scripts/run.sh --port 8800"
 
 
 def _permissions() -> list[tuple[str, str, str]]:
@@ -159,5 +152,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("PYTHONWARNINGS", "ignore")
+    import warnings
+    warnings.simplefilter("ignore")      # PYTHONWARNINGS set here would be too late: Python reads it at start
     sys.exit(main())

@@ -190,3 +190,15 @@ def test_instagram_send_never_guesses_between_two_chats_that_match(monkeypatch):
     assert opened == []
     run(inbox.instagram_send("Sam", "hi"))                           # an exact name wins
     assert opened == ["https://www.instagram.com/direct/t/3/"]
+
+
+def test_two_chats_with_exactly_the_same_name_are_asked_about_not_guessed():
+    import pytest
+    from jarvis.tools.inbox import _pick_thread
+    from jarvis.tools.registry import ToolError
+    group = {"thread_id": "1", "thread_title": "Sam", "users": [{"username": "a"}, {"username": "b"}]}
+    other_group = {"thread_id": "2", "thread_title": "Sam", "users": [{"username": "c"}, {"username": "d"}]}
+    with pytest.raises(ToolError, match="More than one"):
+        _pick_thread([group, other_group], "Sam")
+    solo = {"thread_id": "3", "thread_title": "Sam", "users": [{"username": "sam", "full_name": "Sam"}]}
+    assert _pick_thread([group, solo], "Sam") is solo          # his own chat over a group of the same name
