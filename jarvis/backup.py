@@ -59,10 +59,10 @@ def create(dest: Path | None = None) -> Path:
     return out
 
 
-def _app_alive() -> bool:
+def _app_alive(pid_file: Path | None = None) -> bool:
     """True when the pid in app.pid is a live Jarvis (it may be on another port than the default)."""
     try:
-        pid = int((Path(config.DATA_DIR) / "app.pid").read_text().strip())
+        pid = int((pid_file or Path(config.DATA_DIR) / "app.pid").read_text().strip())
     except (OSError, ValueError):
         return False
     if pid == os.getpid():

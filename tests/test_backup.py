@@ -160,3 +160,26 @@ def test_a_long_python_path_does_not_hide_jarvis(monkeypatch):
     monkeypatch.setattr(backup.Path, "read_bytes", lambda self: (_ for _ in ()).throw(OSError()))
     assert "jarvis" in backup._command_line(12345)
     assert "-ww" in calls[0]
+
+
+def test_a_second_jarvis_does_not_take_over_the_pid_file(tmp_path, monkeypatch):
+    import subprocess as sp
+    import sys
+    from jarvis import app
+    monkeypatch.setattr(backup, "APP_COMMAND", ("fake-jarvis-marker",))
+    first = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "fake-jarvis-marker"])
+    try:
+        f = tmp_path / "app.pid"
+        f.write_text(str(first.pid))
+        app._mark_running(f)                  # a second Jarvis, another port
+        assert f.read_text() == str(first.pid)
+    finally:
+        first.kill()
+        first.wait()
+
+
+def test_the_pid_file_goes_last_in_shutdown():
+    import inspect
+    from jarvis import app
+    src = inspect.getsource(app.JarvisApp._shutdown)
+    assert src.index("stop_server") < src.index("_clear_pid()") < src.index("self.stopped.set()")

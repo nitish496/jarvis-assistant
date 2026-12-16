@@ -576,7 +576,8 @@ def test_easy_check_matches_whole_job_words_with_their_endings():
     for hard in ("set a reminder for six", "rewrite this", "summarize this page", "coding help",
                  "translate hello", "compare two phones", "fixing my wifi", "my morning briefing",
                  "an explanation of this contract", "summarization of my inbox", "comparisons of phones",
-                 "translations please", "explain the codebase", "he reminds me"):
+                 "translations please", "explain the codebase", "he reminds me", "review my code",
+                 "debug the code", "check this code"):
         assert not B.Brain.is_easy(hard), hard
 
 

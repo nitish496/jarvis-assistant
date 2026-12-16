@@ -301,7 +301,6 @@ class JarvisApp:
 
     async def _shutdown(self) -> None:
         log.info("shutting down")
-        _clear_pid()
         if self.voice is not None:
             try:
                 self.voice.stop()
@@ -313,6 +312,7 @@ class JarvisApp:
                 await asyncio.wait_for(stop_server(self.runner), 2.0)
             except Exception as e:
                 log.error("stop_server: %r", e)
+        _clear_pid()                    # last: until the data is written, restore must still see Jarvis running
         self.stopped.set()
 
     # ---------------------------------------------------------------- controls (thread-safe)
@@ -449,6 +449,9 @@ def _mark_running(pid_file: Path) -> None:
     """Leave our pid where `backup restore` can see that Jarvis is running, whatever port it uses."""
     import atexit
     global _PID_FILE
+    from jarvis import backup
+    if backup._app_alive(pid_file):
+        return                          # another Jarvis (another port) owns the file: it must not lose it
     try:
         pid_file.parent.mkdir(parents=True, exist_ok=True)
         pid_file.write_text(str(os.getpid()))

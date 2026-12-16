@@ -199,3 +199,24 @@ def test_the_local_model_is_checked_once_at_the_switch_not_every_12_seconds(monk
         t.cancel()
     asyncio.run(go())
     assert len(asked) == 1
+
+
+def test_an_outage_is_recorded_even_when_the_local_model_check_fails(monkeypatch):
+    import asyncio
+    hub = Hub()
+    events = []
+    hub.emit = lambda kind, **k: events.append((kind, k))
+
+    def ready():
+        raise RuntimeError("unexpected")
+    real = netwatch.Watch
+    monkeypatch.setattr(netwatch, "Watch", lambda *a, **k: real(*a, probe=lambda: False, **k))
+    monkeypatch.setattr(netwatch, "EVERY", 0.01)
+    monkeypatch.setattr(netwatch, "online", True)
+
+    async def go():
+        t = asyncio.create_task(netwatch.run(hub, lambda *a, **k: ("cloud", "m", "l"), ready, None))
+        await asyncio.sleep(0.3)
+        t.cancel()
+    asyncio.run(go())
+    assert ("net", {"online": False}) in events
