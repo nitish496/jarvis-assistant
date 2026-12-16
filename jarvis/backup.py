@@ -84,12 +84,25 @@ def _app_alive(folder: Path | None = None) -> bool:
         except PermissionError:
             pass
         now = _command_line(pid).strip()
-        if not now:
+        if not now and not _zombie(pid):
             return True                             # the process is there but its command line could not be read
         if any(x in now for x in APP_COMMAND) or (stored.strip() and now == stored.strip()):
             return True                             # recognised by name, or by the line it recorded for itself
         f.unlink(missing_ok=True)                   # the number now belongs to some other program
     return False
+
+
+def _zombie(pid: int) -> bool:
+    """A process that has ended but is not yet collected: it has no command line and is not running Jarvis."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+        return out.strip().startswith("Z")
+    except Exception:
+        return False
 
 
 def _command_line(pid: int) -> str:
@@ -106,15 +119,17 @@ def _command_line(pid: int) -> str:
         return APP_COMMAND[0]           # cannot tell: be careful and treat it as running
 
 
-def _running() -> bool:
+def _running() -> str:
+    """Why restore must wait: "jarvis" when a Jarvis is running, "port" when only its dashboard port is taken
+    (perhaps by another program), "" when nothing is in the way."""
     if _app_alive():
-        return True
+        return "jarvis"
     s = socket.socket()
     try:
         s.bind((config.HOST, config.PORT))
-        return False
+        return ""
     except OSError:
-        return True
+        return "port"
     finally:
         s.close()
 
@@ -127,7 +142,11 @@ class Restored(tuple):
 def restore(zip_path: Path) -> tuple[int, Path | None]:
     """Put a backup back. Returns (files restored, the backup made of the data that was there before)."""
     zip_path = Path(zip_path).expanduser()
-    if _running():
+    why = _running()
+    if why == "port":
+        raise RuntimeError(f"Port {config.PORT} is in use, so Jarvis may be running. Quit Jarvis (menu bar > Quit); "
+                           "if it is not running, another program is using that port: close it, then restore.")
+    if why:
         raise RuntimeError("Jarvis is running. Quit it first (menu bar > Quit), then restore.")
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
@@ -152,46 +171,58 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
             before = create(FOLDER)
         data.mkdir(parents=True, exist_ok=True)
         removed = 0
-        try:
-            with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
+        with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
+            try:
                 for info in members:
                     z.extract(info, tmp)
+            except Exception as e:                  # a damaged zip: nothing has been touched yet
+                raise RuntimeError(f"That backup could not be read ({e}). Nothing was changed.") from e
+            try:
                 for info in members:
                     dst = data / info.filename
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(Path(tmp) / info.filename, dst)
-            # The data now is the backup's: what was added since (a recipe, a task) goes, so nothing half-old is
-            # left. It is all in the safety backup made above.
-            keep = {Path(info.filename).as_posix() for info in members}
-            for p in _files(data):
-                if p.relative_to(data).as_posix() not in keep:
-                    p.unlink()
-                    removed += 1
-            for d in sorted((x for x in data.rglob("*") if x.is_dir() and not x.is_symlink()), reverse=True):
-                if d.relative_to(data).parts[0] not in SKIP_DIRS and not any(d.iterdir()):
-                    d.rmdir()                       # a folder left empty by the removals
-        except Exception as e:
-            raise RuntimeError(f"Restore stopped half-way ({e}). The data is part old, part restored; what was "
-                               f"there before is saved in {before or 'nowhere (the folder was empty)'}.") from e
+                # The data now is the backup's: what was added since (a recipe, a task) goes, so nothing half-old
+                # is left. It is all in the safety backup made above.
+                keep = {Path(info.filename).as_posix() for info in members}
+                for p in _files(data):
+                    if p.relative_to(data).as_posix() not in keep:
+                        p.unlink()
+                        removed += 1
+                for d in sorted((x for x in data.rglob("*") if x.is_dir() and not x.is_symlink()), reverse=True):
+                    if d.relative_to(data).parts[0] not in SKIP_DIRS and not any(d.iterdir()):
+                        d.rmdir()                   # a folder left empty by the removals
+            except Exception as e:
+                raise RuntimeError(f"Restore stopped half-way ({e}). The data is part old, part restored; what was "
+                                   f"there before is saved in {before or 'nowhere (the folder was empty)'}.") from e
     out = Restored((len(members), before))
     out.removed = removed
     return out
 
 
+USAGE = ("Usage: python -m jarvis.backup                   back up to the Backups folder\n"
+         "       python -m jarvis.backup --to <folder>       back up into that folder\n"
+         "       python -m jarvis.backup restore <backup.zip>")
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    # Only these forms: anything else (a typo, an unknown option) would otherwise become a folder full of his data.
+    if not (argv == [] or (argv[0] == "restore" and len(argv) == 2) or (argv[0] == "--to" and len(argv) == 2)):
+        print(USAGE)
+        return 2
     try:
-        if argv[:1] == ["restore"]:
-            if len(argv) < 2:
-                print("Usage: python -m jarvis.backup restore <backup.zip>")
-                return 2
+        if argv[0:1] == ["restore"]:
             res = restore(Path(argv[1]))
             n, before = res
             print(f"Restored {n} files." + (f" {res.removed} files that were not in the backup were removed."
                                             if res.removed else "")
                   + (f" What was there before is saved in {before}." if before else ""))
         else:
-            print(f"Backed up to {create(Path(argv[0]) if argv else None)}")
+            print(f"Backed up to {create(Path(argv[1]) if argv else None)}")
         return 0
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as e:
         print(f"Could not do it: {e}")

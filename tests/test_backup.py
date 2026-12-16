@@ -91,7 +91,7 @@ def test_nothing_to_back_up_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "empty")
     with pytest.raises(ValueError):
         backup.create(tmp_path / "out")
-    assert backup.main([str(tmp_path / "out")]) == 1
+    assert backup.main(["--to", str(tmp_path / "out")]) == 1
 
 
 def test_the_command_line_backs_up_and_restores(data, capsys):
@@ -295,3 +295,58 @@ def test_an_unreadable_command_line_counts_as_running_and_keeps_the_file(tmp_pat
     finally:
         child.kill()
         child.wait()
+
+
+def test_a_damaged_zip_says_nothing_was_changed(data, tmp_path):
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w", zipfile.ZIP_STORED) as z:
+        z.writestr(backup.MARK, "x")
+        z.writestr("memory.json", '{"notes": ["from the zip"]}')
+    raw = bytearray(bad.read_bytes())
+    k = raw.find(b"from the zip")                          # inside the stored member: its checksum no longer matches
+    raw[k:k + 4] = b"XXXX"
+    bad.write_bytes(bytes(raw))
+    before_text = (data / "memory.json").read_text()
+    with pytest.raises(RuntimeError, match="Nothing was changed"):
+        backup.restore(bad)
+    assert (data / "memory.json").read_text() == before_text
+
+
+def test_a_zombie_with_no_command_line_does_not_block_a_restore(tmp_path, monkeypatch):
+    import subprocess as sp
+    import sys
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "x"])
+    try:
+        f = tmp_path / f"app.{child.pid}.pid"
+        f.write_text(str(child.pid))
+        monkeypatch.setattr(backup, "_command_line", lambda pid: "")
+        monkeypatch.setattr(backup, "_zombie", lambda pid: True)
+        assert not backup._app_alive(tmp_path)
+        assert not f.exists()
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.parametrize("args", [["--help"], ["-h"], ["restor", "x.zip"], ["somefolder"], ["restore"],
+                                  ["--to"], ["restore", "a.zip", "b"]])
+def test_only_the_known_command_forms_are_accepted(data, tmp_path, monkeypatch, capsys, args):
+    """A typo or --help must never turn into a folder of his data in whatever folder he is in."""
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    assert backup.main(args) in (0, 2)
+    assert "Usage" in capsys.readouterr().out
+    assert list(here.iterdir()) == [] and not (tmp_path / "backups").exists()
+
+
+def test_backing_up_into_a_chosen_folder(data, tmp_path, capsys):
+    assert backup.main(["--to", str(tmp_path / "mine")]) == 0
+    assert list((tmp_path / "mine").glob("*.zip"))
+
+
+def test_a_taken_port_is_named_instead_of_blaming_jarvis(data, monkeypatch):
+    out = backup.create()
+    monkeypatch.setattr(backup, "_running", lambda: "port")
+    with pytest.raises(RuntimeError, match=f"Port {config.PORT} is in use"):
+        backup.restore(out)

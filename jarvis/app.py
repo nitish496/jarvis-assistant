@@ -189,7 +189,8 @@ class JarvisApp:
         """The model's briefing, as an ordinary hub request: Stop ends it, and a command he gives meanwhile replaces it
         instead of running beside it on the same conversation. Returns 'done', 'skipped' or 'failed'. The marker is
         written only once the briefing is over (given, or stopped by him), never before."""
-        for _ in range(self.BRIEF_TRIES):
+        tries = refused = 0
+        while tries < self.BRIEF_TRIES:
             for _ in range(self.BRIEF_WAIT):       # he is already asking for something: brief after it, never over it
                 if hub.quiet:                       # also never over a reminder being said or a question waiting
                     break
@@ -200,24 +201,36 @@ class JarvisApp:
             hub.activity("Daily briefing")
             task = hub.submit("Give me my daily briefing.", "system", show=False)
             if task is None:
+                refused += 1
+                if not hub.quiet and refused <= 3:
+                    continue                        # a question came up just now: wait for it to be answered
                 return "failed"
+            tries += 1
             try:
                 await asyncio.shield(task)
             except asyncio.CancelledError:
                 if not task.cancelled():
                     raise                           # Jarvis itself is shutting down
             except Exception:  # noqa: BLE001 - the hub reports it; the short brief takes over
-                return "failed"
+                return self._failed_brief(marker)
             if task.cancelled() or getattr(task, "cut", False):
                 if hub.busy:
                     continue                        # his command replaced it: give it after that one
                 self._stamp(marker)                 # he said stop: he does not want it now
                 return "done"
             if getattr(self.brain, "failed", False) or getattr(task, "error", None) is not None:
-                return "failed"
+                return self._failed_brief(marker)
             self._stamp(marker)
             return "done"
         return "skipped"
+
+    def _failed_brief(self, marker) -> str:
+        """A briefing that broke before saying anything is replaced by the short one. One that broke part way has
+        already been heard, with the error after it: a second, short briefing on top would be one too many."""
+        if getattr(self.brain, "said_part", False):
+            self._stamp(marker)
+            return "done"
+        return "failed"
 
     @staticmethod
     def _stamp(marker) -> None:

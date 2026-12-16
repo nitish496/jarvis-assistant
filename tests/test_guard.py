@@ -179,3 +179,39 @@ def test_view_file_never_uploads_text_or_data_files_from_the_temp_folder(tmp_pat
         f.write_text("secret")
         with pytest.raises(ToolError, match="images, PDFs"):
             asyncio.run(screen.view_file(str(f)))
+
+
+def test_view_file_does_not_look_into_the_shared_var_folders():
+    with pytest.raises(ToolError, match="home folder"):
+        files._view_path("/private/var/folders/xx/yyyy/C/other.app/shot.png")
+
+
+def test_view_file_does_not_look_into_hidden_or_library_folders_at_home(tmp_path, monkeypatch):
+    """App logins and cookies outside the known secret list are not sent to Gemini; files meant to be shown are."""
+    from jarvis import config
+    home = tmp_path / "home"
+    monkeypatch.setattr(files, "HOME", home)
+    monkeypatch.setattr(config, "DATA_DIR", home / "Library" / "Application Support" / "Jarvis")
+    for rel in (".config/someapp/session.png", "Library/Application Support/X/cookies.png", ".cache/x/shot.png"):
+        f = home / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x")
+        with pytest.raises(ToolError, match="hidden or Library"):
+            files._view_path(str(f))
+    for rel in ("Library/Application Support/Jarvis/uploads/photo.png", "Library/Messages/Attachments/ab/IMG.heic",
+                "Library/Mobile Documents/com~apple~CloudDocs/scan.pdf", "Desktop/shot.png"):
+        f = home / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x")
+        assert files._view_path(str(f)) == f.resolve()
+
+
+def test_a_click_number_that_is_not_a_number_is_asked_about_and_refused():
+    import asyncio
+    import pytest
+    from jarvis.tools import browser
+    from jarvis.tools.registry import ToolError
+    assert browser.click_needs_ok({"index": "two"}) is True
+    assert browser.click_needs_ok({"index": None, "target": "Open"}) is False
+    with pytest.raises(ToolError):
+        asyncio.run(browser.browser_click(index="two"))

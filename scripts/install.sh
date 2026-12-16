@@ -28,7 +28,8 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 scripts/write_env.sh
 
-if [ -f models/kokoro/kokoro-v1.0.onnx ] && [ -f models/kokoro/voices-v1.0.bin ]; then
+VOICE_DIR="${JARVIS_KOKORO_DIR:-$ROOT/models/kokoro}"
+if [ -f "$VOICE_DIR/kokoro-v1.0.onnx" ] && [ -f "$VOICE_DIR/voices-v1.0.bin" ]; then
   echo "The Kokoro voice is already installed."
 else
   read -r -p "Download Jarvis's voice now (about 350 MB; without it the Mac voice is used)? [Y/n] " ANS || ANS=n

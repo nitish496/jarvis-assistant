@@ -90,9 +90,15 @@ def save(name: str, description: str, steps: list[str]) -> str:
             f"Name: {' '.join(name.split())}\n\n"
             f"Steps (do them in order; check the screen after each one):\n{body}\n")
     DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        before = (DIR / f"{slug}.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        before = None
     tmp = DIR / f"{slug}.md.tmp"
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(DIR / f"{slug}.md")
+    if before is not None and before.split("\n\n", 1)[-1] != text.split("\n\n", 1)[-1]:
+        (DIR / f"{slug}.count").unlink(missing_ok=True)   # new steps: say each one aloud again at first
     return slug
 
 

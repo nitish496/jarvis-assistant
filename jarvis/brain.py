@@ -677,7 +677,8 @@ class Brain:
                 # Files saved before the replay check existed can hold steps that must not run blind (screen
                 # clicks, steps that ask first): those recipes are left to the model, which follows the steps.
                 from jarvis.tools.recipe_tools import replayable
-                if not replayable([(c.get("tool", ""), c.get("input") or {}) for c in calls if isinstance(c, dict)]):
+                if not await asyncio.to_thread(replayable, [(c.get("tool", ""), c.get("input") or {})
+                                                         for c in calls if isinstance(c, dict)]):
                     calls = None
             if calls:
                 finished, note = await self._replay(slug, calls)
@@ -915,20 +916,26 @@ class Brain:
         chunker = SentenceChunker()
         round_text = ""
         async with ctx as stream:
-            async for ev in stream:
-                if getattr(ev, "type", None) != "text":
-                    continue
-                delta = ev.text
-                if not delta:
-                    continue
-                if hub.state != "speaking":
-                    self._state("speaking")
-                round_text += delta
-                self._said += delta
-                self._partial()
-                for sent in chunker.feed(delta):
-                    self._say_chunk(sent)
-            final = await stream.get_final_message()
+            done = False
+            try:
+                async for ev in stream:
+                    if getattr(ev, "type", None) != "text":
+                        continue
+                    delta = ev.text
+                    if not delta:
+                        continue
+                    if hub.state != "speaking":
+                        self._state("speaking")
+                    round_text += delta
+                    self._said += delta
+                    self._partial()
+                    for sent in chunker.feed(delta):
+                        self._say_chunk(sent)
+                final = await stream.get_final_message()
+                done = True
+            finally:
+                if not done:                       # stopped by him or cut off: the tokens used so far still cost
+                    _count_partial(stream, kw.get("model", ""))
         for sent in chunker.flush():
             self._say_chunk(sent)
         if round_text.strip():
@@ -946,6 +953,20 @@ class Brain:
                 del self.history[:i]
                 return
         # no safe cut point in the window: keep everything rather than break a tool pair
+
+
+def _count_partial(stream, model: str) -> None:
+    """Count what a stream that never finished has used: the input from its start, and the output so far.
+    _loop counts finished answers; this keeps interrupted ones from slipping past the monthly budget."""
+    try:
+        snap = stream.current_message_snapshot
+    except Exception:  # noqa: BLE001 - nothing arrived yet, so nothing was used that the API reports
+        return
+    try:
+        from jarvis import usage
+        usage.record(getattr(snap, "model", "") or model, getattr(snap, "usage", None))
+    except Exception as e:  # noqa: BLE001 - counting must never break an answer
+        print(f"[brain] usage not counted: {e!r}")
 
 
 class _MissingKey(Exception):
@@ -1090,6 +1111,11 @@ class BrainHost:
     def failed(self) -> bool:
         """The last request ended in an error (no key, no internet, a refusal) instead of an answer."""
         return bool(getattr(self.brain, "failed", False))
+
+    @property
+    def said_part(self) -> bool:
+        """Some of the last answer had already been said when it ended (the error line itself is not counted)."""
+        return bool(str(getattr(self.brain, "_said", "") or "").strip())
 
     async def handle(self, text: str, source: str) -> None:
         import time

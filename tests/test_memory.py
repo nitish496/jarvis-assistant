@@ -86,3 +86,11 @@ def test_spacing_inside_a_note_never_stops_forget_or_pin(mem):
     memory._write(notes)
     assert memory.pin("sister lives")
     assert memory.forget("likes tea") == ["He likes\ntea."]
+
+
+def test_quotes_and_punctuation_around_what_to_forget_do_not_stop_it(mem):
+    memory.add("He lives in Pune.")
+    memory.add("His sister likes chess.")
+    assert memory.forget("'he lives in Pune.'") == ["He lives in Pune."]
+    assert memory.pin('"sister likes chess"')
+    assert memory.forget("“chess!”") == ["His sister likes chess."]

@@ -158,7 +158,7 @@ def test_the_startup_briefing_is_an_ordinary_request_that_stop_ends(monkeypatch)
     assert ("user", "Give me my daily briefing.") not in said
 
 
-def _brief_app(monkeypatch, handler, failed=lambda: False):
+def _brief_app(monkeypatch, handler, failed=lambda: False, said_part=lambda: False):
     """An app whose brain is the given handler, with the short brief recorded instead of spoken."""
     from jarvis import app as A, brief
     from jarvis.core import hub
@@ -177,6 +177,10 @@ def _brief_app(monkeypatch, handler, failed=lambda: False):
         @property
         def failed(self):
             return failed()
+
+        @property
+        def said_part(self):
+            return said_part()
     app.brain = B()
     from jarvis import config
     (config.DATA_DIR / "brief.stamp").unlink(missing_ok=True)
@@ -298,3 +302,55 @@ def test_a_briefing_that_crashes_uses_the_short_one_and_is_not_marked_given(monk
         await asyncio.wait_for(app._morning_brief(hub), 5)
     asyncio.run(go())
     assert short == [1] and not stamp.exists()
+
+
+def test_an_open_conversation_window_does_not_stop_the_briefing_waiting_forever():
+    from jarvis.core import Hub
+    h = Hub()
+    h.set_state("listening")
+    assert h.quiet                                         # nothing running, nothing said, no question open
+    h.set_state("speaking")
+    assert not h.quiet
+
+
+def test_a_briefing_cut_off_part_way_is_not_followed_by_the_short_one(monkeypatch):
+    """Half the briefing and the error line were already heard: a second, short briefing would be one too many."""
+    import asyncio
+
+    async def handler(text, source):
+        return None
+    app, hub, short, stamp = _brief_app(monkeypatch, handler, failed=lambda: True, said_part=lambda: True)
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        await asyncio.wait_for(app._morning_brief(hub), 5)
+    asyncio.run(go())
+    assert not short and stamp.exists()
+
+
+def test_a_question_that_comes_up_as_the_briefing_starts_is_waited_for(monkeypatch):
+    """submit refuses while a question waits; that is not a failure, so the short brief is not spoken over it."""
+    import asyncio
+    ran = []
+
+    async def handler(text, source):
+        ran.append(text)
+    app, hub, short, stamp = _brief_app(monkeypatch, handler)
+    app.BRIEF_WAIT = 2
+    real = hub.submit
+    calls = []
+
+    def submit(text, source="typed", show=True):
+        calls.append(text)
+        if len(calls) == 1:                                   # a standing job asks just before the briefing starts
+            hub._pending["q"] = object()
+            asyncio.get_running_loop().call_later(0.3, hub._pending.clear)
+            return None
+        return real(text, source, show)
+    monkeypatch.setattr(hub, "submit", submit)
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        await asyncio.wait_for(app._morning_brief(hub), 5)
+    asyncio.run(go())
+    assert ran == ["Give me my daily briefing."] and not short and stamp.exists()

@@ -44,7 +44,9 @@ def _load() -> list[dict]:
 
 def _save(items: list[dict]) -> None:
     try:
-        config.save_text(FILE, json.dumps(config.trim_finished(items, KEEP, lambda x: x.get("state") != "awaiting")[-HARD_CAP:], indent=1, ensure_ascii=False))
+        # Trimmed items are not remembered here: the mail watcher (mailwatch.SEEN) hands over each message once.
+        kept = config.trim_finished(items, KEEP, lambda x: x.get("state") != "awaiting")[-HARD_CAP:]
+        config.save_text(FILE, json.dumps(kept, indent=1, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001
         print(f"[prepared] could not save: {e!r}")
     _publish()

@@ -57,7 +57,9 @@ REGISTRY: dict[str, Tool] = {}
 RECENT_OK: list[tuple[str, dict]] = []       # successful actions in this turn (for saving a recipe)
 LAST_TURN_OK: list[tuple[str, dict]] = []    # the previous turn's actions: "save that as a recipe" is usually said next
 RECENT_MAX = 40
-NOT_RECORDED = {"save_recipe", "save_routine"}   # saving is not part of the job being saved
+# Saving is not part of the job being saved, and loading a skill or noting a fact is bookkeeping, not a step
+# to replay. Left out of the record, they also do not hide the previous turn's job from "save that".
+NOT_RECORDED = {"save_recipe", "save_routine", "use_skill", "remember_fact", "forget_fact", "pin_fact"}
 _TURN = contextvars.ContextVar("jarvis_turn", default=0)   # which request a tool call belongs to (0: none)
 _turn_id = 0
 _cut = {"now": False, "last": False}         # a list that grew past RECENT_MAX is not the whole job

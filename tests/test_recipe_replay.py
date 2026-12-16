@@ -141,6 +141,12 @@ def test_save_that_never_reaches_back_past_a_turn_with_no_actions():
     assert registry.recorded_actions() == [("open_app", {})]
 
 
+def test_loading_a_skill_while_saving_does_not_hide_the_job_just_done():
+    _run_in_turn("open_app", "set_volume")
+    _run_in_turn("use_skill", "remember_fact")              # "save that as a recipe", with some bookkeeping
+    assert registry.recorded_actions() == [("open_app", {}), ("set_volume", {})]
+
+
 def test_background_jobs_and_old_tasks_are_not_recorded():
     async def go():
         registry.new_turn()
@@ -334,3 +340,24 @@ def test_a_damaged_recipe_with_saved_actions_keeps_its_slug(tmp_path, monkeypatc
     (tmp_path / "skills" / "tea.md").write_bytes(b"\xff\xfe\x00bad")
     (tmp_path / "skills" / "tea.calls.json").write_text("[]")
     assert recipes._is_recipe(tmp_path / "skills" / "tea.md")
+
+
+def test_new_steps_start_the_count_over_but_the_same_steps_keep_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    slug = recipes.save("Morning set", "d", ["open Notes"])
+    recipes.bump(slug), recipes.bump(slug)
+    recipes.save("Morning set", "d", ["open Notes"])
+    assert recipes.times_run(slug) == 2
+    recipes.save("Morning set", "d", ["open Notes", "open Mail"])
+    assert recipes.times_run(slug) == 0
+
+
+def test_the_replay_check_runs_off_the_event_loop(tmp_path, monkeypatch):
+    import threading
+    from jarvis.tools import recipe_tools
+    monkeypatch.setattr(recipes, "DIR", tmp_path)
+    where = []
+    monkeypatch.setattr(recipe_tools, "replayable", lambda calls: where.append(threading.current_thread()) or [])
+    monkeypatch.setattr(registry, "recorded_actions", lambda: [])
+    asyncio.run(recipe_tools.save_recipe("Tea", "make tea", ["boil water"]))
+    assert where and where[0] is not threading.main_thread()
