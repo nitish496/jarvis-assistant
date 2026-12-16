@@ -298,3 +298,12 @@ def test_a_briefing_that_crashes_uses_the_short_one_and_is_not_marked_given(monk
         await asyncio.wait_for(app._morning_brief(hub), 5)
     asyncio.run(go())
     assert short == [1] and not stamp.exists()
+
+
+def test_an_open_conversation_window_does_not_stop_the_briefing_waiting_forever():
+    from jarvis.core import Hub
+    h = Hub()
+    h.set_state("listening")
+    assert h.quiet                                         # nothing running, nothing said, no question open
+    h.set_state("speaking")
+    assert not h.quiet

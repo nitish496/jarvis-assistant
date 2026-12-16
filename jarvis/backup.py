@@ -84,12 +84,25 @@ def _app_alive(folder: Path | None = None) -> bool:
         except PermissionError:
             pass
         now = _command_line(pid).strip()
-        if not now:
+        if not now and not _zombie(pid):
             return True                             # the process is there but its command line could not be read
         if any(x in now for x in APP_COMMAND) or (stored.strip() and now == stored.strip()):
             return True                             # recognised by name, or by the line it recorded for itself
         f.unlink(missing_ok=True)                   # the number now belongs to some other program
     return False
+
+
+def _zombie(pid: int) -> bool:
+    """A process that has ended but is not yet collected: it has no command line and is not running Jarvis."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+        return out.strip().startswith("Z")
+    except Exception:
+        return False
 
 
 def _command_line(pid: int) -> str:
@@ -152,27 +165,30 @@ def restore(zip_path: Path) -> tuple[int, Path | None]:
             before = create(FOLDER)
         data.mkdir(parents=True, exist_ok=True)
         removed = 0
-        try:
-            with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
+        with tempfile.TemporaryDirectory(dir=data.parent) as tmp:
+            try:
                 for info in members:
                     z.extract(info, tmp)
+            except Exception as e:                  # a damaged zip: nothing has been touched yet
+                raise RuntimeError(f"That backup could not be read ({e}). Nothing was changed.") from e
+            try:
                 for info in members:
                     dst = data / info.filename
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(Path(tmp) / info.filename, dst)
-            # The data now is the backup's: what was added since (a recipe, a task) goes, so nothing half-old is
-            # left. It is all in the safety backup made above.
-            keep = {Path(info.filename).as_posix() for info in members}
-            for p in _files(data):
-                if p.relative_to(data).as_posix() not in keep:
-                    p.unlink()
-                    removed += 1
-            for d in sorted((x for x in data.rglob("*") if x.is_dir() and not x.is_symlink()), reverse=True):
-                if d.relative_to(data).parts[0] not in SKIP_DIRS and not any(d.iterdir()):
-                    d.rmdir()                       # a folder left empty by the removals
-        except Exception as e:
-            raise RuntimeError(f"Restore stopped half-way ({e}). The data is part old, part restored; what was "
-                               f"there before is saved in {before or 'nowhere (the folder was empty)'}.") from e
+                # The data now is the backup's: what was added since (a recipe, a task) goes, so nothing half-old
+                # is left. It is all in the safety backup made above.
+                keep = {Path(info.filename).as_posix() for info in members}
+                for p in _files(data):
+                    if p.relative_to(data).as_posix() not in keep:
+                        p.unlink()
+                        removed += 1
+                for d in sorted((x for x in data.rglob("*") if x.is_dir() and not x.is_symlink()), reverse=True):
+                    if d.relative_to(data).parts[0] not in SKIP_DIRS and not any(d.iterdir()):
+                        d.rmdir()                   # a folder left empty by the removals
+            except Exception as e:
+                raise RuntimeError(f"Restore stopped half-way ({e}). The data is part old, part restored; what was "
+                                   f"there before is saved in {before or 'nowhere (the folder was empty)'}.") from e
     out = Restored((len(members), before))
     out.removed = removed
     return out
