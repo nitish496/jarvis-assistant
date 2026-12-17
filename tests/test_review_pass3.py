@@ -77,7 +77,10 @@ def test_address_is_learned_only_from_the_new_tab(tmp_path, monkeypatch, front, 
             return 0, front
         return 0, tab
     monkeypatch.setattr(registry, "osa", osa)
-    asyncio.run(tabs._learn_address("https://mail.google.com/mail/"))
+    # Changed in pass 19: learned only against the look before the open (here: the same window, one tab fewer)
+    n = int(tab.split("|")[1]) if tab else 1
+    before = {"app": front, "index": n - 1, "count": n - 1, "url": "https://x.example/", "id": "", "win": ""}
+    asyncio.run(tabs._learn_address("https://mail.google.com/mail/", before))
     assert tabs._load()[0].get("seen") == learned
 
 

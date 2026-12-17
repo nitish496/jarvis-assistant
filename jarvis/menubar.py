@@ -73,10 +73,10 @@ class JarvisMenu(rumps.App):
 
     def resume_jobs(self, _=None) -> None:
         """Turn off the job kill switch that Stop All turned on (the same as saying "resume everything")."""
-        from jarvis import jobs
-        jobs.resume_all()
+        from jarvis import agents, jobs
+        jobs.resume_all()                              # at once (the switch is a plain flag), and said aloud
         if hub.loop:
-            hub.loop.call_soon_threadsafe(hub.say, "jarvis", "Background work can run again, sir.")
+            hub.loop.call_soon_threadsafe(agents.resume_all_and_say)
 
     def check_permissions(self, _=None) -> None:
         from jarvis import permcheck

@@ -195,6 +195,17 @@ def stop_all_and_say() -> int:
     return count
 
 
+RESUMED_LINE = "Background work can run again, sir."
+
+
+def resume_all_and_say() -> None:
+    """The menu bar's Resume Background Work: said aloud, as Stop All is (the dashboard may be closed)."""
+    jobs.resume_all()
+    hub.activity(RESUMED_LINE, "info")
+    hub.say("jarvis", RESUMED_LINE)
+    hub.emit("announce", text=RESUMED_LINE)
+
+
 def stop(job_id: str) -> bool:
     ok = jobs.stop_one(job_id)
     task = _tasks.pop(job_id, None)

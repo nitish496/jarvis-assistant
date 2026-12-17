@@ -97,26 +97,21 @@ def _same_site(a: str, b: str) -> bool:
     return any((ha == s or ha.endswith("." + s)) and (hb == s or hb.endswith("." + s)) for s in _SERVICES)
 
 
-async def front_tab(quick: bool = False) -> dict | None:
-    """The browser in front and its front window's current tab: {"app", "index", "count", "url", "id", "win"} (id:
-    Safari's window id, Chrome's tab id; win: the window's id). {"app": name} alone when another app is in front.
-    None when it cannot be read (the look failed or timed out).
-    quick: the look just before a page opens, which must not hold the page up."""
-    code, app = await registry.osa('tell application "System Events" to get name of first application process '
-                                   'whose frontmost is true', timeout=1 if quick else 5)
-    if code != 0 or not app.strip():
-        return None
-    app = app.strip()
-    if app not in BROWSERS:
-        return {"app": app}
-    if app == "Safari":
-        ask = ('tell application "Safari" to tell front window to return (index of current tab as string) & "|" & '
-               '((count of tabs) as string) & "|" & (URL of current tab) & "|" & (id as string)')
-    else:
-        ask = ('tell application "Google Chrome" to tell front window to return (active tab index as string) & "|" & '
-               '((count of tabs) as string) & "|" & (URL of active tab) & "|" & (id of active tab as string) & "|" & '
-               '(id as string)')
-    code, out = await registry.osa(ask, timeout=1 if quick else 10)
+_WINDOW_ASK = {
+    "Safari": '''tell application "Safari"
+    if (count of windows) is 0 then return "0|0||"
+    tell front window to return (index of current tab as string) & "|" & ((count of tabs) as string) & "|" & (URL of current tab) & "|" & (id as string)
+end tell''',
+    "Google Chrome": '''tell application "Google Chrome"
+    if (count of windows) is 0 then return "0|0|||"
+    tell front window to return (active tab index as string) & "|" & ((count of tabs) as string) & "|" & (URL of active tab) & "|" & (id of active tab as string) & "|" & (id as string)
+end tell''',
+}
+
+
+async def _window(app: str, wait: float) -> dict | None:
+    """A browser's front window: {"index", "count", "url", "id", "win"} (count 0: no window). None if unreadable."""
+    code, out = await registry.osa(_WINDOW_ASK[app], timeout=wait)
     parts = out.strip().split("|") if code == 0 else []
     if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
         return None
@@ -127,24 +122,61 @@ async def front_tab(quick: bool = False) -> dict | None:
     shown = "|".join(parts[2:-1] if len(parts) >= 4 else parts[2:]).strip()
     if app == "Safari":
         win = ident
-    return {"app": app, "index": int(parts[0]), "count": int(parts[1]), "url": shown, "id": ident, "win": win}
+    return {"index": int(parts[0]), "count": int(parts[1]), "url": shown, "id": ident, "win": win}
+
+
+async def front_tab(quick: bool = False) -> dict | None:
+    """The browser in front and its front window's current tab: {"app", "index", "count", "url", "id", "win"} (id:
+    Safari's window id, Chrome's tab id; win: the window's id). {"app": name} when another app is in front.
+    "others": the front window of each other running browser ({"count", "win", ...}), where a page may open too.
+    None when it cannot be read (the look failed or timed out).
+    quick: the look just before a page opens, which must not hold the page up (a cold browser still gets 2 s)."""
+    wait = 2 if quick else 10
+    # Which app is in front, and which browsers run (asked of System Events: asking a browser itself starts it)
+    probe = ('tell application "System Events" to return (name of first application process whose frontmost is '
+             'true) & "|" & ' + ' & "|" & '.join(f'((exists process "{b}") as string)' for b in BROWSERS))
+    code, out = await registry.osa(probe, timeout=2 if quick else 5)
+    if code != 0 or not out.strip():
+        return None
+    head = out.strip().split("|")
+    app = head[0].strip()
+    running = {b for b, flag in zip(BROWSERS, head[1:]) if flag.strip().lower() == "true"}
+    if app in BROWSERS:
+        running.add(app)
+    names = [b for b in BROWSERS if b in running]
+    looks = await asyncio.gather(*(_window(b, wait) for b in names))      # at the same time: one wait, not several
+    seen = dict(zip(names, looks))
+    if app in BROWSERS:
+        if seen.get(app) is None or not seen[app]["count"]:
+            return None
+        res = {"app": app, **seen[app]}
+    else:
+        res = {"app": app}
+    others = {b: w for b, w in seen.items() if b != app and w is not None}
+    if others:
+        res["others"] = others
+    return res
 
 
 async def _learn_address(url: str, before: dict | None = None) -> None:
     """Find the tab the page opened in and remember it: which tab it is (Safari: window id and position; Chrome:
     the tab's id), so it can be closed later whatever its address has become, and the address it shows now.
     Only the browser in front is read (the one the page opened in), and only when its current tab is the newest
-    one in the window: the tab that was just opened, not one of his own that happens to be in front."""
-    if before is not None and before.get("unknown"):
+    one in the window and the only one that came: the window had one tab fewer just before the page opened, or
+    is a new window holding just that page. Otherwise it may be one of his own tabs: nothing is learned."""
+    if before is None or before.get("unknown"):
         return                                    # when in doubt, learn nothing (the tab may still close by address)
     await asyncio.sleep(LOAD_WAIT)
     now = await front_tab()
     if now is None or "count" not in now or now["index"] != now["count"]:
         return                                    # no browser in front, or he is on an older tab of his own
-    same_window = before is not None and "count" in before and before["app"] == now["app"] and \
-        (not before.get("win") or not now.get("win") or before["win"] == now["win"])
-    if same_window and now["count"] != before["count"] + 1:
-        return                                    # more than the one new tab in that window: one may be his own
+    prior = before if before.get("app") == now["app"] and "count" in before else \
+        (before.get("others") or {}).get(now["app"])
+    if prior is None or (prior.get("win") and now.get("win") and prior["win"] != now["win"]):
+        if now["count"] != 1:
+            return                                # not the window looked at before: only a new one with just the page
+    elif now["count"] != prior["count"] + 1:
+        return                                    # not exactly the one new tab in that window: one may be his own
     app, ident, shown = now["app"], now["id"], now["url"]
     parts = [str(now["index"])]
     if shown and not _same_site(shown, url):
@@ -330,12 +362,15 @@ async def sweep_forever() -> None:
 
 
 async def close_tabs() -> str:
+    had = len(_load())
     n = await close_recorded(0.0)
-    left = len(_load())
-    if n == 0 and left == 0:
+    if n == 0 and had == 0:
         return "There are no tabs of mine open."
-    return f"Closed {n} tab{'s' if n != 1 else ''} I opened." + (
-        "" if n else " Some were already closed by you; nothing else was touched.")
+    if n == 0:
+        # (his own tabs are never searched for: a tab that moved on or shows a home page may be one of his)
+        return ("I closed nothing: none of the tabs I opened still shows the page I opened there. They may be "
+                "closed already, or show another page now, and those I left open.")
+    return f"Closed {n} tab{'s' if n != 1 else ''} I opened."
 
 
 register(Tool("close_tabs", "Close the browser tabs Jarvis opened (search results, sites, links he asked for). "

@@ -818,7 +818,8 @@ class Brain:
         taught = await learned.replay(text)                # a request that worked before: run it, no model
         if taught is not None:
             if isinstance(taught, learned.Partial):
-                hub.activity("A routine I learned failed partway; I forgot it", "warn")
+                hub.activity("A routine I learned failed partway; I forgot it" if taught.forgotten else
+                             "A routine I learned stopped partway (a step was just done already); I kept it", "warn")
             else:
                 hub.activity("Done from a routine I learned", "info")
             await self._reply_short(taught)
@@ -871,6 +872,10 @@ class Brain:
                     # ("add a task called Friday" is named so on purpose)
                     await self._reply_short("What should the task say, sir?")
                     return True
+                lead = re.match(r"^(.{1,30}?)\s+to\s+(\S.*)$", raw, re.I)
+                if conn and conn.group(1).lower() == "for" and lead and ":" not in lead.group(1) \
+                        and tasks.parse_due(lead.group(1)):
+                    raw = f"{lead.group(1)}: {lead.group(2)}"   # "for tomorrow to call mom": as "for tomorrow: call mom"
                 head = re.match(r"^([^:]{1,30}):", raw)
                 if conn and conn.group(1).lower() == "for" and not (head and tasks.parse_due(head.group(1))):
                     raw = "for " + raw

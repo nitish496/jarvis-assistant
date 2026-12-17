@@ -114,6 +114,7 @@ def test_address_search_considers_case(tmp_path, monkeypatch):
 
 
 # 8. the look before an open waits at most a second per call
+# Changed in pass 19: two seconds (a cold browser often needs more than one), the browsers asked at the same time
 def test_snapshot_waits_at_most_a_second(monkeypatch, tmp_path):
     from jarvis import tabs
     monkeypatch.setattr(tabs, "FILE", tmp_path / "tabs.json")
@@ -128,7 +129,7 @@ def test_snapshot_waits_at_most_a_second(monkeypatch, tmp_path):
     monkeypatch.setattr(registry, "osa", osa)
     monkeypatch.setattr(registry, "sh", sh)
     asyncio.run(tabs.open_page("https://example.com/a"))
-    assert waits and max(waits) <= 1
+    assert waits and max(waits) <= 2
 
 
 # 9. "cities" and "city" match; "buses" and "bus"

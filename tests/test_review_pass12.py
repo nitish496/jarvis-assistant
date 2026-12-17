@@ -186,6 +186,11 @@ def test_chrome_window_is_compared(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "osa", osa)
     before = {"app": "Google Chrome", "index": 5, "count": 5, "url": "https://x.example/", "id": "11", "win": "1"}
     asyncio.run(tabs._learn_address("https://example.com/a", before))
+    # Changed in pass 19: another window with 6 tabs may be his own (he switched windows): nothing is learned.
+    # Only a new window holding just the page is.
+    assert not tabs._load()[0].get("tabs")
+    answers = iter(["1|1|https://example.com/a|99|2"])
+    asyncio.run(tabs._learn_address("https://example.com/a", before))
     assert tabs._load()[0].get("tabs") == [{"app": "Google Chrome", "tabid": 99}]
 
 

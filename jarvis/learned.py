@@ -84,7 +84,9 @@ def lookup(text: str):
 
 
 class Partial(str):
-    """replay()'s answer when some steps ran and then one failed (a str, so callers can say it as it is)."""
+    """replay()'s answer when some steps ran and then one failed (a str, so callers can say it as it is).
+    forgotten: the routine was dropped (False: kept, the step was only held back by the repeat guard)."""
+    forgotten = True
 
 
 async def replay(text: str):
@@ -109,14 +111,17 @@ async def replay(text: str):
             # Some steps already ran: handing the request to the model would run them again. Say what happened,
             # and forget the routine, so next time the model does the request instead of failing the same way.
             from jarvis.tools.registry import REPEAT_REFUSAL
-            if not (out or "").startswith(REPEAT_REFUSAL):  # the repeat guard is no fault of the routine: keep it
+            forget = not (out or "").startswith(REPEAT_REFUSAL)  # the repeat guard is no fault of the routine: keep it
+            if forget:
                 with _lock:
                     d = _load()
                     if d.pop(_key(text), None) is not None:
                         _save(d)
             why = out.strip().rstrip(".")[:120] if out else ""
-            return Partial(" ".join(outs)[:300] + f" But this step did not work: {name.replace('_', ' ')}"
-                           + (f" ({why})" if why else "") + ".")
+            res = Partial(" ".join(outs)[:300] + f" But this step did not work: {name.replace('_', ' ')}"
+                          + (f" ({why})" if why else "") + ".")
+            res.forgotten = forget
+            return res
         outs.append(out or "Done.")
     with _lock:
         d = _load()

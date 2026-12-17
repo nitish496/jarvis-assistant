@@ -63,10 +63,12 @@ def test_no_browser_in_front_before_still_learns(tmp_path, monkeypatch):
     monkeypatch.setattr(tabs, "LOAD_WAIT", 0)
     st = {"opened": False}
 
+    # Changed in pass 19: Safari's window is looked at before the open too (it had 1 tab), and the tab is
+    # learned because exactly one new tab came in that window
     async def osa(script, timeout=None):
         if "frontmost is true" in script:
-            return 0, "Safari" if st["opened"] else "Terminal"
-        return 0, "2|2|https://example.com/a|7"
+            return 0, ("Safari" if st["opened"] else "Terminal") + "|true|false"
+        return 0, "2|2|https://example.com/a|7" if st["opened"] else "1|1|https://x.example/|7"
 
     async def sh(cmd, timeout=None):
         st["opened"] = True
