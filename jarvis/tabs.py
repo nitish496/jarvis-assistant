@@ -4,7 +4,8 @@ Every page Jarvis opens (search results, a site it types into, a link he asked f
 with its address and time. Tabs are closed after TAB_TTL minutes, or at once when he says "close the
 tabs". The rule is: when in doubt, leave the tab open. A tab is closed only when
 - it is the very tab the page opened in (found a few seconds after opening) and it still shows the address Jarvis
-  saw there (in Safari, where the tab is known only by its position, the address Jarvis opened), or
+  saw there (in Safari, where the tab is known only by its position, the address Jarvis opened or the search
+  page it became), or
 - it shows exactly the address Jarvis opened. Plain site addresses (a home page) are only closed the first way.
   (No "starts with" search: his own search for the same words carries the site's own extra parameters too.)
 So a page that moves on by itself later (a ChatGPT answer page) may be left open; his own tabs on the same site,
@@ -91,8 +92,8 @@ def _same_site(a: str, b: str) -> bool:
 
 
 async def front_tab(quick: bool = False) -> dict | None:
-    """The browser in front and its front window's current tab: {"app", "index", "count", "url", "id"} (id: Safari's
-    window id, Chrome's tab id). None when no browser is in front or it cannot be read.
+    """The browser in front and its front window's current tab: {"app", "index", "count", "url", "id", "win"} (id:
+    Safari's window id, Chrome's tab id; win: the window's id). None when no browser is in front or it cannot be read.
     quick: the look just before a page opens, which must not hold the page up."""
     code, app = await registry.osa('tell application "System Events" to get name of first application process '
                                    'whose frontmost is true', timeout=2 if quick else 5)
@@ -104,14 +105,20 @@ async def front_tab(quick: bool = False) -> dict | None:
                '((count of tabs) as string) & "|" & (URL of current tab) & "|" & (id as string)')
     else:
         ask = ('tell application "Google Chrome" to tell front window to return (active tab index as string) & "|" & '
-               '((count of tabs) as string) & "|" & (URL of active tab) & "|" & (id of active tab as string)')
+               '((count of tabs) as string) & "|" & (URL of active tab) & "|" & (id of active tab as string) & "|" & '
+               '(id as string)')
     code, out = await registry.osa(ask, timeout=2 if quick else 10)
     parts = out.strip().split("|") if code == 0 else []
     if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
         return None
+    win = ""
+    if app != "Safari" and len(parts) >= 5:            # Chrome: ...|tab id|window id
+        win, parts = parts[-1].strip(), parts[:-1]
     ident = parts[-1].strip() if len(parts) >= 4 else ""
     shown = "|".join(parts[2:-1] if len(parts) >= 4 else parts[2:]).strip()
-    return {"app": app, "index": int(parts[0]), "count": int(parts[1]), "url": shown, "id": ident}
+    if app == "Safari":
+        win = ident
+    return {"app": app, "index": int(parts[0]), "count": int(parts[1]), "url": shown, "id": ident, "win": win}
 
 
 async def _learn_address(url: str, before: dict | None = None) -> None:
@@ -123,8 +130,9 @@ async def _learn_address(url: str, before: dict | None = None) -> None:
     now = await front_tab()
     if now is None or now["index"] != now["count"]:
         return                                    # no browser in front, or he is on an older tab of his own
-    if before is not None and before["app"] == now["app"] and \
-            (now["app"] != "Safari" or before["id"] == now["id"]) and now["count"] != before["count"] + 1:
+    same_window = before is not None and before["app"] == now["app"] and \
+        (not before.get("win") or not now.get("win") or before["win"] == now["win"])
+    if same_window and now["count"] != before["count"] + 1:
         return                                    # more than the one new tab in that window: one may be his own
     app, ident, shown = now["app"], now["id"], now["url"]
     parts = [str(now["index"])]
@@ -235,8 +243,9 @@ async def _close_known(due: list[dict]) -> int:
         pages = [u for u in (x["url"], x.get("seen")) if u]
         if app == "Safari":
             # A position is no identity: after he closes an earlier tab it can point at one of his own showing
-            # the same landing page (his Gmail inbox). Only the very address Jarvis opened is closed this way.
-            pages = [x["url"]]
+            # the same landing page (his Gmail inbox). So only the address Jarvis opened, or the search page it
+            # became (the site adds its own parameters: "?q=python&sca_esv=..."), is closed this way.
+            pages = [x["url"]] + [u for u in [x.get("seen")] if u and urlparse(u).query]
             where = f"tab {int(t['tab'])} of window id {int(t['win'])}"
             code, now = await registry.osa(f'tell application "Safari" to return URL of {where}', timeout=10)
             if code == 0 and now.strip() and any(_same_page(now.strip(), u) for u in pages):

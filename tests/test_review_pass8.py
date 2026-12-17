@@ -82,7 +82,8 @@ def test_failed_or_read_only_steps_do_not_block_the_next_server(monkeypatch):
     class Agent:
         def __init__(self, name):
             self.server, self._parts, self.failed = name, [], False
-            self._turn_steps = [("add_task", {}, False), ("search_web", {"q": "x"}, True)]
+            # (Changed in pass 12: a failed step that changes things also blocks: it may have acted. Only reads.)
+            self._turn_steps = [("read_webpage", {}, False), ("search_web", {"q": "x"}, True)]
 
         async def _chat(self, goal):
             if self.server == "a":

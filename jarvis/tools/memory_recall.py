@@ -17,7 +17,8 @@ async def search_chats(words: str, days: int = 60) -> str:
 
 async def recall(words: str) -> str:
     got = memory.context(words, limit=10, require_match=True)
-    return "\n".join(f"- {t}" for t in got) or "Nothing saved about that yet."
+    return "\n".join(f"- {t}" for t in got) or \
+        "No saved note uses those words. (Notes are matched by their words: list_facts shows every note.)"
 
 
 register(Tool("search_chats", "Search the old conversations saved on this Mac, by words (e.g. 'mail account', 'trip', "

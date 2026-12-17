@@ -420,8 +420,8 @@ def _job_just_asked() -> bool:
             skip_answer = False
             continue
         skip_answer = False
-        if ev.get("role") == "jarvis" and text.startswith(reminders.SPOKEN_PREFIXES):
-            continue                                 # a reminder is an announcement, even one ending in "?"
+        if ev.get("role") == "jarvis" and text.startswith(reminders.SPOKEN_PREFIXES) and not text.rstrip().endswith("?"):
+            continue                                 # a reminder is an announcement; one that asks is a question
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
             return True
         if ev.get("role") != "jarvis" or text.rstrip().endswith("?") or "approv" in text.lower():
@@ -688,6 +688,7 @@ class Brain:
                 _VOICE_ANSWERED.add(aid)
                 jobs.answer_approval(jid, aid, said)
                 if n in _STOP:
+                    hub.say("jarvis", _JOB_REFUSED)   # (so a second job's question can still be answered after it)
                     hub.interrupt()            # cancels this very task, so return without awaiting anything
                     return True
                 await self._reply_short(_JOB_ALLOWED if said else _JOB_REFUSED)
@@ -832,11 +833,14 @@ class Brain:
             if re.match(lst + r"\s*[:,\-]", raw, re.I) or (
                     re.search(r"\btask\s+(?:to|on|in)\s+(?:my|the) (?:to-?do |task )?list\b(?!\s+of\b)", text, re.I)):
                 raw = re.sub(lst + r"\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
+                raw = re.sub(r"^to\s+(?=\w)", "", raw, flags=re.I) or raw     # "... to my list to buy milk"
             else:
                 # The "to" or "for" the pattern took off may belong to the title: "a task for John: review PR",
                 # "a task to the project board". It goes only before a verb ("to buy milk") or a date ("for tomorrow:").
                 conn = re.search(r"\b(to|for)\s+$", text.strip()[:m.start(1)], re.I)
-                if tasks.parse_due(raw):                  # "add a task for tomorrow": a date, but no task
+                named = re.search(r"\b(?:called|named|titled)\s+$", text.strip()[:m.start(1)], re.I)
+                if not named and tasks.parse_due(raw):    # "add a task for tomorrow": a date, but no task
+                    # ("add a task called Friday" is named so on purpose)
                     await self._reply_short("What should the task say, sir?")
                     return True
                 head = re.match(r"^([^:]{1,30}):", raw)

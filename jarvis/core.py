@@ -135,6 +135,7 @@ class Hub:
         self._pending: dict[str, asyncio.Future] = {}
         self._pending_info: dict[str, dict] = {}
         self._stop_hooks: list[Callable[[], None]] = []
+        self.provider_switches: int = 0             # how many times the model was switched (set_provider)
         self.spawn_agent: Optional[Callable[[str], Any]] = None   # set by the brain host: makes a sub-agent
         self.ears: str = "en"                       # "en" = English only, "multi" = Telugu, Hindi and others
         self._ears_handler: Optional[Callable[[str], str]] = None
@@ -188,6 +189,7 @@ class Hub:
         model's readiness, already checked off the event loop (the check blocks)."""
         if self._provider_handler is None:
             return "The model cannot be switched right now."
+        self.provider_switches = getattr(self, "provider_switches", 0) + 1   # a slower switch still checking yields
         before = self.provider
         out = self._provider_handler(mode) if ready is None else self._provider_handler(mode, ready=ready)
         self.provider, self.provider_model, line = out

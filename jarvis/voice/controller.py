@@ -955,6 +955,12 @@ class VoiceController:
                     self.speaker.stop()
                     hub.interrupt_threadsafe(announce=False)     # (the answer was the reply: no "Stopped")
                 return
+        if is_stop(text) and self._answers_a_job(text):
+            self.speaker.stop()                         # "cancel" to a job's question: a no to the job, and a stop
+            self.stats["submitted"] += 1
+            self._decide("job-answer", text)
+            hub.submit_threadsafe(text, "voice")
+            return
         if is_stop(text):
             self._convo_turn = False                    # a stop ends the talk: do not open the mic again for more
             self.speaker.stop()
@@ -964,6 +970,17 @@ class VoiceController:
         self.stats["submitted"] += 1
         self._decide("submit", text)
         hub.submit_threadsafe(text, "hotkey" if via == "ptt" else "voice")
+
+    @staticmethod
+    def _answers_a_job(text: str) -> bool:
+        """ "cancel" or "never mind" right after a background job asked: the brain refuses the job's step with it.
+        ("stop", "stop it" stay a plain stop.)"""
+        from jarvis.core import answer_of, answer_word
+        c = answer_word(text)
+        if answer_of(text) is not False or not c or c.split()[0] in ("stop", "ఆపు"):
+            return False
+        from jarvis import brain
+        return brain._job_just_asked()
 
     def _answer_call(self) -> None:
         """He said only "Jarvis". Answer aloud, so he knows he was heard and can go on. A greeting

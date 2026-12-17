@@ -59,8 +59,13 @@ def _load() -> list[dict]:
 
 
 def _save(jobs: list[dict]) -> None:
-    unfinished = sum(1 for j in jobs if j.get("status") not in FINISHED)
-    jobs = config.trim_finished(jobs, KEEP_FINISHED + unfinished, lambda j: j.get("status") in FINISHED)
+    done = [j for j in jobs if j.get("status") in FINISHED]
+    if len(done) > KEEP_FINISHED:
+        # The ones that ended longest ago go (not the ones created first: a long job that has just ended, after
+        # many quick ones, must keep its report).
+        done.sort(key=lambda j: (str(j.get("ended") or j.get("started") or ""), j.get("ended_ts", 0)))
+        drop = {id(j) for j in done[:len(done) - KEEP_FINISHED]}
+        jobs = [j for j in jobs if id(j) not in drop]
     JOBS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = JOBS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(jobs, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -85,6 +90,10 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+def _end(j: dict, status: str) -> None:
+    j["status"], j["ended"], j["ended_ts"] = status, _now(), time.time()
+
+
 def _find(jobs: list[dict], job_id: str) -> Optional[dict]:
     return next((j for j in jobs if j["id"] == job_id), None)
 
@@ -96,7 +105,7 @@ def recover() -> int:
         n = 0
         for j in jobs:
             if j["status"] in (RUNNING, WAITING):
-                j["status"], j["ended"] = INTERRUPTED, _now()
+                _end(j, INTERRUPTED)
                 j["log"].append({"at": _now(), "text": "Jarvis restarted while this job was running."})
                 n += 1
         if n:
@@ -149,7 +158,7 @@ def finish(job_id: str, status: str, note: str = "") -> None:
     def fn(j):
         if j["status"] in FINISHED:
             return                      # a finished job is not reopened by a late step
-        j["status"], j["ended"] = status, _now()
+        _end(j, status)
         if note:
             j["log"].append({"at": _now(), "text": note})
     _update(job_id, fn)
@@ -165,7 +174,7 @@ def stop_all() -> int:
         jobs = _load()
         for j in jobs:
             if j["status"] in (RUNNING, WAITING):
-                j["status"], j["ended"] = STOPPED, _now()
+                _end(j, STOPPED)
                 j["log"].append({"at": _now(), "text": "Stopped by you."})
                 n += 1
         _save(jobs)
@@ -194,12 +203,12 @@ def check_step(job_id: str) -> None:
         if job["status"] != RUNNING:
             raise JobStopped(f"Job is {job['status']}.")
         if job["steps"] >= job["max_steps"]:
-            job["status"], job["ended"] = FAILED, _now()
+            _end(job, FAILED)
             job["log"].append({"at": _now(), "text": f"Stopped: used the {job['max_steps']}-step budget."})
             _save(jobs)
             raise JobStopped("Step budget used up.")
         if active_seconds(job) > job["max_seconds"]:
-            job["status"], job["ended"] = FAILED, _now()
+            _end(job, FAILED)
             job["log"].append({"at": _now(), "text": f"Stopped: over the {job['max_seconds']}-second time budget."})
             _save(jobs)
             raise JobStopped("Time budget used up.")
@@ -240,7 +249,7 @@ def stop_one(job_id: str) -> bool:
         job = _find(jobs, job_id)
         if job is None or job["status"] in FINISHED:
             return False
-        job["status"], job["ended"] = STOPPED, _now()
+        _end(job, STOPPED)
         job["log"].append({"at": _now(), "text": "Stopped by you."})
         _save(jobs)
     return True

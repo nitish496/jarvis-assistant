@@ -48,9 +48,10 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
             raise                                  # out of time or stopped: not a server problem
         except Exception as e:  # noqa: BLE001
             last = e
-            if b is not None and any(ok and step not in READ_ONLY for step, _inp, ok in getattr(b, "_turn_steps", [])):
+            if b is not None and any(step not in READ_ONLY for step, _inp, _ok in getattr(b, "_turn_steps", [])):
                 # Steps already ran (notes made, tasks added): starting the goal again elsewhere would repeat them.
-                # A step that failed or only read something changed nothing, so the next server may start afresh.
+                # Even a step reported as failed may have acted (a send that timed out after Mail sent it); only
+                # steps that just read leave the next server free to start afresh.
                 raise RuntimeError(f"stopped partway: {str(e)[:160]}") from e
             hub.activity(f"{name or 'server'} could not do the job ({type(e).__name__}); trying the next one", "warn")
     raise RuntimeError(f"no server could do the job: {str(last)[:160]}")

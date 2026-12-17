@@ -547,13 +547,13 @@ async def _switch_provider(mode: str) -> None:
     when he clicks again is dropped."""
     global _switch_clicks
     _switch_clicks += 1
-    mine = _switch_clicks
+    mine, switches = _switch_clicks, getattr(hub, "provider_switches", 0)
     ready = None
     if mode == "local" and hub.provider != "local":
         from .ollama_brain import ollama_ready
         ready = await asyncio.to_thread(ollama_ready, True)
-        if mine != _switch_clicks:
-            return
+        if mine != _switch_clicks or getattr(hub, "provider_switches", 0) != switches:
+            return                       # he clicked again, or switched by voice meanwhile: the later choice wins
     hub.say("jarvis", hub.set_provider(mode, ready=ready))
 
 

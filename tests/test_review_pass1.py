@@ -288,7 +288,7 @@ def test_recall_answers_only_with_matching_notes(tmp_path, monkeypatch):
     from jarvis import config as _c; monkeypatch.setattr(_c, "MEMORY_FILE", tmp_path / "memory.json")
     memory.add("His sister is Priya", "people")
     memory.add("He studies computer science", "projects")
-    assert asyncio.run(memory_recall.recall("dentist")) == "Nothing saved about that yet."
+    assert asyncio.run(memory_recall.recall("dentist")).startswith("No saved note uses those words.")   # (pass 12 wording)
     assert "Priya" in asyncio.run(memory_recall.recall("sister"))
 
 

@@ -34,7 +34,8 @@ _focus = ""               # what he is talking about right now (set by the brain
 
 # ---------------------------------------------------------------- storage
 
-_ASKING = {"my", "me", "mine", "what", "about", "do", "you", "know", "remember"}   # words of the question itself
+_ASKING = {"my", "me", "mine", "what", "about", "do", "you", "know", "remember",   # words of the question itself
+           "who", "when", "where", "which", "how", "called", "named", "name", "does", "did", "tell"}
 
 
 def _stem(w: str) -> str:
@@ -42,6 +43,8 @@ def _stem(w: str) -> str:
     "news", "physics", "this", "bus", "analysis"."""
     if len(w) <= 3 or not w.endswith("s") or w.endswith(("ss", "us", "is", "ics", "ews")):
         return w
+    if w.endswith(("sses", "xes", "zes", "ches", "shes")):
+        return w[:-2]                                  # "classes", "boxes", "matches"
     return w[:-1]
 
 

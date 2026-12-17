@@ -166,13 +166,19 @@ def test_typed_stop_phrase_also_interrupts(monkeypatch):
     assert asyncio.run(go()) is False and stops
 
 
-# 9. a reminder that ends in "?" does not take the yes from a job
+# 9. Changed in pass 12: a reminder that ends in "?" may really ask ("Shall I draft a study summary, sir?"), and a
+# yes meant for it must not allow a job's risky step. After it, a yes is not the job's (the job keeps waiting).
 def test_reminder_question_does_not_block_a_job_yes(monkeypatch):
     monkeypatch.setattr(hub, "transcript", [
         {"role": "jarvis", "text": agents.ASK_LINE},
         {"role": "jarvis", "text": "Sir, a reminder: did you call mom?"},
         {"role": "user", "text": "yes"}])
-    assert B._job_just_asked() is True
+    assert B._job_just_asked() is False
+    monkeypatch.setattr(hub, "transcript", [
+        {"role": "jarvis", "text": agents.ASK_LINE},
+        {"role": "jarvis", "text": "Sir, a reminder: call mom."},
+        {"role": "user", "text": "yes"}])
+    assert B._job_just_asked() is True                  # a reminder that only tells still does not
 
 
 # 10. "ok jarvis" is not an approval
