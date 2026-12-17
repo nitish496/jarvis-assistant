@@ -59,21 +59,23 @@ def _idents(x: dict) -> list[dict]:
 
 async def open_page(url: str) -> None:
     """Open a page in the browser and remember it. Use this instead of `open` directly."""
+    before = await front_tab()
     code, out = await registry.sh(["open", url])
     if code != 0:
         raise ToolError(f"Could not open the browser: {out}")
     record(url)
-    track(url)
+    track(url, before)
 
 
-def track(url: str) -> None:
-    """Look up, in the background, the tab a page just opened in (see _learn_address). Call after record()."""
+def track(url: str, before: dict | None = None) -> None:
+    """Look up, in the background, the tab a page just opened in (see _learn_address). Call after record().
+    before: front_tab() just before the page was opened."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return
     from jarvis.core import keep
-    keep(asyncio.ensure_future(_learn_address(url)))
+    keep(asyncio.ensure_future(_learn_address(url, before)))
 
 
 _SERVICES = ("google.com", "youtube.com", "microsoft.com", "live.com", "apple.com", "amazon.com")
@@ -88,17 +90,14 @@ def _same_site(a: str, b: str) -> bool:
     return any((ha == s or ha.endswith("." + s)) and (hb == s or hb.endswith("." + s)) for s in _SERVICES)
 
 
-async def _learn_address(url: str) -> None:
-    """Find the tab the page opened in and remember it: which tab it is (Safari: window id and position; Chrome:
-    the tab's id), so it can be closed later whatever its address has become, and the address it shows now.
-    Only the browser in front is read (the one the page opened in), and only when its current tab is the newest
-    one in the window: the tab that was just opened, not one of his own that happens to be in front."""
-    await asyncio.sleep(LOAD_WAIT)
+async def front_tab() -> dict | None:
+    """The browser in front and its front window's current tab: {"app", "index", "count", "url", "id"} (id: Safari's
+    window id, Chrome's tab id). None when no browser is in front or it cannot be read."""
     code, app = await registry.osa('tell application "System Events" to get name of first application process '
                                    'whose frontmost is true', timeout=5)
     app = app.strip() if code == 0 else ""
     if app not in BROWSERS:
-        return
+        return None
     if app == "Safari":
         ask = ('tell application "Safari" to tell front window to return (index of current tab as string) & "|" & '
                '((count of tabs) as string) & "|" & (URL of current tab) & "|" & (id as string)')
@@ -107,10 +106,27 @@ async def _learn_address(url: str) -> None:
                '((count of tabs) as string) & "|" & (URL of active tab) & "|" & (id of active tab as string)')
     code, out = await registry.osa(ask, timeout=10)
     parts = out.strip().split("|") if code == 0 else []
-    if len(parts) < 3 or parts[0] != parts[1]:
-        return                                    # he is on an older tab of his own: nothing to learn
+    if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
     ident = parts[-1].strip() if len(parts) >= 4 else ""
     shown = "|".join(parts[2:-1] if len(parts) >= 4 else parts[2:]).strip()
+    return {"app": app, "index": int(parts[0]), "count": int(parts[1]), "url": shown, "id": ident}
+
+
+async def _learn_address(url: str, before: dict | None = None) -> None:
+    """Find the tab the page opened in and remember it: which tab it is (Safari: window id and position; Chrome:
+    the tab's id), so it can be closed later whatever its address has become, and the address it shows now.
+    Only the browser in front is read (the one the page opened in), and only when its current tab is the newest
+    one in the window: the tab that was just opened, not one of his own that happens to be in front."""
+    await asyncio.sleep(LOAD_WAIT)
+    now = await front_tab()
+    if now is None or now["index"] != now["count"]:
+        return                                    # no browser in front, or he is on an older tab of his own
+    if before is not None and before["app"] == now["app"] and \
+            (now["app"] != "Safari" or before["id"] == now["id"]) and now["count"] != before["count"] + 1:
+        return                                    # more than the one new tab in that window: one may be his own
+    app, ident, shown = now["app"], now["id"], now["url"]
+    parts = [str(now["index"])]
     if shown and not _same_site(shown, url):
         return                                    # another site in that tab: not the page Jarvis opened
     items = _load()                               # read now: the list may have changed while this waited

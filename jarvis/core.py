@@ -52,14 +52,16 @@ _YES_AFTER_NO = {"sure", "ok", "okay", "yes", "yeah", "allow", "confirm", "go", 
 _NEGATORS = {"don't", "dont", "not"}
 _EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir",
              "i", "i'm", "im", "am", "do", "let's", "lets", "why-not",      # "yes, I'm sure", "sure, why not"
-             "thing", "that's", "thats", "సర్", "सर"}                     # "sure thing", "హాన్ సర్", "हाँ सर"
+             "thing", "that's", "thats", "సర్", "सर",                     # "sure thing", "హాన్ సర్", "हाँ सर"
+             "the", "email", "mail", "message", "reply", "draft"}        # "yes, send the email": what was asked
 
 
 def _tokens_of(phrases: set) -> set:
     return {w for p in phrases for w in p.split()}
 # Words that may follow a yes or no without making it a new request: "yes, go ahead please", "no thanks, not now".
 ANSWER_FILLER = {"please", "thanks", "thank", "you", "sir", "jarvis", "go", "ahead", "do", "it", "send", "now", "not",
-                 "right", "away", "that", "sure", "ok", "okay", "yes", "yeah", "no", "nope", "allow", "confirm"}
+                 "right", "away", "that", "sure", "ok", "okay", "yes", "yeah", "no", "nope", "allow", "confirm",
+                 "and"}                         # "yes, go ahead and do it"
 
 
 def answer_word(text: str) -> str:
@@ -103,10 +105,6 @@ def unclear_answer(text: str) -> bool:
         return False
     c = answer_word(text)
     words = ANSWER_FILLER | _EMPHASIS | _NOT_AFTER_OK | _YES_AFTER_NO | _tokens_of(YES_WORDS) | _tokens_of(NO_WORDS)
-    said = c.split()
-    if said and len(said) <= 5 and not (_NEGATIVE | _NEGATORS) & set(said) and \
-            any(c == x or c.startswith(x + " ") for x in YES_WORDS):
-        return True                     # "yes send the email": most likely a yes, but say it plainly first
     return any(c.startswith(x + " ") and all(w in words for w in c[len(x):].split()) for x in YES_WORDS | NO_WORDS)
 
 

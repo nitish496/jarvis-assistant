@@ -15,7 +15,8 @@ def test_named_browser_opens_chrome_and_reports_front(monkeypatch):
     monkeypatch.setattr(apps, "_front_app", lambda: "google chrome")
     monkeypatch.setattr(apps, "_match_app", lambda name: "Google Chrome" if "chrome" in name.lower() else None)
     out = asyncio.run(apps.open_website("https://portal.example.edu/vtop/login", browser="Chrome"))
-    assert calls and calls[0][:3] == ["open", "-a", "Google Chrome"]
+    opens = [c for c in calls if c[0] != "osascript"]     # (first a look at the browser in front, for its tabs)
+    assert opens and opens[0][:3] == ["open", "-a", "Google Chrome"]
     assert out == "Opened https://portal.example.edu/vtop/login in Google Chrome."
 
 

@@ -129,7 +129,8 @@ async def _draft_mail_reply(row: dict) -> None:
     from jarvis import agents, jobs
     from jarvis.tools import mail
     text = ""
-    for attempt in range(READ_TRIES):
+    # (no Message-ID: nothing to look it up by, so no point waiting for Mail to download it)
+    for attempt in range(READ_TRIES if mail.usable_id(row.get("id", "")) else 1):
         if attempt:
             await asyncio.sleep(RETRY_WAIT)
         if jobs.is_stopped():

@@ -690,8 +690,7 @@ class Brain:
                 return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
                         r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
-        if mjob and re.match(r"^(?:please )?create (?:a |an |one )?(?:background )?task\b", text.strip(), re.I) \
-                and not re.search(r"\bbackground\b", text, re.I):
+        if mjob and re.match(r"^(?:please )?create (?:a |an |one )?task\b", text.strip(), re.I):
             mjob = None                                  # "create a task called buy milk" is a to-do (_ADD_TASK below)
         if mjob:
             from jarvis import agents

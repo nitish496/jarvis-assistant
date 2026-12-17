@@ -27,17 +27,17 @@ def test_yes_with_more_words_is_yes(text):
     assert answer_of(text) is True
 
 
-@pytest.mark.parametrize("text", ["yes send the email", "ok send it to ana"])
-def test_short_yes_with_other_words_is_asked_again_not_refused(monkeypatch, text):
+def test_yes_about_the_thing_asked_is_never_refused(monkeypatch):
+    # Changed in pass 10: "yes send the email" is a plain yes. A yes followed by a new request ("ok send it to
+    # ana", "ok open safari") is a request again, as on main: asking again swallowed his requests.
     said = []
     monkeypatch.setattr(hub, "_listeners", [])
     monkeypatch.setattr(hub, "_pending", {"r1": object()})
     monkeypatch.setattr(hub, "say", lambda role, t, *a, **k: said.append((role, t)))
     monkeypatch.setattr(hub, "interrupt", lambda *a, **k: said.append(("interrupt", "")))
     monkeypatch.setattr(hub, "resolve_permission", lambda *a: said.append(("resolved", a[-1])))
-    hub.submit(text)
-    from jarvis.core import ASK_AGAIN
-    assert ("jarvis", ASK_AGAIN) in said and ("interrupt", "") not in said and ("resolved", False) not in said
+    hub.submit("yes send the email")
+    assert ("resolved", True) in said and ("interrupt", "") not in said
 
 
 # 2. "add a task for tomorrow" has no title: ask for one

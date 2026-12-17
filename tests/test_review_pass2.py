@@ -49,16 +49,19 @@ def test_tab_that_redirected_is_closed_by_its_real_address(tmp_path, monkeypatch
     monkeypatch.setattr(tabs, "FILE", tmp_path / "tabs.json")
     monkeypatch.setattr(tabs, "LOAD_WAIT", 0)
     scripts = []
+    opened = []
 
     async def sh(cmd, timeout=None):
+        if cmd[0] == "open":
+            opened.append(1)
         return (0, "") if cmd[-1] == "Safari" or cmd[0] == "open" else (1, "")
 
     async def osa(script, timeout=None):
         scripts.append(script)
         if "frontmost is true" in script:
             return 0, "Safari"
-        if "index of current tab" in script:
-            return 0, "3|3|https://chatgpt.com/c/abc|7"            # the newest tab: the one just opened
+        if "index of current tab" in script:                      # (pass 10: the open adds exactly one tab)
+            return 0, "3|3|https://chatgpt.com/c/abc|7" if opened else "2|2|https://news.example.com/|7"
         if "return URL of tab 3 of window id 7" in script:
             return 0, "https://chatgpt.com/c/abc"
         return 0, "1"

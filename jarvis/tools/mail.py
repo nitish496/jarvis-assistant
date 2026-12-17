@@ -113,9 +113,15 @@ end tell'''
     raise ToolError(f"No recent mail matches {search}, in the Mail app or the university inbox.")
 
 
+def usable_id(message_id: str) -> bool:
+    """A Message-ID Mail can find a message by. A mail without the header shows it as "missing value"."""
+    mid = (message_id or "").strip()
+    return bool(mid) and mid.lower() != "missing value"
+
+
 async def message_text(message_id: str, limit: int = 2500) -> str:
     """The text of one Mail-app inbox message, found by its Message-ID. "" when it cannot be read."""
-    if not message_id:
+    if not usable_id(message_id):
         return ""
     script = f'''
 tell application "Mail"
@@ -567,7 +573,7 @@ async def _reply(sender: str, subject: str, body: str, send: bool, message_id: s
         by_name.append(f"subject contains {aq(subject.strip())}")
     mid = message_id.strip()
     tries = []
-    if mid and mid.lower() != "missing value":   # the exact message (a drafted reply knows it): no guessing
+    if usable_id(mid):                           # the exact message (a drafted reply knows it): no guessing
         tries.append([f"message id is {aq(mid)}"])
     if by_name:
         tries.append(by_name)                    # no id, or Mail no longer knows it by that id

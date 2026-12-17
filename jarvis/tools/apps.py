@@ -112,12 +112,13 @@ async def open_website(url: str, browser: str = "") -> str:
         app = _match_app(want)
         if not app:
             raise ToolError(f"I could not find a browser called {want}.")
+        from jarvis.tabs import front_tab, record, track
+        before = await front_tab()
         code, out = await registry.sh(["open", "-a", app, url], 10)
         if code != 0:
             raise ToolError(f"Could not open {url} in {app}: {out}")
-        from jarvis.tabs import record, track
         record(url)
-        track(url)                                 # find its tab, so it can be closed later even if it moves
+        track(url, before)                               # find its tab, so it can be closed later even if it moves
         await asyncio.sleep(0.6)
         front = _front_app()
         if app.lower() not in front:
