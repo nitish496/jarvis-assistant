@@ -148,7 +148,7 @@ def test_never_mind_leaves_a_refused_line(monkeypatch):
 
 def test_spoken_cancel_after_a_job_question_reaches_the_brain(monkeypatch):
     from jarvis.voice.controller import VoiceController
-    monkeypatch.setattr(B, "_job_just_asked", lambda: True)
+    monkeypatch.setattr(B, "_job_just_asked", lambda **k: True)
     vc = object.__new__(VoiceController)
     sent = []
 

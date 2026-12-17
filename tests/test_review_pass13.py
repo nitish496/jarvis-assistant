@@ -192,7 +192,7 @@ def test_away_mail_draft_reads_the_body(monkeypatch):
 # 12. "cancel" to a job's question ends the conversation turn
 def test_job_cancel_ends_the_turn(monkeypatch):
     from jarvis.voice.controller import VoiceController
-    monkeypatch.setattr(B, "_job_just_asked", lambda: True)
+    monkeypatch.setattr(B, "_job_just_asked", lambda **k: True)
     vc = object.__new__(VoiceController)
 
     class Speaker:

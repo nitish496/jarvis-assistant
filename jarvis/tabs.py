@@ -272,7 +272,10 @@ async def _close_known(due: list[dict]) -> int:
             # A position is no identity: after he closes an earlier tab it can point at one of his own showing
             # the same landing page (his Gmail inbox). So only the address Jarvis opened, or the search page it
             # became (the site adds its own parameters: "?q=python&sca_esv=..."), is closed this way.
-            pages = [x["url"]] + [u for u in [x.get("seen")] if u and urlparse(u).query]
+            # A home page is never closed this way either: his own tab at that place may show it too.
+            pages = [u for u in [x["url"]] if not _plain(u)] + [u for u in [x.get("seen")] if u and urlparse(u).query]
+            if not pages:
+                continue
             where = f"tab {int(t['tab'])} of window id {int(t['win'])}"
             code, now = await registry.osa(f'tell application "Safari" to return URL of {where}', timeout=10)
             if code == 0 and now.strip() and any(_same_page(now.strip(), u) for u in pages):

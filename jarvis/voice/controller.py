@@ -981,7 +981,7 @@ class VoiceController:
         if answer_of(text) is not False or not c or c.split()[0] in ("stop", "ఆపు"):
             return False
         from jarvis import brain
-        return brain._job_just_asked()
+        return brain._job_just_asked(reply_pending=True)
 
     def _answer_call(self) -> None:
         """He said only "Jarvis". Answer aloud, so he knows he was heard and can go on. A greeting

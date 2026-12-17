@@ -39,7 +39,7 @@ CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "Personal", "Scree
 # The voice part uses them too.
 YES_WORDS = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow", "proceed",
              "yes please", "approved", "approve", "confirmed",
-             "absolutely", "definitely", "of course", "go for it",
+             "absolutely", "definitely", "of course", "go for it", "go on",
              "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "పంపు", "అలాగే",
              "हाँ", "हां", "जी", "ठीक है", "कर दो", "जी हाँ", "भेज दो", "ज़रूर", "जरूर"}
 NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
@@ -54,7 +54,7 @@ _NEGATORS = {"don't", "dont", "not"}
 _EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir",
              "i", "i'm", "im", "am", "do", "let's", "lets", "why-not",      # "yes, I'm sure", "sure, why not"
              "thing", "that's", "thats", "సర్", "सर",                     # "sure thing", "హాన్ సర్", "हाँ सर"
-             "the", "email", "mail", "message", "reply", "draft"}        # "yes, send the email": what was asked
+             "the", "email", "mail", "message", "reply", "draft", "said"}    # "yes, I said yes"        # "yes, send the email": what was asked
 
 
 def _tokens_of(phrases: set) -> set:

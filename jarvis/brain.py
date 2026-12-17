@@ -407,16 +407,17 @@ _JOB_ALLOWED = "Allowed, sir."
 _JOB_REFUSED = "Refused, sir. The job will go around that step."
 
 
-def _job_just_asked() -> bool:
+def _job_just_asked(reply_pending: bool = False) -> bool:
     """A bare yes/no is a job's approval only when the job's question is the last one asked: since Jarvis asked it,
     he has not said anything and Jarvis has said nothing else but a plain reminder. Anything else Jarvis said since
     (new mail, a finished job, the briefing) may be what his "ok" answers, and a job's risky step must never be
-    allowed by mistake: the job keeps waiting (the dashboard can still answer it)."""
+    allowed by mistake: the job keeps waiting (the dashboard can still answer it).
+    reply_pending: his reply is not in the transcript yet (the voice part asks before it hands the reply on)."""
     from jarvis import agents, reminders
     from jarvis.core import answer_of
     events = list(hub.transcript)
     last_user = next((i for i in range(len(events) - 1, -1, -1) if events[i].get("role") == "user"), None)
-    if last_user is not None and answer_of(str(events[last_user].get("text", ""))) is not None:
+    if not reply_pending and last_user is not None and answer_of(str(events[last_user].get("text", ""))) is not None:
         # His own "yes", added by hub.submit just before this runs. If Jarvis said anything after it (a job's
         # question that came in while the last turn was ending), the yes was meant for what came before.
         if last_user != len(events) - 1:
