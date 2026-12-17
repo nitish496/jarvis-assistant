@@ -68,7 +68,10 @@ async def open_page(url: str) -> None:
     if code != 0:
         raise ToolError(f"Could not open the browser: {out}")
     record(url)
-    track(url, before)
+    track(url, before if before is not None else UNKNOWN)
+
+
+UNKNOWN = {"unknown": True}       # the look before the open failed: which tab is new cannot be told
 
 
 def track(url: str, before: dict | None = None) -> None:
@@ -96,13 +99,16 @@ def _same_site(a: str, b: str) -> bool:
 
 async def front_tab(quick: bool = False) -> dict | None:
     """The browser in front and its front window's current tab: {"app", "index", "count", "url", "id", "win"} (id:
-    Safari's window id, Chrome's tab id; win: the window's id). None when no browser is in front or it cannot be read.
+    Safari's window id, Chrome's tab id; win: the window's id). {"app": name} alone when another app is in front.
+    None when it cannot be read (the look failed or timed out).
     quick: the look just before a page opens, which must not hold the page up."""
     code, app = await registry.osa('tell application "System Events" to get name of first application process '
                                    'whose frontmost is true', timeout=1 if quick else 5)
-    app = app.strip() if code == 0 else ""
-    if app not in BROWSERS:
+    if code != 0 or not app.strip():
         return None
+    app = app.strip()
+    if app not in BROWSERS:
+        return {"app": app}
     if app == "Safari":
         ask = ('tell application "Safari" to tell front window to return (index of current tab as string) & "|" & '
                '((count of tabs) as string) & "|" & (URL of current tab) & "|" & (id as string)')
@@ -129,11 +135,13 @@ async def _learn_address(url: str, before: dict | None = None) -> None:
     the tab's id), so it can be closed later whatever its address has become, and the address it shows now.
     Only the browser in front is read (the one the page opened in), and only when its current tab is the newest
     one in the window: the tab that was just opened, not one of his own that happens to be in front."""
+    if before is not None and before.get("unknown"):
+        return                                    # when in doubt, learn nothing (the tab may still close by address)
     await asyncio.sleep(LOAD_WAIT)
     now = await front_tab()
-    if now is None or now["index"] != now["count"]:
+    if now is None or "count" not in now or now["index"] != now["count"]:
         return                                    # no browser in front, or he is on an older tab of his own
-    same_window = before is not None and before["app"] == now["app"] and \
+    same_window = before is not None and "count" in before and before["app"] == now["app"] and \
         (not before.get("win") or not now.get("win") or before["win"] == now["win"])
     if same_window and now["count"] != before["count"] + 1:
         return                                    # more than the one new tab in that window: one may be his own
@@ -167,10 +175,15 @@ def _plain(url: str) -> bool:
 
 def _same_page(a: str, b: str) -> bool:
     """The same address, ignoring a trailing slash. The part after "#" counts: Gmail shows each view (the inbox,
-    a thread, a reply being written) only there, and a tab he has gone on to use must not look like Jarvis's."""
+    a thread, a reply being written) only there, and a tab he has gone on to use must not look like Jarvis's.
+    The browser's tidying does not count either: http or https, "www." and the case of the host ("YouTube.com"
+    shows as "https://www.youtube.com/"). The case of the path does (video ids are case-sensitive)."""
     def norm(u: str) -> str:
-        base, sep, frag = u.partition("#")
-        return base.rstrip("/") + sep + frag
+        base, sep, frag = u.strip().partition("#")
+        p = urlparse(base)
+        host = p.netloc.lower().removeprefix("www.")
+        rest = base[len(p.scheme) + 3 + len(p.netloc):] if p.scheme and p.netloc else base
+        return host + rest.rstrip("/") + sep + frag
     return norm(a) == norm(b)
 
 
@@ -180,9 +193,14 @@ def _match(url: str) -> list[str]:
     p = urlparse(url)
     if not p.scheme or not p.netloc:
         return []
-    base = url.split("#", 1)[0]
-    trimmed = base.rstrip("/")
-    return sorted({url, base, trimmed, trimmed + "/"})      # the full address too: Gmail's ends in "#inbox"
+    if "#" in url:                                 # the part after "#" counts (see _same_page): that address only
+        return [url]
+    trimmed = url.rstrip("/")
+    host = p.netloc.lower().removeprefix("www.")
+    rest = trimmed[len(p.scheme) + 3 + len(p.netloc):]
+    # the browser's tidying of the same address: https, "www.", the host in lower case
+    tidy = {f"{s}://{h}{rest}{end}" for s in ("http", "https") for h in (host, "www." + host) for end in ("", "/")}
+    return sorted({url, trimmed, trimmed + "/"} | tidy)
 
 
 async def close_recorded(older_than: float = 0.0) -> int:

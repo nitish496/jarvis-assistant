@@ -72,6 +72,7 @@ def test_draft_is_written_by_a_silent_writer_with_no_tools(monkeypatch):
     async def text(mid, limit=2500):
         return "Please pay the fee by Friday." if mid == "<m1@example.edu>" else ""
     monkeypatch.setattr(mail, "message_text", text)
+    monkeypatch.setattr(mail, "_running", _mail_open)          # (pass 15: Mail must be open)
     row = {"id": "<m1@example.edu>", "sender": "Dean", "subject": "Fee due", "address": "dean@example.edu",
            "date": "today"}
     asyncio.run(prepared._draft_mail_reply(row))
@@ -146,3 +147,7 @@ def test_old_drafts_still_waiting_are_never_dropped():
         prepared.dismiss(x["id"])
     assert any(x["id"] == first["id"] for x in prepared.open_items())
     assert len(prepared._load()) == prepared.KEEP
+
+
+async def _mail_open(app):
+    return True

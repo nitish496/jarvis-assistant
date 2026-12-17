@@ -61,6 +61,9 @@ class Watch:
                     self._say("No internet, sir, and the local model is not ready: " + why)
         else:
             self.hub.activity("Internet is back", "info")
+            from jarvis import settings
+            if self.auto and settings.get("brain") == "local":
+                self.auto = False               # he chose the local model meanwhile: stay on it
             if self.auto:
                 self.switch("cloud", False)
                 self.auto = False

@@ -457,8 +457,9 @@ def test_tabs_are_recorded_and_matched(tmp_path, monkeypatch):
     tabs.record("https://www.google.com/search?q=miraj")
     tabs.record("https://www.google.com/search?q=miraj")          # not twice
     assert len(tabs._load()) == 1
-    assert tabs._match("https://www.bookmyshow.com/explore/movies/") == [
-        "https://www.bookmyshow.com/explore/movies", "https://www.bookmyshow.com/explore/movies/"]
+    keys = tabs._match("https://www.bookmyshow.com/explore/movies/")
+    assert {"https://www.bookmyshow.com/explore/movies", "https://www.bookmyshow.com/explore/movies/"} <= set(keys)
+    assert all("bookmyshow.com/explore/movies" in k for k in keys)    # (and only the browser's tidied forms of it)
     assert "https://www.google.com/search?q=x" in tabs._match("https://www.google.com/search?q=x")   # query kept
     assert tabs._match("not a url") == []
 

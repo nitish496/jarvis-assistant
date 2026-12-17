@@ -38,8 +38,14 @@ _ASKING = {"my", "me", "mine", "what", "about", "do", "you", "know", "remember",
            "who", "when", "where", "which", "how", "called", "named", "name", "does", "did", "tell"}
 
 
+# Words that end in s but are not plurals (a plain "-ics" or "-ews" rule would also keep "topics" and "reviews").
+_NOT_PLURAL = {"news", "physics", "mathematics", "maths", "economics", "politics", "ethics", "electronics",
+               "genetics", "statistics", "athletics", "linguistics", "logistics", "graphics", "mechanics",
+               "series", "species", "always", "perhaps", "towards", "lens", "gas"}
+
+
 def _singular(w: str) -> str:
-    if len(w) <= 3 or not w.endswith("s") or w.endswith(("ss", "us", "is", "ics", "ews")):
+    if len(w) <= 3 or not w.endswith("s") or w.endswith(("ss", "us", "is")) or w in _NOT_PLURAL:
         return w                                       # "news", "physics", "this", "bus", "analysis"
     if w.endswith("zzes"):
         return w[:-3]                                  # "quizzes"

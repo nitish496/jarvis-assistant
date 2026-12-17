@@ -415,8 +415,13 @@ def _job_just_asked() -> bool:
     from jarvis import agents, reminders
     from jarvis.core import answer_of
     events = list(hub.transcript)
-    if events and events[-1].get("role") == "user" and answer_of(str(events[-1].get("text", ""))) is not None:
-        events.pop()                                 # his own "yes", added by hub.submit just before this runs
+    last_user = next((i for i in range(len(events) - 1, -1, -1) if events[i].get("role") == "user"), None)
+    if last_user is not None and answer_of(str(events[last_user].get("text", ""))) is not None:
+        # His own "yes", added by hub.submit just before this runs. If Jarvis said anything after it (a job's
+        # question that came in while the last turn was ending), the yes was meant for what came before.
+        if last_user != len(events) - 1:
+            return False
+        events.pop()
     skip_answer = False
     for ev in reversed(events):
         text = str(ev.get("text", ""))
@@ -1318,6 +1323,8 @@ class BrainHost:
         from jarvis import settings
         mode = "local" if mode == "local" else "cloud"
         if mode == self.mode:
+            if persist:
+                settings.put("brain", mode)       # his own choice, though netwatch got there first: keep it
             return self.mode, self.label(), f"Already on the {mode} model."
         if mode == "local":
             from .ollama_brain import ollama_ready
@@ -1325,6 +1332,7 @@ class BrainHost:
             if not ok:
                 return self.mode, self.label(), why
         self.mode = mode
+        hub.provider_switches += 1                # (netwatch switches here directly: a slower switch must see it)
         self.active = self._chain()[0]
         self.brain = self._get(self.active)
         if persist:

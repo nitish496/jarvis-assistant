@@ -66,7 +66,7 @@ def test_draft_does_not_reopen_mail(monkeypatch):
     monkeypatch.setattr(mail, "_running", running)
     monkeypatch.setattr(hub, "activity", lambda *a, **k: None)
     asyncio.run(prepared._draft_mail_reply({"id": "<a@example.com>", "sender": "Ana", "subject": "Hi"}))
-    assert len(tries) == 1                # the first read (Mail had just shown the mail), no retries after he quit
+    assert tries == []                    # (pass 15: not even the first read starts Mail)
 
 
 # 5. a voice switch to local gives way to a switch made while Ollama was checked

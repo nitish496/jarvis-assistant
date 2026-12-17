@@ -39,6 +39,7 @@ CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "Personal", "Scree
 # The voice part uses them too.
 YES_WORDS = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow", "proceed",
              "yes please", "approved", "approve", "confirmed",
+             "absolutely", "definitely", "of course", "go for it",
              "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "పంపు", "అలాగే",
              "हाँ", "हां", "जी", "ठीक है", "कर दो", "जी हाँ", "भेज दो", "ज़रूर", "जरूर"}
 NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",

@@ -239,6 +239,7 @@ def test_stop_everything_stops_draft_writers(monkeypatch):
     async def text(mid, limit=2500):
         return "hello"
     monkeypatch.setattr(mail, "message_text", text)
+    monkeypatch.setattr(mail, "_running", _mail_open)          # (pass 15: Mail must be open)
 
     async def go():
         prepared.prepare_for([{"id": "<a@example.com>", "sender": "Ana", "subject": "Hi", "source": "mailapp"}])
@@ -280,3 +281,7 @@ def test_approving_a_draft_is_said_once(monkeypatch):
     from jarvis import server
     asyncio.run(server._approve_draft(item["id"]))
     assert said == ["Reply sent to Ana."]
+
+
+async def _mail_open(app):
+    return True

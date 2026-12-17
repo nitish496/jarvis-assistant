@@ -118,7 +118,7 @@ def test_tab_in_its_place_on_another_site_is_left_alone(browser):
 
 def test_named_browser_tab_is_tracked_too(monkeypatch):
     src = (ROOT / "jarvis" / "tools" / "apps.py").read_text()
-    body = src.split("from jarvis.tabs import front_tab, record", 1)[1].split("return", 1)[0]
+    body = src.split("from jarvis.tabs import", 1)[1].split("return", 1)[0]
     assert "track(url, before)" in body           # (pass 10: with the tabs seen before the open)
 
 
