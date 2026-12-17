@@ -256,7 +256,7 @@ _BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "yout
 _FORMS = {"exam": r"exam(?:s|ination|inations)?", "expire": r"expir(?:e|es|ed|y|ing)", "grade": r"grade[sd]?",
           "submit": r"submi(?:t|ts|tted|tting|ssion|ssions)", "register": r"register(?:s|ed|ing)?",
           "invite": r"invit(?:e|es|ed|ing|ation|ations)", "schedule": r"schedul(?:e|es|ed|ing)",
-          "reschedul": r"reschedul\w*", "urgent": r"urgent(?:ly)?", "important": r"important(?:ly)?",
+          "reschedul": r"reschedul\w*", "urgent": r"urgent(?:ly)?", "quiz": r"quiz(?:zes)?", "marks": r"marks(?:heets?)?", "important": r"important(?:ly)?",
           "interview": r"interview(?:s|ed|ing)?", "verify": r"verif(?:y|ies|ied|ying|ication)", "suspended": r"suspend(?:ed|s)?", "deadline": r"deadlines?",
           # noise words in their other forms too: "discounted", "offering", "sales"
           "discount": r"discount(?:s|ed|ing)?", "offer": r"offer(?:s|ed|ing)?", "deal": r"deals?",

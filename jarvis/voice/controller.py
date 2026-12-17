@@ -956,6 +956,7 @@ class VoiceController:
                     hub.interrupt_threadsafe(announce=False)     # (the answer was the reply: no "Stopped")
                 return
         if is_stop(text) and self._answers_a_job(text):
+            self._convo_turn = False                    # a stop ends the talk, as below
             self.speaker.stop()                         # "cancel" to a job's question: a no to the job, and a stop
             self.stats["submitted"] += 1
             self._decide("job-answer", text)

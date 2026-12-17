@@ -73,9 +73,17 @@ async def write_draft(row: dict) -> str:
     from jarvis import memory
     from jarvis.ollama_brain import model_name
     import aiohttp
+    texts = list(row.get("texts") or [])
+    if row.get("source") == "mail" and row.get("id"):
+        # A mail is answered from what it says, not from its subject alone (only while Mail is open: never start it)
+        from jarvis.tools import mail
+        if mail.usable_id(row["id"]) and await mail._running("Mail"):
+            body = await mail.message_text(row["id"], 1500)
+            if body:
+                texts.append(body)
     prompt = DRAFT_PROMPT.format(facts="; ".join(memory.facts()[:12]) or "nothing yet", who=row["who"],
                                  source=row["source"], group=", a group chat" if row.get("group") else "",
-                                 text=" / ".join(row.get("texts") or []) or "(media)")
+                                 text=" / ".join(texts) or "(media)")
     try:
         body = {"model": model_name(), "prompt": prompt, "stream": False,
                 "options": {"temperature": 0.3, "num_predict": 160}}

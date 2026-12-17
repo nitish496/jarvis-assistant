@@ -396,7 +396,13 @@ def _has_tool_blocks(history: list) -> bool:
     return False
 
 
-_VOICE_ANSWERED: set = set()          # job approvals he answered by speaking (not on the dashboard)
+_VOICE_ANSWERED: dict = {}            # job approvals he answered by speaking (not on the dashboard), oldest first
+
+
+def _remember_voice_answer(aid: str) -> None:
+    _VOICE_ANSWERED[aid] = True
+    while len(_VOICE_ANSWERED) > 500:            # only recent questions matter: keep the set small
+        _VOICE_ANSWERED.pop(next(iter(_VOICE_ANSWERED)))
 _JOB_ALLOWED = "Allowed, sir."
 _JOB_REFUSED = "Refused, sir. The job will go around that step."
 
@@ -424,7 +430,7 @@ def _job_just_asked() -> bool:
             continue                                 # a reminder is an announcement; one that asks is a question
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
             return True
-        if ev.get("role") != "jarvis" or text.rstrip().endswith("?") or "approv" in text.lower():
+        if ev.get("role") != "jarvis" or text.rstrip().endswith("?") or "ready for your approval" in text.lower():
             return False                             # he spoke, or Jarvis asked something else (a draft to approve)
     return False
 
@@ -685,7 +691,7 @@ class Brain:
                 chosen = None
             if chosen:
                 _, jid, aid, _ = chosen
-                _VOICE_ANSWERED.add(aid)
+                _remember_voice_answer(aid)
                 jobs.answer_approval(jid, aid, said)
                 if n in _STOP:
                     hub.say("jarvis", _JOB_REFUSED)   # (so a second job's question can still be answered after it)
@@ -738,7 +744,10 @@ class Brain:
         if want:
             if want == "local" and hub.provider != "local":
                 from .ollama_brain import ollama_ready       # may start Ollama and wait: not on the event loop
+                switches = hub.provider_switches
                 ok, why = await asyncio.to_thread(ollama_ready, True)
+                if hub.provider_switches != switches:
+                    return True                              # switched another way meanwhile: the later choice wins
                 if not ok:
                     await self._reply_short(why)
                     return True

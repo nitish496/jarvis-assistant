@@ -118,7 +118,7 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
     s = text.strip().lower()
     # "by friday" / "this friday" said on a Friday: today. A bare "friday" then means next week, as reminders read it.
     same_day = bool(re.match(r"(?:by|due|until|this)\s", s))       # ("before friday" is earlier than Friday)
-    s = re.sub(r"^(by|due|on|before|until)\s+", "", s)
+    s = re.sub(r"^(by|due|on|before|until|for)\s+", "", s)
     same_day = same_day or bool(re.match(r"this\s", s))
     nxt = bool(re.match(r"next\s", s))
     s = re.sub(r"^(this|next|coming)\s+(?=(mon|tue|wed|thu|fri|sat|sun))", "", s)
@@ -160,7 +160,7 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
 
 
 _TRAIL = re.compile(
-    r"\s*[,]?\s*\b(?:(by|due|on|before)\s+)?"
+    r"\s*[,]?\s*\b(?:(by|due|on|before|for)\s+)?"
     r"(today|tonight|tomorrow|next week|in \d+ days?|(?:this |next )?(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?"
     r"|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?)\s*$", re.I)
 
@@ -175,8 +175,8 @@ def split_due(title: str) -> tuple[str, Optional[str]]:
         # only strip when a real date resulted, and the phrase used a marker or is a plain date word. A bare short
         # day name is a word, not a date: "study for the SAT", "read about the sun", "call Mon" keep their title.
         phrase = m.group(2)
-        if not m.group(1) and phrase.lower() in _SHORT_DAYS:
-            return title.strip(), None
+        if (not m.group(1) or m.group(1).lower() == "for") and phrase.lower() in _SHORT_DAYS:
+            return title.strip(), None              # ("study for sat": the SAT, not Saturday)
         day = re.sub(r"\b(tue)s\b|\b(thu)rs?\b", lambda d: d.group(1) or d.group(2), phrase.lower())
         iso = parse_due(f"{m.group(1).lower()} {day}" if m.group(1) else day)   # "by friday" on a Friday: today
         if iso and title[:m.start()].strip():

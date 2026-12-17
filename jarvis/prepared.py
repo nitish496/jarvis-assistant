@@ -133,8 +133,8 @@ async def _draft_mail_reply(row: dict) -> None:
     for attempt in range(READ_TRIES if mail.usable_id(row.get("id", "")) else 1):
         if attempt:
             await asyncio.sleep(RETRY_WAIT)
-        if jobs.is_stopped():
-            return
+        if jobs.is_stopped() or (attempt and not await mail._running("Mail")):
+            return                      # (a retry must not start Mail again after he quit it)
         text = await mail.message_text(row.get("id", ""))
         if text:
             break

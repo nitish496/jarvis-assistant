@@ -115,6 +115,10 @@ def test_unreadable_mail_is_retried_then_reported(monkeypatch):
     monkeypatch.setattr(prepared, "RETRY_WAIT", 0)
     tries, acts = [], []
 
+    async def running(app):
+        return True                       # (pass 13: retries only while Mail is open)
+    monkeypatch.setattr(mail, "_running", running)
+
     async def text(mid, limit=2500):
         tries.append(mid)
         return ""

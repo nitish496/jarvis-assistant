@@ -46,7 +46,10 @@ def record(url: str) -> None:
     items = _load()
     old = next((x for x in items if x.get("url") == url), None)
     items = [x for x in items if x is not old]
-    items.append({"url": url, "at": time.time(), **({"tabs": _idents(old)} if old and _idents(old) else {})})
+    keep = {"tabs": _idents(old)} if old and _idents(old) else {}
+    if old and old.get("seen"):
+        keep["seen"] = old["seen"]                # the first tab's landing address, for the tabs already found
+    items.append({"url": url, "at": time.time(), **keep})
     _save(items)
 
 
@@ -96,7 +99,7 @@ async def front_tab(quick: bool = False) -> dict | None:
     Safari's window id, Chrome's tab id; win: the window's id). None when no browser is in front or it cannot be read.
     quick: the look just before a page opens, which must not hold the page up."""
     code, app = await registry.osa('tell application "System Events" to get name of first application process '
-                                   'whose frontmost is true', timeout=2 if quick else 5)
+                                   'whose frontmost is true', timeout=1 if quick else 5)
     app = app.strip() if code == 0 else ""
     if app not in BROWSERS:
         return None
@@ -107,7 +110,7 @@ async def front_tab(quick: bool = False) -> dict | None:
         ask = ('tell application "Google Chrome" to tell front window to return (active tab index as string) & "|" & '
                '((count of tabs) as string) & "|" & (URL of active tab) & "|" & (id of active tab as string) & "|" & '
                '(id as string)')
-    code, out = await registry.osa(ask, timeout=2 if quick else 10)
+    code, out = await registry.osa(ask, timeout=1 if quick else 10)
     parts = out.strip().split("|") if code == 0 else []
     if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
         return None
@@ -163,8 +166,12 @@ def _plain(url: str) -> bool:
 
 
 def _same_page(a: str, b: str) -> bool:
-    """The same address, ignoring a trailing slash and the part after "#"."""
-    return a.split("#", 1)[0].rstrip("/") == b.split("#", 1)[0].rstrip("/")
+    """The same address, ignoring a trailing slash. The part after "#" counts: Gmail shows each view (the inbox,
+    a thread, a reply being written) only there, and a tab he has gone on to use must not look like Jarvis's."""
+    def norm(u: str) -> str:
+        base, sep, frag = u.partition("#")
+        return base.rstrip("/") + sep + frag
+    return norm(a) == norm(b)
 
 
 def _match(url: str) -> list[str]:
@@ -208,10 +215,12 @@ tell application "{app}"
             try
                 set tabURL to URL of tab i of w
             end try
-            if tabURL is not "" and ({conds}) then
-                close tab i of w
-                set n to n + 1
-            end if
+            considering case
+                if tabURL is not "" and ({conds}) then
+                    close tab i of w
+                    set n to n + 1
+                end if
+            end considering
             set i to i - 1
         end repeat
     end repeat

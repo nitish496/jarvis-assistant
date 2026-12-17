@@ -38,14 +38,23 @@ _ASKING = {"my", "me", "mine", "what", "about", "do", "you", "know", "remember",
            "who", "when", "where", "which", "how", "called", "named", "name", "does", "did", "tell"}
 
 
-def _stem(w: str) -> str:
-    """One form for a word and its plural: "exams" and "exam" match. Words that only end in s are left alone:
-    "news", "physics", "this", "bus", "analysis"."""
+def _singular(w: str) -> str:
     if len(w) <= 3 or not w.endswith("s") or w.endswith(("ss", "us", "is", "ics", "ews")):
-        return w
-    if w.endswith(("sses", "xes", "zes", "ches", "shes")):
-        return w[:-2]                                  # "classes", "boxes", "matches"
+        return w                                       # "news", "physics", "this", "bus", "analysis"
+    if w.endswith(("sses", "xes", "zes", "ches", "shes", "uses")):
+        return w[:-2]                                  # "classes", "boxes", "matches", "buses"
     return w[:-1]
+
+
+def _stem(w: str) -> str:
+    """One form for a word and its plural: "exams" and "exam" match, "cities" and "city", "movies" and "movie"
+    (a final "y" or "ie" is folded to "i" on both sides). Words that only end in s are left alone."""
+    w = _singular(w)
+    if len(w) > 3 and w.endswith("ie"):
+        return w[:-2] + "i"
+    if len(w) > 3 and w.endswith("y"):
+        return w[:-1] + "i"
+    return w
 
 
 def _tokens(text: str) -> set[str]:
