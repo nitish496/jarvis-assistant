@@ -60,7 +60,9 @@ def test_no_do_it_is_not_a_refusal():
 
 
 # 4. a reply whose message id is missing or not found falls back to sender and subject
-@pytest.mark.parametrize("mid", ["missing value", "<gone@example.com>"])
+# (Changed in pass 11: an id Mail no longer knows is not replaced by sender and subject, which could pick another
+# mail; only a missing id falls back. See test_review_pass11.)
+@pytest.mark.parametrize("mid", ["missing value", ""])
 def test_reply_falls_back_to_sender_and_subject(monkeypatch, mid):
     from jarvis.tools import mail
     scripts = []

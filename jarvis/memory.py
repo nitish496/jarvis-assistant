@@ -38,8 +38,11 @@ _ASKING = {"my", "me", "mine", "what", "about", "do", "you", "know", "remember"}
 
 
 def _stem(w: str) -> str:
-    """One form for a word and its plural: "exams" and "exam" match."""
-    return w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+    """One form for a word and its plural: "exams" and "exam" match. Words that only end in s are left alone:
+    "news", "physics", "this", "bus", "analysis"."""
+    if len(w) <= 3 or not w.endswith("s") or w.endswith(("ss", "us", "is", "ics", "ews")):
+        return w
+    return w[:-1]
 
 
 def _tokens(text: str) -> set[str]:

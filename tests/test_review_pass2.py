@@ -44,7 +44,10 @@ def test_mail_noise_and_word_forms():
 
 
 # 4. a page that moved once loaded is still closed by the sweep
-def test_tab_that_redirected_is_closed_by_its_real_address(tmp_path, monkeypatch):
+def test_safari_tab_that_redirected_is_left_open(tmp_path, monkeypatch):
+    """Changed in pass 11 (pass 7 closed it through its Safari position): a Safari position is no identity, and
+    after he closes an earlier tab it can point at one of his own showing the same page. When in doubt the tab
+    stays open; the address Jarvis opened is still searched for."""
     from jarvis import tabs
     monkeypatch.setattr(tabs, "FILE", tmp_path / "tabs.json")
     monkeypatch.setattr(tabs, "LOAD_WAIT", 0)
@@ -72,10 +75,8 @@ def test_tab_that_redirected_is_closed_by_its_real_address(tmp_path, monkeypatch
         await tabs.open_page("https://chatgpt.com/?q=hello")
         await asyncio.sleep(0.05)
         return await tabs.close_recorded(0.0)
-    assert asyncio.run(go()) >= 1
-    # Changed in pass 7: the landing address is closed through the tab's identity, never searched by address
-    # (his own tabs can show a landing page too).
-    assert any("close tab 3 of window id 7" in s for s in scripts)
+    asyncio.run(go())
+    assert not any("close tab 3 of window id 7" in s for s in scripts)
     assert 'tabURL is "https://chatgpt.com/c/abc"' not in scripts[-1]
     assert 'tabURL is "https://chatgpt.com/?q=hello"' in scripts[-1]
 

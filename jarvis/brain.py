@@ -669,7 +669,8 @@ class Brain:
             return True
         from jarvis.core import answer_of
         said = answer_of(text)                         # "yes", "yes, go ahead please", "no thanks"
-        stopping = n in _STOP or n.split(" ", 1)[0] in ("stop", "ఆపు")       # "stop it", "cancel": a stop, not a no
+        # "stop", "stop it": a stop, not an answer. "cancel", "never mind": a no to the job, and a stop as well.
+        stopping = n.split(" ", 1)[0] in ("stop", "ఆపు") or (n in _STOP and said is None)
         if said is not None and not stopping and _job_just_asked():
             from jarvis import jobs
             asked = [(a.get("asked_at", 0), j["id"], a["id"], a["state"]) for j in jobs.list_jobs()
@@ -686,6 +687,9 @@ class Brain:
                 _, jid, aid, _ = chosen
                 _VOICE_ANSWERED.add(aid)
                 jobs.answer_approval(jid, aid, said)
+                if n in _STOP:
+                    hub.interrupt()            # cancels this very task, so return without awaiting anything
+                    return True
                 await self._reply_short(_JOB_ALLOWED if said else _JOB_REFUSED)
                 return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"

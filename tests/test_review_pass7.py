@@ -75,7 +75,8 @@ def test_identity_tab_must_still_show_the_same_address(tmp_path, monkeypatch):
 
 
 # 4. "stop it" after a job's question is a stop
-@pytest.mark.parametrize("text", ["stop it", "stop stop", "never mind", "cancel"])
+# (Changed in pass 11: "never mind" and "cancel" also refuse the step; see test_review_pass11.)
+@pytest.mark.parametrize("text", ["stop it", "stop stop"])
 def test_stop_phrases_after_a_job_question_stop(monkeypatch, text):
     monkeypatch.setattr(hub, "transcript", [{"role": "jarvis", "text": agents.ASK_LINE}, {"role": "user", "text": text}])
     j = jobs.create("job S")

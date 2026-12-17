@@ -113,7 +113,7 @@ async def open_website(url: str, browser: str = "") -> str:
         if not app:
             raise ToolError(f"I could not find a browser called {want}.")
         from jarvis.tabs import front_tab, record, track
-        before = await front_tab()
+        before = await front_tab(quick=True)
         code, out = await registry.sh(["open", "-a", app, url], 10)
         if code != 0:
             raise ToolError(f"Could not open {url} in {app}: {out}")

@@ -256,7 +256,8 @@ _BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "yout
 _FORMS = {"exam": r"exam(?:s|ination|inations)?", "expire": r"expir(?:e|es|ed|y|ing)", "grade": r"grade[sd]?",
           "submit": r"submi(?:t|ts|tted|tting|ssion|ssions)", "register": r"register(?:s|ed|ing)?",
           "invite": r"invit(?:e|es|ed|ing|ation|ations)", "schedule": r"schedul(?:e|es|ed|ing)",
-          "reschedul": r"reschedul\w*", "verify": r"verif(?:y|ies|ied|ying|ication)", "suspended": r"suspend(?:ed|s)?", "deadline": r"deadlines?",
+          "reschedul": r"reschedul\w*", "urgent": r"urgent(?:ly)?", "important": r"important(?:ly)?",
+          "interview": r"interview(?:s|ed|ing)?", "verify": r"verif(?:y|ies|ied|ying|ication)", "suspended": r"suspend(?:ed|s)?", "deadline": r"deadlines?",
           # noise words in their other forms too: "discounted", "offering", "sales"
           "discount": r"discount(?:s|ed|ing)?", "offer": r"offer(?:s|ed|ing)?", "deal": r"deals?",
           "sale": r"sales?", "webinar": r"webinars?"}
@@ -572,11 +573,9 @@ async def _reply(sender: str, subject: str, body: str, send: bool, message_id: s
     if subject.strip():
         by_name.append(f"subject contains {aq(subject.strip())}")
     mid = message_id.strip()
-    tries = []
-    if usable_id(mid):                           # the exact message (a drafted reply knows it): no guessing
-        tries.append([f"message id is {aq(mid)}"])
-    if by_name:
-        tries.append(by_name)                    # no id, or Mail no longer knows it by that id
+    # The exact message when a drafted reply knows it: no guessing. If Mail no longer has it, the reply is not
+    # sent to another mail with the same sender and subject. Sender and subject only when there is no id.
+    tries = [[f"message id is {aq(mid)}"]] if usable_id(mid) else [by_name] if by_name else []
     if not tries:
         raise ToolError("Tell me who the mail is from or what it is about.")
     out = "NONE"
@@ -597,6 +596,8 @@ end tell'''
         if out.strip() != "NONE":
             break
     if out.strip() == "NONE":
+        if usable_id(mid):
+            raise ToolError("The mail this reply was written for is no longer in the inbox, so nothing was sent.")
         raise ToolError("I cannot find that mail in the inbox. Check the sender or the subject words.")
     subj, _, who = out.strip().partition(MARK)
     if send:
