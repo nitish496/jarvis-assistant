@@ -92,10 +92,12 @@ async def replay(text: str):
     steps = lookup(text)
     if not steps:
         return None
+    from jarvis.core import hub
     from jarvis.tools import registry
     for name, inp in steps:                          # every step first: a refused late step must not leave early ones run
         tool = registry.REGISTRY.get(name)
-        if (tool is None or tool.must_ask(inp) or name in registry.ALWAYS_ASK
+        if (tool is None or not hub.capabilities.get(tool.group, True)   # switched off for now: keep the routine
+                or tool.must_ask(inp) or name in registry.ALWAYS_ASK
                 or DATED.search(json.dumps(inp, ensure_ascii=False, default=str))):
             return None                              # changed since it was learned, or dated: let the model handle it
     outs = []

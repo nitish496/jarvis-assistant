@@ -117,7 +117,7 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
     today = today or date.today()
     s = text.strip().lower()
     # "by friday" / "this friday" said on a Friday: today. A bare "friday" then means next week, as reminders read it.
-    same_day = bool(re.match(r"(?:by|due|before|until|this)\s", s))
+    same_day = bool(re.match(r"(?:by|due|until|this)\s", s))       # ("before friday" is earlier than Friday)
     s = re.sub(r"^(by|due|on|before|until)\s+", "", s)
     same_day = same_day or bool(re.match(r"this\s", s))
     nxt = bool(re.match(r"next\s", s))

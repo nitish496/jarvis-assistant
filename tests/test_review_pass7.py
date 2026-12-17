@@ -21,11 +21,11 @@ class _Spoken:
 
 # 1. his own longer search is not closed with Jarvis's shorter one
 def test_search_prefix_needs_a_parameter_boundary():
+    # Changed in pass 9: no address is matched by its start any more, so his longer search is never a match.
     from jarvis import tabs
-    starts = tabs._prefixes("https://www.google.com/search?q=python")
-    assert all(p.endswith(("&", "#")) for p in starts)
-    assert not any("https://www.google.com/search?q=python+tutorial".startswith(p) for p in starts)
-    assert any("https://www.google.com/search?q=python&sca_esv=1".startswith(p) for p in starts)
+    keys = tabs._match("https://www.google.com/search?q=python")
+    assert "https://www.google.com/search?q=python+tutorial" not in keys
+    assert not hasattr(tabs, "_prefixes")
 
 
 # 2. learned landing pages and plain home pages are never searched by address

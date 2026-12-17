@@ -125,7 +125,10 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         # Gathering took seconds: a reply sent or "I'm back" said meanwhile is in the file, not in this copy.
         d = _load()
         have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
-        moved = [key(r) for r in rows if r.get("id") and old_key(r) in have]
+        # When two unread mails share the old key, one of them is new and there is no telling which: both get a
+        # held draft (he approves or drops it) rather than a new mail being taken as handled.
+        olds = [old_key(r) for r in rows if r.get("id")]
+        moved = [key(r) for r in rows if r.get("id") and old_key(r) in have and olds.count(old_key(r)) == 1]
         d["seen"] = (d.get("seen", []) + moved)[-SEEN_CAP:]
         d["key_version"] = 2
         _save(d)

@@ -560,17 +560,22 @@ register(Tool("mail_attention", "Which unread mail needs him: university mail, d
 async def _reply(sender: str, subject: str, body: str, send: bool, message_id: str = "") -> str:
     if not body.strip():
         raise ToolError("What should the reply say?")
-    cond = []
-    if message_id.strip():               # the exact message (a drafted reply knows it): no guessing by name and subject
-        cond.append(f"message id is {aq(message_id.strip())}")
-    else:
-        if sender.strip():
-            cond.append(f"sender contains {aq(sender.strip())}")
-        if subject.strip():
-            cond.append(f"subject contains {aq(subject.strip())}")
-    if not cond:
+    by_name = []
+    if sender.strip():
+        by_name.append(f"sender contains {aq(sender.strip())}")
+    if subject.strip():
+        by_name.append(f"subject contains {aq(subject.strip())}")
+    mid = message_id.strip()
+    tries = []
+    if mid and mid.lower() != "missing value":   # the exact message (a drafted reply knows it): no guessing
+        tries.append([f"message id is {aq(mid)}"])
+    if by_name:
+        tries.append(by_name)                    # no id, or Mail no longer knows it by that id
+    if not tries:
         raise ToolError("Tell me who the mail is from or what it is about.")
-    script = f'''
+    out = "NONE"
+    for cond in tries:
+        script = f'''
 tell application "Mail"
     set hits to (messages of inbox whose {" and ".join(cond)})
     if (count of hits) is 0 then return "NONE"
@@ -580,9 +585,11 @@ tell application "Mail"
     {"send r" if send else "activate"}
     return (subject of m) & "{MARK}" & (sender of m)
 end tell'''
-    code, out = await registry.osa(script, timeout=40)
-    if code != 0:
-        raise _fail(out)
+        code, out = await registry.osa(script, timeout=40)
+        if code != 0:
+            raise _fail(out)
+        if out.strip() != "NONE":
+            break
     if out.strip() == "NONE":
         raise ToolError("I cannot find that mail in the inbox. Check the sender or the subject words.")
     subj, _, who = out.strip().partition(MARK)

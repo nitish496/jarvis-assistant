@@ -111,7 +111,10 @@ def test_same_page_opened_twice_closes_both_tabs(safari):
     assert asyncio.run(go()) == 2 and safari["tabs"] == ["https://news.example.com/"]
 
 
-def test_unlearned_search_tab_is_found_by_its_address_prefix(safari):
+def test_unlearned_search_tab_with_changed_address_is_left_open(safari):
+    """Changed in pass 9: there is no "starts with" search any more. It also matched his own search for the same
+    words (the site adds the same parameters to his tab), so a tab whose identity was not learned and whose address
+    changed is left open: when in doubt, leave the tab open."""
     from jarvis import tabs
     safari["front"] = "Dashboard"                                     # he switched app: nothing learned
 
@@ -120,13 +123,18 @@ def test_unlearned_search_tab_is_found_by_its_address_prefix(safari):
         await asyncio.sleep(0.05)
         safari["tabs"][-1] = "https://www.google.com/search?q=foo&sca_esv=1"
         return await tabs.close_recorded(0.0)
-    assert asyncio.run(go()) == 1
+    assert asyncio.run(go()) == 0
 
 
-def test_plain_site_address_never_matches_by_prefix():
+def test_unlearned_search_tab_with_its_address_is_closed(safari):
     from jarvis import tabs
-    assert tabs._prefixes("https://mail.google.com/mail/") == []         # his own Gmail tabs share that prefix
-    assert "https://www.google.com/search?q=foo&" in tabs._prefixes("https://google.com/search?q=foo")
+    safari["front"] = "Dashboard"
+
+    async def go():
+        await tabs.open_page("https://google.com/search?q=foo")
+        await asyncio.sleep(0.05)
+        return await tabs.close_recorded(0.0)
+    assert asyncio.run(go()) == 1
 
 
 # 7. "what do you know about me" returns his notes

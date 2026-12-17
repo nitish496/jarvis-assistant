@@ -396,6 +396,7 @@ def _has_tool_blocks(history: list) -> bool:
     return False
 
 
+_VOICE_ANSWERED: set = set()          # job approvals he answered by speaking (not on the dashboard)
 _JOB_ALLOWED = "Allowed, sir."
 _JOB_REFUSED = "Refused, sir. The job will go around that step."
 
@@ -671,10 +672,19 @@ class Brain:
         stopping = n in _STOP or n.split(" ", 1)[0] in ("stop", "ఆపు")       # "stop it", "cancel": a stop, not a no
         if said is not None and not stopping and _job_just_asked():
             from jarvis import jobs
-            pending = [(a.get("asked_at", 0), j["id"], a["id"]) for j in jobs.list_jobs(jobs.WAITING)
-                       for a in j["approvals"] if a["state"] == "pending"]
-            if pending:
-                _, jid, aid = max(pending)             # the question asked last: the one he just heard
+            asked = [(a.get("asked_at", 0), j["id"], a["id"], a["state"]) for j in jobs.list_jobs()
+                     for a in j.get("approvals", [])]
+            pending = [x for x in asked if x[3] == "pending"
+                       and (jobs.get_job(x[1]) or {}).get("status") == jobs.WAITING]
+            chosen = max(pending) if pending else None  # the question asked last: the one he just heard
+            # A newer question answered elsewhere (the dashboard) was the one he heard last: his yes is not
+            # for an older one. Answered by voice, it is (two questions, two yeses).
+            if chosen and any(x[0] > chosen[0] and x[3] != "pending" and x[2] not in _VOICE_ANSWERED
+                              for x in asked):
+                chosen = None
+            if chosen:
+                _, jid, aid, _ = chosen
+                _VOICE_ANSWERED.add(aid)
                 jobs.answer_approval(jid, aid, said)
                 await self._reply_short(_JOB_ALLOWED if said else _JOB_REFUSED)
                 return True
@@ -823,6 +833,9 @@ class Brain:
                 # The "to" or "for" the pattern took off may belong to the title: "a task for John: review PR",
                 # "a task to the project board". It goes only before a verb ("to buy milk") or a date ("for tomorrow:").
                 conn = re.search(r"\b(to|for)\s+$", text.strip()[:m.start(1)], re.I)
+                if tasks.parse_due(raw):                  # "add a task for tomorrow": a date, but no task
+                    await self._reply_short("What should the task say, sir?")
+                    return True
                 head = re.match(r"^([^:]{1,30}):", raw)
                 if conn and conn.group(1).lower() == "for" and not (head and tasks.parse_due(head.group(1))):
                     raw = "for " + raw

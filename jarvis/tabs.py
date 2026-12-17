@@ -5,8 +5,8 @@ with its address and time. Tabs are closed after TAB_TTL minutes, or at once whe
 tabs". The rule is: when in doubt, leave the tab open. A tab is closed only when
 - it is the very tab the page opened in (found a few seconds after opening) and it still shows the address Jarvis
   saw there, or
-- it shows exactly the address Jarvis opened (for a search page: that address, perhaps with "www." or the site's
-  own parameters added after it). Plain site addresses (a home page) are only closed the first way.
+- it shows exactly the address Jarvis opened. Plain site addresses (a home page) are only closed the first way.
+  (No "starts with" search: his own search for the same words carries the site's own extra parameters too.)
 So a page that moves on by itself later (a ChatGPT answer page) may be left open; his own tabs on the same site,
 and a tab he has gone on to use, are never closed.
 """
@@ -131,20 +131,6 @@ def _host(url: str) -> str:
     return urlparse(url).netloc.lower().split(":")[0].removeprefix("www.")
 
 
-def _prefixes(url: str) -> list[str]:
-    """For a search-like address (one with a query), the starts a tab showing it can have once the site adds its own
-    parameters or "www." ("google.com/search?q=foo" becomes "www.google.com/search?q=foo&sca_esv=..."). A plain
-    site address gets none: "mail.google.com/mail/" would also start all of his own Gmail tabs."""
-    p = urlparse(url.split("#", 1)[0])
-    if not p.query or not p.netloc:
-        return []
-    host = p.netloc.lower().removeprefix("www.")
-    tail = f"{p.path or '/'}?{p.query}"
-    # followed by "&" or "#" only: "?q=python" must not match his own "?q=python+tutorial"
-    return sorted({f"{scheme}://{h}{tail}{end}" for scheme in ("http", "https") for h in (host, "www." + host)
-                   for end in ("&", "#")})
-
-
 def _plain(url: str) -> bool:
     """A site's home page ("https://youtube.com/"): his own tabs show it too, so it is never searched by address."""
     p = urlparse(url)
@@ -179,7 +165,6 @@ async def close_recorded(older_than: float = 0.0) -> int:
     closed = await _close_known(due)
     # (only the address Jarvis opened: a learned landing page such as Gmail's inbox is shown by his own tabs too)
     keys = sorted({k for x in due if not _plain(x["url"]) for k in _match(x["url"])})
-    starts = sorted({k for x in due for k in _prefixes(x["url"])})
     if not keys:                                   # nothing more to find by address: forget these entries
         _forget(due)
         return closed
@@ -187,7 +172,7 @@ async def close_recorded(older_than: float = 0.0) -> int:
         code, _ = await registry.sh(["pgrep", "-x", app], 5)
         if code != 0:
             continue
-        conds = " or ".join([f"tabURL is {aq(k)}" for k in keys] + [f"tabURL starts with {aq(k)}" for k in starts])
+        conds = " or ".join(f"tabURL is {aq(k)}" for k in keys)
         script = f'''
 tell application "{app}"
     set n to 0

@@ -48,10 +48,11 @@ _NEGATIVE = {"no", "nope", "not"}
 _NOT_AFTER_OK = {"thanks", "thank", "you", "jarvis"}
 # Words that say yes. After a no they make the reply mixed ("no, go ahead", "never mind, send it"), unless the
 # reply also negates them ("no, don't send it").
-_YES_AFTER_NO = {"sure", "ok", "okay", "yes", "yeah", "allow", "confirm", "go", "ahead", "send", "proceed"}
+_YES_AFTER_NO = {"sure", "ok", "okay", "yes", "yeah", "allow", "confirm", "go", "ahead", "send", "proceed", "do"}
 _NEGATORS = {"don't", "dont", "not"}
 _EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir",
-             "i", "i'm", "im", "am", "do", "let's", "lets", "why-not"}     # "yes, I'm sure", "sure, why not"
+             "i", "i'm", "im", "am", "do", "let's", "lets", "why-not",      # "yes, I'm sure", "sure, why not"
+             "thing", "that's", "thats", "సర్", "सर"}                     # "sure thing", "హాన్ సర్", "हाँ सर"
 
 
 def _tokens_of(phrases: set) -> set:
@@ -102,6 +103,10 @@ def unclear_answer(text: str) -> bool:
         return False
     c = answer_word(text)
     words = ANSWER_FILLER | _EMPHASIS | _NOT_AFTER_OK | _YES_AFTER_NO | _tokens_of(YES_WORDS) | _tokens_of(NO_WORDS)
+    said = c.split()
+    if said and len(said) <= 5 and not (_NEGATIVE | _NEGATORS) & set(said) and \
+            any(c == x or c.startswith(x + " ") for x in YES_WORDS):
+        return True                     # "yes send the email": most likely a yes, but say it plainly first
     return any(c.startswith(x + " ") and all(w in words for w in c[len(x):].split()) for x in YES_WORDS | NO_WORDS)
 
 
