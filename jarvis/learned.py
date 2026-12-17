@@ -108,10 +108,12 @@ async def replay(text: str):
                 return None                          # nothing ran yet: the model can do the whole request
             # Some steps already ran: handing the request to the model would run them again. Say what happened,
             # and forget the routine, so next time the model does the request instead of failing the same way.
-            with _lock:
-                d = _load()
-                if d.pop(_key(text), None) is not None:
-                    _save(d)
+            from jarvis.tools.registry import REPEAT_REFUSAL
+            if not (out or "").startswith(REPEAT_REFUSAL):  # the repeat guard is no fault of the routine: keep it
+                with _lock:
+                    d = _load()
+                    if d.pop(_key(text), None) is not None:
+                        _save(d)
             why = out.strip().rstrip(".")[:120] if out else ""
             return Partial(" ".join(outs)[:300] + f" But this step did not work: {name.replace('_', ' ')}"
                            + (f" ({why})" if why else "") + ".")

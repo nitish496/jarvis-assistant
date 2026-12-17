@@ -41,20 +41,34 @@ _ASKING = {"my", "me", "mine", "what", "about", "do", "you", "know", "remember",
 def _singular(w: str) -> str:
     if len(w) <= 3 or not w.endswith("s") or w.endswith(("ss", "us", "is", "ics", "ews")):
         return w                                       # "news", "physics", "this", "bus", "analysis"
+    if w.endswith("zzes"):
+        return w[:-3]                                  # "quizzes"
     if w.endswith(("sses", "xes", "zes", "ches", "shes", "uses")):
         return w[:-2]                                  # "classes", "boxes", "matches", "buses"
     return w[:-1]
 
 
-def _stem(w: str) -> str:
-    """One form for a word and its plural: "exams" and "exam" match, "cities" and "city", "movies" and "movie"
-    (a final "y" or "ie" is folded to "i" on both sides). Words that only end in s are left alone."""
-    w = _singular(w)
+def _fold(w: str) -> str:
     if len(w) > 3 and w.endswith("ie"):
         return w[:-2] + "i"
     if len(w) > 3 and w.endswith("y"):
         return w[:-1] + "i"
     return w
+
+
+def _forms(w: str) -> set[str]:
+    """The forms a word is matched by: its stem, and for an "-es" plural also the cut that keeps the "e"
+    ("houses": "hous" and "house"; "headaches": "headach" and "headache")."""
+    out = {_stem(w)}
+    if w.endswith("es") and len(w) > 4 and not w.endswith("zzes"):
+        out.add(_fold(w[:-1]))
+    return out
+
+
+def _stem(w: str) -> str:
+    """One form for a word and its plural: "exams" and "exam" match, "cities" and "city", "movies" and "movie"
+    (a final "y" or "ie" is folded to "i" on both sides). Words that only end in s are left alone."""
+    return _fold(_singular(w))
 
 
 def _tokens(text: str) -> set[str]:
@@ -218,13 +232,13 @@ def context(query: str = "", limit: int = CONTEXT_LIMIT, require_match: bool = F
     notes = _load()
     q = _tokens(query or _focus)
     if require_match:
-        q = {_stem(w) for w in q - _ASKING}
+        q = {f for w in q - _ASKING for f in _forms(w)}
         # Nothing left but words about him ("what do you know about me"): the question is about him as a whole,
         # so his top notes are the answer (ranked as usual, no word filter).
         require_match = bool(q)
     scored = []
     for n in notes:
-        words = {_stem(w) for w in _tokens(n["text"])} if require_match else _tokens(n["text"])
+        words = {f for w in _tokens(n["text"]) for f in _forms(w)} if require_match else _tokens(n["text"])
         overlap = len(q & words) if q else 0
         if require_match and not overlap:
             continue

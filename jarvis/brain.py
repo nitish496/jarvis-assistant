@@ -409,8 +409,9 @@ _JOB_REFUSED = "Refused, sir. The job will go around that step."
 
 def _job_just_asked() -> bool:
     """A bare yes/no is a job's approval only when the job's question is the last one asked: since Jarvis asked it,
-    he has not said anything and Jarvis has asked nothing else. Announcements in between (new mail, a reminder)
-    do not count. Otherwise the yes answers the conversation."""
+    he has not said anything and Jarvis has said nothing else but a plain reminder. Anything else Jarvis said since
+    (new mail, a finished job, the briefing) may be what his "ok" answers, and a job's risky step must never be
+    allowed by mistake: the job keeps waiting (the dashboard can still answer it)."""
     from jarvis import agents, reminders
     from jarvis.core import answer_of
     events = list(hub.transcript)
@@ -430,8 +431,7 @@ def _job_just_asked() -> bool:
             continue                                 # a reminder is an announcement; one that asks is a question
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
             return True
-        if ev.get("role") != "jarvis" or text.rstrip().endswith("?") or "ready for your approval" in text.lower():
-            return False                             # he spoke, or Jarvis asked something else (a draft to approve)
+        return False                                 # he spoke, or Jarvis said something else since
     return False
 
 
@@ -746,8 +746,9 @@ class Brain:
                 from .ollama_brain import ollama_ready       # may start Ollama and wait: not on the event loop
                 switches = hub.provider_switches
                 ok, why = await asyncio.to_thread(ollama_ready, True)
-                if hub.provider_switches != switches:
-                    return True                              # switched another way meanwhile: the later choice wins
+                if hub.provider_switches != switches:            # switched another way meanwhile: the later choice wins
+                    await self._reply_short(f"You switched meanwhile, sir: I'm staying on the {hub.provider} model.")
+                    return True
                 if not ok:
                     await self._reply_short(why)
                     return True
@@ -848,7 +849,8 @@ class Brain:
                 # "a task to the project board". It goes only before a verb ("to buy milk") or a date ("for tomorrow:").
                 conn = re.search(r"\b(to|for)\s+$", text.strip()[:m.start(1)], re.I)
                 named = re.search(r"\b(?:called|named|titled)\s+$", text.strip()[:m.start(1)], re.I)
-                if not named and tasks.parse_due(raw):    # "add a task for tomorrow": a date, but no task
+                if not named and raw.lower() not in tasks._SHORT_DAYS and tasks.parse_due(raw):
+                    # "add a task for tomorrow": a date, but no task ("add a task SAT" is a word, as split_due reads it)
                     # ("add a task called Friday" is named so on purpose)
                     await self._reply_short("What should the task say, sir?")
                     return True

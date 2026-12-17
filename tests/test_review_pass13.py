@@ -211,13 +211,13 @@ def test_job_cancel_ends_the_turn(monkeypatch):
     assert vc._convo_turn is False
 
 
-# 13. an announcement that mentions approving does not take a job's yes away
+# 13. Changed in pass 14: any announcement after a job's question ends it (see test_review_pass14), whatever it says
 def test_approve_in_an_announcement_does_not_block(monkeypatch):
     monkeypatch.setattr(hub, "transcript", [
         {"role": "jarvis", "text": agents.ASK_LINE},
         {"role": "jarvis", "text": "Sir, a job is finished: approve the PR descriptions."},
         {"role": "user", "text": "yes"}])
-    assert B._job_just_asked() is True
+    assert B._job_just_asked() is False
     monkeypatch.setattr(hub, "transcript", [
         {"role": "jarvis", "text": agents.ASK_LINE},
         {"role": "jarvis", "text": "Sir, I have a draft reply to Ana ready for your approval."},

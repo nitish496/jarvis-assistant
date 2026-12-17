@@ -190,6 +190,7 @@ def stop_all_and_say() -> int:
     count = stop_all()
     hub.activity(STOPPED_LINE, "warn")
     hub.say("jarvis", STOPPED_LINE)
+    hub.emit("announce", text=STOPPED_LINE)      # said aloud: the menu may be used with the dashboard closed
     return count
 
 

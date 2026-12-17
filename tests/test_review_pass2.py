@@ -210,12 +210,13 @@ def test_recall_with_no_real_words_finds_nothing(tmp_path, monkeypatch):
     assert memory.context("dentist", require_match=True) == []
 
 
-# 12. an announcement after a job's question does not take the yes away from the job
+# 12. Changed in pass 14: an announcement after a job's question ends it. His "ok" may answer the announcement,
+# and a job's risky step must never be allowed by mistake (the job keeps waiting; the dashboard can answer it).
 def test_job_yes_still_works_after_an_announcement(monkeypatch):
     monkeypatch.setattr(hub, "transcript", [])
     hub.transcript.append({"role": "jarvis", "text": agents.ASK_LINE})
     hub.transcript.append({"role": "jarvis", "text": "Sir, new mail needs you: the dean."})
-    assert B._job_just_asked() is True
+    assert B._job_just_asked() is False
     hub.transcript.append({"role": "jarvis", "text": "Shall I add it to your tasks?"})
     assert B._job_just_asked() is False
     hub.transcript[:] = [{"role": "jarvis", "text": agents.ASK_LINE}, {"role": "user", "text": "what time is it"}]
