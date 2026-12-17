@@ -146,7 +146,8 @@ async def _within_budget(job_id: str, limit: float, work) -> str:
                     me = asyncio.current_task()
                     if me is not None and me.cancelling():
                         raise                      # he stopped it meanwhile: a stop, not "ran out of time"
-                raise asyncio.TimeoutError()
+                    raise asyncio.TimeoutError()
+                return task.result()               # it finished before the cancel could stop it: keep its report
         return task.result()
     except asyncio.CancelledError:
         task.cancel()

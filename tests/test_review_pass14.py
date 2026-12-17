@@ -32,7 +32,7 @@ def test_plain_reminder_and_answered_pairs_still_pass(monkeypatch):
     monkeypatch.setattr(hub, "transcript", [{"role": "jarvis", "text": agents.ASK_LINE},
                                             {"role": "jarvis", "text": "Sir, a reminder: call mom."},
                                             {"role": "user", "text": "yes"}])
-    assert B._job_just_asked() is True
+    assert B._job_just_asked() is False              # Changed in pass 17: a plain reminder ends the question too
     monkeypatch.setattr(hub, "transcript", [{"role": "jarvis", "text": agents.ASK_LINE},
                                             {"role": "jarvis", "text": agents.ASK_LINE},
                                             {"role": "user", "text": "yes"}, {"role": "jarvis", "text": B._JOB_ALLOWED},

@@ -178,7 +178,8 @@ def test_reminder_question_does_not_block_a_job_yes(monkeypatch):
         {"role": "jarvis", "text": agents.ASK_LINE},
         {"role": "jarvis", "text": "Sir, a reminder: call mom."},
         {"role": "user", "text": "yes"}])
-    assert B._job_just_asked() is True                  # a reminder that only tells still does not
+    # Changed in pass 17: a reminder that only tells ends the job's question too (his "okay" may be for it).
+    assert B._job_just_asked() is False
 
 
 # 10. "ok jarvis" is not an approval

@@ -190,10 +190,11 @@ class Hub:
         model's readiness, already checked off the event loop (the check blocks)."""
         if self._provider_handler is None:
             return "The model cannot be switched right now."
-        self.provider_switches = getattr(self, "provider_switches", 0) + 1   # a slower switch still checking yields
         before = self.provider
         out = self._provider_handler(mode) if ready is None else self._provider_handler(mode, ready=ready)
         self.provider, self.provider_model, line = out
+        if self.provider == mode:      # his choice is in use (a failed switch changed nothing): a slower switch
+            self.provider_switches = getattr(self, "provider_switches", 0) + 1   # still checking yields to it
         self.emit("provider", mode=self.provider, model=self.provider_model)
         if self.provider != before:
             self.activity(f"Thinking with the {self.provider} model ({self.provider_model})", "info")

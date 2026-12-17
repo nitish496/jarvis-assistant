@@ -385,6 +385,9 @@ def effort_for(model: str, effort: str) -> str:
 _TOOL_BLOCKS = ("tool_use", "tool_result", "server_tool_use", "web_search_tool_result")
 
 
+_NO_TOOL = {"name": "no_tool", "description": "Not available.", "input_schema": {"type": "object", "properties": {}}}
+
+
 def _has_tool_blocks(history: list) -> bool:
     for m in history:
         content = m.get("content") if isinstance(m, dict) else getattr(m, "content", None)
@@ -409,11 +412,11 @@ _JOB_REFUSED = "Refused, sir. The job will go around that step."
 
 def _job_just_asked(reply_pending: bool = False) -> bool:
     """A bare yes/no is a job's approval only when the job's question is the last one asked: since Jarvis asked it,
-    he has not said anything and Jarvis has said nothing else but a plain reminder. Anything else Jarvis said since
-    (new mail, a finished job, the briefing) may be what his "ok" answers, and a job's risky step must never be
-    allowed by mistake: the job keeps waiting (the dashboard can still answer it).
+    he has not said anything and Jarvis has said nothing else. Anything else Jarvis said since (a reminder, new
+    mail, a finished job, the briefing) may be what his "ok" answers, and a job's risky step must never be allowed
+    by mistake: the job keeps waiting (the dashboard can still answer it).
     reply_pending: his reply is not in the transcript yet (the voice part asks before it hands the reply on)."""
-    from jarvis import agents, reminders
+    from jarvis import agents
     from jarvis.core import answer_of
     events = list(hub.transcript)
     last_user = next((i for i in range(len(events) - 1, -1, -1) if events[i].get("role") == "user"), None)
@@ -424,6 +427,7 @@ def _job_just_asked(reply_pending: bool = False) -> bool:
             return False
         events.pop()
     skip_answer = False
+    answered = 0                                     # questions answered since: each used up one question asked
     for ev in reversed(events):
         text = str(ev.get("text", ""))
         if ev.get("role") == "jarvis" and text in (_JOB_ALLOWED, _JOB_REFUSED):
@@ -431,11 +435,13 @@ def _job_just_asked(reply_pending: bool = False) -> bool:
             continue
         if skip_answer and ev.get("role") == "user" and answer_of(text) is not None:
             skip_answer = False
+            answered += 1
             continue
         skip_answer = False
-        if ev.get("role") == "jarvis" and text.startswith(reminders.SPOKEN_PREFIXES) and not text.rstrip().endswith("?"):
-            continue                                 # a reminder is an announcement; one that asks is a question
         if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
+            if answered:
+                answered -= 1                        # the question that answer was for
+                continue
             return True
         return False                                 # he spoke, or Jarvis said something else since
     return False
@@ -566,12 +572,12 @@ class Brain:
         tools = self._tool_list()
         if tools:
             kw["tools"] = tools
-        elif (self._chat_only or self._talk_only) and _has_tool_blocks(self.history):
+        elif _has_tool_blocks(self.history):
             # The API refuses a history holding tool calls unless tools are defined: define them as usual (which also
-            # keeps the prompt cache) and forbid their use this turn.
-            tools = self._all_tools([t for t in registry.tool_params() if t["name"] not in self.skip_tools])
-            if tools:
-                kw["tools"], kw["tool_choice"] = tools, {"type": "none"}
+            # keeps the prompt cache) and forbid their use this turn. With every tool turned off, a stand-in.
+            tools = self._all_tools([t for t in registry.tool_params() if t["name"] not in self.skip_tools]) \
+                if (self._chat_only or self._talk_only) else []
+            kw["tools"], kw["tool_choice"] = tools or [dict(_NO_TOOL)], {"type": "none"}
         return kw
 
     # ---------------------------------------------------------------- output helpers
@@ -692,7 +698,8 @@ class Brain:
             chosen = max(pending) if pending else None  # the question asked last: the one he just heard
             # A newer question answered elsewhere (the dashboard) was the one he heard last: his yes is not
             # for an older one. Answered by voice, it is (two questions, two yeses).
-            if chosen and any(x[0] > chosen[0] and x[3] != "pending" and x[2] not in _VOICE_ANSWERED
+            # So was a newer question whose job was stopped meanwhile (its question was never answered).
+            if chosen and any(x[0] > chosen[0] and x not in pending and x[2] not in _VOICE_ANSWERED
                               for x in asked):
                 chosen = None
             if chosen:
@@ -702,6 +709,7 @@ class Brain:
                 if n in _STOP:
                     hub.say("jarvis", _JOB_REFUSED)   # (so a second job's question can still be answered after it)
                     hub.interrupt()            # cancels this very task, so return without awaiting anything
+                    hub.emit("announce", text=_JOB_REFUSED)   # (spoken after the stop, so he hears it was refused)
                     return True
                 await self._reply_short(_JOB_ALLOWED if said else _JOB_REFUSED)
                 return True
