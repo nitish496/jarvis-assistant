@@ -179,7 +179,10 @@ def split_due(title: str) -> tuple[str, Optional[str]]:
             return title.strip(), None              # ("study for sat": the SAT, not Saturday)
         day = re.sub(r"\b(tue)s\b|\b(thu)rs?\b", lambda d: d.group(1) or d.group(2), phrase.lower())
         iso = parse_due(f"{m.group(1).lower()} {day}" if m.group(1) else day)   # "by friday" on a Friday: today
-        if iso and title[:m.start()].strip():
+        before = title[:m.start()].strip(" ,")
+        if m.group(1) and m.group(1).lower() == "for" and len(before.split()) < 2:
+            return title.strip(), None              # "Thanks for today", "Pray for sunday": the title says it
+        if iso and before:
             return title[:m.start()].strip(" ,"), iso
     return title.strip(), None
 

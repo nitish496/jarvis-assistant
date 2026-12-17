@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import re
 import time
 import uuid
 from typing import Any, Awaitable, Callable, Optional
@@ -51,10 +52,12 @@ _NOT_AFTER_OK = {"thanks", "thank", "you", "jarvis"}
 # reply also negates them ("no, don't send it").
 _YES_AFTER_NO = {"sure", "ok", "okay", "yes", "yeah", "allow", "confirm", "go", "ahead", "send", "proceed", "do"}
 _NEGATORS = {"don't", "dont", "not"}
+_GO_ON = {"go", "ahead", "do", "send", "proceed", "allow", "confirm", "yes", "yeah"}   # an ok that says to go on
 _EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir",
              "i", "i'm", "im", "am", "do", "let's", "lets", "why-not",      # "yes, I'm sure", "sure, why not"
              "thing", "that's", "thats", "సర్", "सर",                     # "sure thing", "హాన్ సర్", "हाँ सर"
-             "the", "email", "mail", "message", "reply", "draft", "said"}    # "yes, I said yes"        # "yes, send the email": what was asked
+             "the", "email", "mail", "message", "reply", "draft", "said",
+             "sounds", "good", "correct", "works", "perfect", "cool"}       # "okay sounds good", "yeah that works"    # "yes, I said yes"        # "yes, send the email": what was asked
 
 
 def _tokens_of(phrases: set) -> set:
@@ -77,6 +80,8 @@ def answer_of(text: str) -> Optional[bool]:
     A yes or no followed by anything else ("ok open safari", "stop everything", "do it later") is a request, not
     an answer, and must reach the brain."""
     c = answer_word(text)
+    # "absolutely not", "of course not": a no, read as one ("absolutely not, go ahead" is still mixed)
+    c = re.sub(r"^(?:absolutely|definitely|certainly|of course) not\b", "no", c)
     for words, value in ((YES_WORDS, True), (NO_WORDS, False)):
         # "why not" is one phrase after a yes: its "not" is no negative ("sure, why not")
         said = f" {c} ".replace(" why not ", " why-not ").strip() if value else c
@@ -87,9 +92,10 @@ def answer_of(text: str) -> Optional[bool]:
         filler = (ANSWER_FILLER | _EMPHASIS | _tokens_of(YES_WORDS)) - _NEGATIVE if value else \
             ANSWER_FILLER | _tokens_of(NO_WORDS)
         for x in words:
-            # "ok thanks" closes a chat and "ok jarvis" calls him: only a real yes or no may be followed by them
-            allowed = filler - _NOT_AFTER_OK if x in ("ok", "okay", "sure") else filler
+            # "ok thanks" closes a chat and "ok jarvis" calls him: only a real yes or no may be followed by them,
+            # or an ok that also says to go on ("ok go ahead jarvis")
             rest = said[len(x):].split()
+            allowed = filler - _NOT_AFTER_OK if x in ("ok", "okay", "sure") and not _GO_ON & set(rest) else filler
             if said.startswith(x + " ") and all(w in allowed for w in rest):
                 if not value and _YES_AFTER_NO & set(rest) and not _NEGATORS & set(said.split()):
                     return None                 # "no, go ahead": both at once is no clear answer

@@ -856,8 +856,11 @@ class Brain:
             lst = r"^(?:(?:to|on|in) )?(?:my|the) (?:to-?do |task )?list\b"
             if re.match(lst + r"\s*[:,\-]", raw, re.I) or (
                     re.search(r"\btask\s+(?:to|on|in)\s+(?:my|the) (?:to-?do |task )?list\b(?!\s+of\b)", text, re.I)):
-                raw = re.sub(lst + r"\s*[:,\-]?\s*", "", raw, flags=re.I) or raw
-                raw = re.sub(r"^to\s+(?=\w)", "", raw, flags=re.I) or raw     # "... to my list to buy milk"
+                raw = re.sub(lst + r"\s*[:,\-]?\s*", "", raw, flags=re.I)
+                raw = re.sub(r"^to\s+(?=\w)", "", raw, flags=re.I)            # "... to my list to buy milk"
+                if not raw.strip(" .,:-"):
+                    await self._reply_short("What should the task say, sir?")   # "add a task to my list": no task
+                    return True
             else:
                 # The "to" or "for" the pattern took off may belong to the title: "a task for John: review PR",
                 # "a task to the project board". It goes only before a verb ("to buy milk") or a date ("for tomorrow:").
@@ -1341,7 +1344,8 @@ class BrainHost:
             if not ok:
                 return self.mode, self.label(), why
         self.mode = mode
-        hub.provider_switches += 1                # (netwatch switches here directly: a slower switch must see it)
+        if persist:                               # his own choice: a slower switch still checking yields to it
+            hub.provider_switches += 1            # (netwatch's temporary switch does not: his request still goes)
         self.active = self._chain()[0]
         self.brain = self._get(self.active)
         if persist:

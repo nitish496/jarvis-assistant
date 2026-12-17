@@ -98,9 +98,6 @@ def pending_text() -> str:
     return "\n".join(f"{dt.datetime.fromtimestamp(x['at']):%A %d %B at %H:%M}: {x['title']}" for x in sorted(left, key=lambda x: x["at"]))
 
 
-SPOKEN_PREFIXES = ("Sir, a reminder:", "సర్, రిమైండర్:", "सर, रिमाइंडर:")   # how spoken_line starts
-
-
 def spoken_line(title: str) -> str:
     """The reminder as Jarvis says it, in the script the reminder was written in."""
     title = title.strip()
