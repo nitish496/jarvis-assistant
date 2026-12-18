@@ -28,14 +28,99 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import re
 import time
 import uuid
 from typing import Any, Awaitable, Callable, Optional
 
 STATES = ("idle", "listening", "thinking", "speaking", "waiting_permission")
 CAPABILITY_GROUPS = ("Music", "Files", "Apps", "Web", "Mail", "Personal", "Screen", "System", "Tasks")
-YES_WORDS = {"yes", "yeah", "yep", "confirm", "confirmed", "do it", "go ahead", "ok", "okay", "allow", "sure"}
-NO_WORDS = {"no", "nope", "don't", "do not", "deny", "cancel", "stop", "never mind"}
+# The answers to a waiting question. The brain uses the same lists, so a typed "yes please" or a Telugu "సరే"
+# answers it here instead of cancelling it (anything else goes through interrupt(), which denies the question).
+# The voice part uses them too.
+YES_WORDS = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow", "proceed",
+             "yes please", "approved", "approve", "confirmed",
+             "absolutely", "definitely", "of course", "go for it", "go on",
+             "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "పంపు", "అలాగే",
+             "हाँ", "हां", "जी", "ठीक है", "कर दो", "जी हाँ", "भेज दो", "ज़रूर", "जरूर"}
+NO_WORDS = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
+            "no don't", "never mind", "nevermind", "stop",
+            "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "ఆపు", "క్యాన్సిల్", "नहीं", "मत करो", "रहने दो", "कैंसल"}
+_NEGATIVE = {"no", "nope", "not"}
+_NOT_AFTER_OK = {"thanks", "thank", "you", "jarvis"}
+# Words that say yes. After a no they make the reply mixed ("no, go ahead", "never mind, send it"), unless the
+# reply also negates them ("no, don't send it").
+_YES_AFTER_NO = {"sure", "ok", "okay", "yes", "yeah", "allow", "confirm", "go", "ahead", "send", "proceed", "do"}
+_NEGATORS = {"don't", "dont", "not"}
+_GO_ON = {"go", "ahead", "do", "send", "proceed", "allow", "confirm", "yes", "yeah"}   # an ok that says to go on
+_EMPHASIS = {"of", "course", "for", "absolutely", "definitely", "fine", "alright", "great", "please", "sir",
+             "i", "i'm", "im", "am", "do", "let's", "lets", "why-not",      # "yes, I'm sure", "sure, why not"
+             "thing", "that's", "thats", "సర్", "सर",                     # "sure thing", "హాన్ సర్", "हाँ सर"
+             "the", "email", "mail", "message", "reply", "draft", "said",
+             "sounds", "good", "correct", "works", "perfect", "cool"}       # "okay sounds good", "yeah that works"    # "yes, I said yes"        # "yes, send the email": what was asked
+
+
+def _tokens_of(phrases: set) -> set:
+    return {w for p in phrases for w in p.split()}
+# Words that may follow a yes or no without making it a new request: "yes, go ahead please", "no thanks, not now".
+ANSWER_FILLER = {"please", "thanks", "thank", "you", "sir", "jarvis", "go", "ahead", "do", "it", "send", "now", "not",
+                 "right", "away", "that", "sure", "ok", "okay", "yes", "yeah", "no", "nope", "allow", "confirm",
+                 "and"}                         # "yes, go ahead and do it"
+
+
+def answer_word(text: str) -> str:
+    """A reply as the yes/no lists spell it: lower case, no punctuation, single spaces."""
+    from . import textnorm
+    text = text.replace("\u2019", "'").replace("\u2018", "'").replace("\u200d", "").replace("\u200c", "")
+    return textnorm.clean(text, "'")                # speech often types "don’t" with a curly apostrophe
+
+
+def answer_of(text: str) -> Optional[bool]:
+    """True/False when a reply answers a question ("yes", "yes, go ahead", "no thanks, not now"), else None.
+    A yes or no followed by anything else ("ok open safari", "stop everything", "do it later") is a request, not
+    an answer, and must reach the brain."""
+    c = answer_word(text)
+    # "absolutely not", "of course not": a no, read as one ("absolutely not, go ahead" is still mixed)
+    c = re.sub(r"^(?:absolutely|definitely|certainly|of course) not\b", "no", c)
+    for words, value in ((YES_WORDS, True), (NO_WORDS, False)):
+        # "why not" is one phrase after a yes: its "not" is no negative ("sure, why not")
+        said = f" {c} ".replace(" why not ", " why-not ").strip() if value else c
+        if c in words:
+            return value
+        # After a yes: filler, emphasis ("of course", "go for it") and the words of any yes phrase ("సరే పంపు",
+        # "हाँ भेज दो"), but never a negative ("ok, no thanks" is not a yes). After a no: filler and no words.
+        filler = (ANSWER_FILLER | _EMPHASIS | _tokens_of(YES_WORDS)) - _NEGATIVE if value else \
+            ANSWER_FILLER | _tokens_of(NO_WORDS)
+        for x in words:
+            # "ok thanks" closes a chat and "ok jarvis" calls him: only a real yes or no may be followed by them,
+            # or an ok that also says to go on ("ok go ahead jarvis")
+            rest = said[len(x):].split()
+            allowed = filler - _NOT_AFTER_OK if x in ("ok", "okay", "sure") and not _GO_ON & set(rest) else filler
+            if said.startswith(x + " ") and all(w in allowed for w in rest):
+                if not value and _YES_AFTER_NO & set(rest) and not _NEGATORS & set(said.split()):
+                    return None                 # "no, go ahead": both at once is no clear answer
+                return value
+    return None
+
+ASK_AGAIN = "Sorry, sir, was that a yes or a no?"
+
+
+def unclear_answer(text: str) -> bool:
+    """A reply made only of answer words that is still not a clear yes or no ("ok thanks", "no, go ahead"): the
+    question is asked again rather than refused, as a new request would refuse it."""
+    if answer_of(text) is not None:
+        return False
+    c = answer_word(text)
+    words = ANSWER_FILLER | _EMPHASIS | _NOT_AFTER_OK | _YES_AFTER_NO | _tokens_of(YES_WORDS) | _tokens_of(NO_WORDS)
+    return any(c.startswith(x + " ") and all(w in words for w in c[len(x):].split()) for x in YES_WORDS | NO_WORDS)
+
+
+def stops_too(text: str) -> bool:
+    """A refusal that also says to stop what is running: "stop it", "cancel that" (not a bare "stop" or "cancel",
+    which only answer the question)."""
+    c = answer_word(text)
+    return bool(c) and c not in NO_WORDS and c.split()[0] in ("stop", "cancel", "ఆపు")
+
 
 Listener = Callable[[dict], None]
 CommandHandler = Callable[[str, str], Awaitable[None]]      # (text, source)
@@ -57,6 +142,7 @@ class Hub:
         self._pending: dict[str, asyncio.Future] = {}
         self._pending_info: dict[str, dict] = {}
         self._stop_hooks: list[Callable[[], None]] = []
+        self.provider_switches: int = 0             # how many times the model was switched (set_provider)
         self.spawn_agent: Optional[Callable[[str], Any]] = None   # set by the brain host: makes a sub-agent
         self.ears: str = "en"                       # "en" = English only, "multi" = Telugu, Hindi and others
         self._ears_handler: Optional[Callable[[str], str]] = None
@@ -105,12 +191,16 @@ class Hub:
         self.ears = mode
         self.emit("ears", mode=mode)
 
-    def set_provider(self, mode: str) -> str:
-        """Switch the thinking model ("cloud" or "local"). Returns one line to say to the user."""
+    def set_provider(self, mode: str, ready: Optional[tuple] = None) -> str:
+        """Switch the thinking model ("cloud" or "local"). Returns one line to say to the user. ready: the local
+        model's readiness, already checked off the event loop (the check blocks)."""
         if self._provider_handler is None:
             return "The model cannot be switched right now."
         before = self.provider
-        self.provider, self.provider_model, line = self._provider_handler(mode)
+        out = self._provider_handler(mode) if ready is None else self._provider_handler(mode, ready=ready)
+        self.provider, self.provider_model, line = out
+        if self.provider == mode:      # his choice is in use (a failed switch changed nothing): a slower switch
+            self.provider_switches = getattr(self, "provider_switches", 0) + 1   # still checking yields to it
         self.emit("provider", mode=self.provider, model=self.provider_model)
         if self.provider != before:
             self.activity(f"Thinking with the {self.provider} model ({self.provider_model})", "info")
@@ -182,11 +272,18 @@ class Hub:
         # A typed/spoken yes or no answers a waiting permission question. It must
         # not go through interrupt(), which would deny the question first.
         if self._pending:
-            word = text.lower().strip(" .!,")
-            if word in YES_WORDS or word in NO_WORDS:
+            answer = answer_of(text)
+            if answer is not None:
                 self.say("user", text, source)
-                self.resolve_permission(None, word in YES_WORDS)
+                self.resolve_permission(None, answer)
+                if answer is False and stops_too(text):
+                    self.interrupt(announce=False)      # "stop it", "cancel that": stop what is running too
                 return None
+            if unclear_answer(text):
+                self.say("user", text, source)
+                self.say("jarvis", ASK_AGAIN)
+                self.emit("announce", text=ASK_AGAIN)
+                return None                             # the question keeps waiting
         if self._command_handler is None:
             return None
         if not show and self._pending:

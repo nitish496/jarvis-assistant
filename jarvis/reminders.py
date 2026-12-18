@@ -100,11 +100,13 @@ def pending_text() -> str:
 
 def spoken_line(title: str) -> str:
     """The reminder as Jarvis says it, in the script the reminder was written in."""
+    title = title.strip()
+    end = "" if title.endswith((".", "!", "?", "।")) else None      # "... sir?" is not read as "sir?."
     if any("\u0c00" <= c <= "\u0c7f" for c in title):
-        return f"సర్, రిమైండర్: {title}."
+        return f"సర్, రిమైండర్: {title}{'.' if end is None else end}"
     if any("\u0900" <= c <= "\u097f" for c in title):
-        return f"सर, रिमाइंडर: {title}।"
-    return f"Sir, a reminder: {title}."
+        return f"सर, रिमाइंडर: {title}{'।' if end is None else end}"
+    return f"Sir, a reminder: {title}{'.' if end is None else end}"
 
 
 async def notify_mac(line: str) -> bool:

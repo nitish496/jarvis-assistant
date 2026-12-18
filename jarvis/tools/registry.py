@@ -15,6 +15,9 @@ OFF_MESSAGE = "That is switched off on the dashboard."
 DENIED_MESSAGE = "The user said no."
 
 
+REPEAT_REFUSAL = "Stopped: this exact action was already done"     # how the repeat guard's refusal starts
+
+
 class ToolError(Exception):
     """Expected failure: the message goes back to Claude as an error result."""
 
@@ -137,7 +140,7 @@ def _repeated(name: str, inp: dict) -> str:
     _recent.append((now, name, sig))
     limit = NO_REPEAT.get(name, 0)
     if limit and seen >= limit:
-        return ("Stopped: this exact action was already done in the last two minutes and did not get the "
+        return (REPEAT_REFUSAL + " in the last two minutes and did not get the "
                 "result. Do not try it again. Tell him plainly what you did and what went wrong.")
     return ""
 

@@ -41,5 +41,6 @@ def test_voice_controller_knows_hindi_stop_yes_no_and_goodbye():
     from jarvis.voice import controller as c
     assert c.is_stop("रुको") and c.is_stop("బస్".replace("బస్", "बस")) and c.is_stop("ఆపు")
     assert not c.is_stop("गाना बंद करो ज़ोर से")
-    assert c._answer("हाँ", c.YES) and c._answer("ठीक है", c.YES) and c._answer("नहीं", c.NO) and c._answer("అవును", c.YES)
+    from jarvis.core import answer_of               # voice answers use the shared rule
+    assert answer_of("हाँ") is True and answer_of("ठीक है") is True and answer_of("नहीं") is False and answer_of("అవును") is True
     assert c.END_CONVO.match("धन्यवाद") and c.END_CONVO.match("ధన్యవాదాలు") and not c.END_CONVO.match("गाना चलाओ")

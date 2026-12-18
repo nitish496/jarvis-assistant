@@ -83,21 +83,45 @@ def lookup(text: str):
     return hit["steps"] if hit else None
 
 
+class Partial(str):
+    """replay()'s answer when some steps ran and then one failed (a str, so callers can say it as it is).
+    forgotten: the routine was dropped (False: kept, the step was only held back by the repeat guard)."""
+    forgotten = True
+
+
 async def replay(text: str):
     """Run the saved steps through the gate. Returns the reply text, or None if there is nothing to replay."""
     steps = lookup(text)
     if not steps:
         return None
+    from jarvis.core import hub
     from jarvis.tools import registry
-    outs = []
-    for name, inp in steps:
+    for name, inp in steps:                          # every step first: a refused late step must not leave early ones run
         tool = registry.REGISTRY.get(name)
-        if (tool is None or tool.must_ask(inp) or name in registry.ALWAYS_ASK
+        if (tool is None or not hub.capabilities.get(tool.group, True)   # switched off for now: keep the routine
+                or tool.must_ask(inp) or name in registry.ALWAYS_ASK
                 or DATED.search(json.dumps(inp, ensure_ascii=False, default=str))):
             return None                              # changed since it was learned, or dated: let the model handle it
+    outs = []
+    for name, inp in steps:
         ok, out = await registry.execute(name, inp)
         if not ok:
-            return None
+            if not outs:
+                return None                          # nothing ran yet: the model can do the whole request
+            # Some steps already ran: handing the request to the model would run them again. Say what happened,
+            # and forget the routine, so next time the model does the request instead of failing the same way.
+            from jarvis.tools.registry import REPEAT_REFUSAL
+            forget = not (out or "").startswith(REPEAT_REFUSAL)  # the repeat guard is no fault of the routine: keep it
+            if forget:
+                with _lock:
+                    d = _load()
+                    if d.pop(_key(text), None) is not None:
+                        _save(d)
+            why = out.strip().rstrip(".")[:120] if out else ""
+            res = Partial(" ".join(outs)[:300] + f" But this step did not work: {name.replace('_', ' ')}"
+                          + (f" ({why})" if why else "") + ".")
+            res.forgotten = forget
+            return res
         outs.append(out or "Done.")
     with _lock:
         d = _load()

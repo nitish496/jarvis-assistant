@@ -405,7 +405,9 @@ def _make_app() -> web.Application:
             settings.put("conversation", "on" if b.get("value") else "off")
         elif what == "quiet":
             v = str(b.get("value", "")).strip().lower()
-            if v != "off" and not __import__("re").fullmatch(r"\d{1,2}-\d{1,2}", v):
+            m = __import__("re").fullmatch(r"(\d{1,2})-(\d{1,2})", v)
+            # the same rule as autopilot.quiet_window: hours 0-23, and two different ones
+            if v != "off" and not (m and int(m[1]) <= 23 and int(m[2]) <= 23 and int(m[1]) != int(m[2])):
                 return web.json_response({"ok": False, "error": "bad hours"}, status=400)
             settings.put("quiet", v)
         elif what == "accent":
@@ -490,7 +492,7 @@ def _handle(d: dict) -> None:
         from jarvis import prepared
         item = str(d.get("id", ""))
         if d.get("allow"):
-            keep(asyncio.ensure_future(prepared.approve(item)))   # held until it ends: a dropped task could stop mid-send
+            keep(asyncio.ensure_future(_approve_draft(item)))   # held until it ends: a dropped task could stop mid-send
         else:
             prepared.dismiss(item)
         return
@@ -513,8 +515,7 @@ def _handle(d: dict) -> None:
     elif t == "capability":
         hub.set_capability(str(d.get("group")), bool(d.get("on")))
     elif t == "provider":
-        line = hub.set_provider(str(d.get("mode")))
-        hub.say("jarvis", line)
+        keep(asyncio.ensure_future(_switch_provider(str(d.get("mode")))))
     elif t == "ears":
         hub.say("jarvis", hub.set_ears(str(d.get("mode"))))
     elif t == "listening":
@@ -529,6 +530,31 @@ def _handle(d: dict) -> None:
         _tasks_mod().set_done(d.get("id"), bool(d.get("done", True)))
     elif t == "task_delete":
         _tasks_mod().delete_task(d.get("id"))
+
+
+async def _approve_draft(item_id: str) -> None:
+    """The dashboard's Send on a drafted reply: send it and say how it went (approve() itself says nothing)."""
+    from jarvis import prepared
+    hub.say("jarvis", await prepared.approve(item_id))
+
+
+_switch_clicks = 0
+
+
+async def _switch_provider(mode: str) -> None:
+    """The dashboard's Local/Cloud switch. Checking (and maybe starting) Ollama blocks for seconds, so it runs off
+    the event loop and its answer is handed to the switch. His last click wins: a switch still checking Ollama
+    when he clicks again is dropped."""
+    global _switch_clicks
+    _switch_clicks += 1
+    mine, switches = _switch_clicks, getattr(hub, "provider_switches", 0)
+    ready = None
+    if mode == "local" and hub.provider != "local":
+        from .ollama_brain import ollama_ready
+        ready = await asyncio.to_thread(ollama_ready, True)
+        if mine != _switch_clicks or getattr(hub, "provider_switches", 0) != switches:
+            return                       # he clicked again, or switched by voice meanwhile: the later choice wins
+    hub.say("jarvis", hub.set_provider(mode, ready=ready))
 
 
 async def _pick(kind: str) -> None:

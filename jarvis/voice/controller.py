@@ -83,11 +83,7 @@ STOP_SET = {"stop", "wait", "cancel", "quiet", "enough", "be quiet", "shut up", 
             "रुको", "रुकिए", "बस", "चुप", "बंद करो", "रुक जाओ", "रुको रुको"}
 STOP_FILLER = {"please", "now", "it", "jarvis", "talking", "that", "thats", "that's", "is", "up", "ok",
                "okay", "thanks", "thank", "you", "for", "a", "second", "moment", "just"}
-YES = {"yes", "yeah", "yep", "confirm", "do it", "go ahead", "sure", "okay", "ok", "proceed", "allow",
-       "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "పంపు", "అలాగే",
-       "हाँ", "हां", "जी", "ठीक है", "कर दो", "भेज दो", "ज़रूर", "जरूर"}
-NO = {"no", "nope", "don't", "do not", "cancel", "deny", "never mind", "stop", "వద్దు", "కాదు", "లేదు", "ఆపు", "క్యాన్సిల్",
-      "नहीं", "मत करो", "रहने दो", "कैंसल"}
+from jarvis.core import NO_WORDS as NO, YES_WORDS as YES  # noqa: F401 - the shared lists, also under the voice names
 
 
 END_CONVO = re.compile(r"^(?:ok(?:ay)?[ ,.]*)?(?:thanks?(?: you| a lot)?|thank you|that'?s all|that is all|never ?mind|"
@@ -155,14 +151,6 @@ def is_stop(text: str) -> bool:
     real request for the brain and is NOT a stop phrase."""
     w = [x for x in _words(text) if x not in STOP_FILLER or x in STOP_SET]
     return bool(w) and " ".join(w) in STOP_SET
-
-
-def _answer(text: str, words: set) -> bool:
-    w = _words(text)
-    c = " ".join(w)
-    if c in words:
-        return True
-    return len(w) <= 4 and any(c.startswith(x + " ") for x in words)
 
 
 def frames_from_audio(a: np.ndarray, lead_silence: float = 1.0, tail_silence: float = 1.2):
@@ -953,14 +941,27 @@ class VoiceController:
             self._convo_turn = True
             self._convo_turn_t = self._clock
         if hub.has_pending_permission and hub.loop:
-            if _answer(text, YES):
+            from jarvis.core import answer_of
+            said = answer_of(text)
+            if said is True:
                 hub.loop.call_soon_threadsafe(hub.resolve_permission, None, True)
                 self._decide("permission-yes", text)
                 return
-            if _answer(text, NO):
+            if said is False:
                 hub.loop.call_soon_threadsafe(hub.resolve_permission, None, False)
                 self._decide("permission-no", text)
+                from jarvis.core import stops_too
+                if stops_too(text):                     # "stop it": stop what is running too, as typing it does
+                    self.speaker.stop()
+                    hub.interrupt_threadsafe(announce=False)     # (the answer was the reply: no "Stopped")
                 return
+        if is_stop(text) and self._answers_a_job(text):
+            self._convo_turn = False                    # a stop ends the talk, as below
+            self.speaker.stop()                         # "cancel" to a job's question: a no to the job, and a stop
+            self.stats["submitted"] += 1
+            self._decide("job-answer", text)
+            hub.submit_threadsafe(text, "voice")
+            return
         if is_stop(text):
             self._convo_turn = False                    # a stop ends the talk: do not open the mic again for more
             self.speaker.stop()
@@ -970,6 +971,17 @@ class VoiceController:
         self.stats["submitted"] += 1
         self._decide("submit", text)
         hub.submit_threadsafe(text, "hotkey" if via == "ptt" else "voice")
+
+    @staticmethod
+    def _answers_a_job(text: str) -> bool:
+        """ "cancel" or "never mind" right after a background job asked: the brain refuses the job's step with it.
+        ("stop", "stop it" stay a plain stop.)"""
+        from jarvis.core import answer_of, answer_word
+        c = answer_word(text)
+        if answer_of(text) is not False or not c or c.split()[0] in ("stop", "ఆపు"):
+            return False
+        from jarvis import brain
+        return brain._job_just_asked(reply_pending=True)
 
     def _answer_call(self) -> None:
         """He said only "Jarvis". Answer aloud, so he knows he was heard and can go on. A greeting

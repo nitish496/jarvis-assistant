@@ -53,8 +53,22 @@ def is_away() -> bool:
 
 
 def key(row: dict) -> str:
-    raw = f"{row['source']}|{row['who']}|{' / '.join(row.get('texts') or [])}"
+    from jarvis.tools.mail import usable_id
+    raw = _old_raw(row)
+    if row.get("source") == "mail" and not usable_id(row.get("id") or "") and row.get("date"):
+        raw += f"|{row['date']}"          # no Message-ID ("missing value"): the time it came tells two mails apart
+    elif row.get("id"):                   # two mails with the same sender and subject are two messages
+        raw += f"|{row['id']}"
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def _old_raw(row: dict) -> str:
+    return f"{row['source']}|{row['who']}|{' / '.join(row.get('texts') or [])}"
+
+
+def old_key(row: dict) -> str:
+    """The key before mail rows carried their id: drafts and seen lists saved by an older version use it."""
+    return hashlib.sha1(_old_raw(row).encode()).hexdigest()[:16]
 
 
 async def write_draft(row: dict) -> str:
@@ -62,9 +76,17 @@ async def write_draft(row: dict) -> str:
     from jarvis import memory
     from jarvis.ollama_brain import model_name
     import aiohttp
+    texts = list(row.get("texts") or [])
+    if row.get("source") == "mail" and row.get("id"):
+        # A mail is answered from what it says, not from its subject alone (only while Mail is open: never start it)
+        from jarvis.tools import mail
+        if mail.usable_id(row["id"]) and await mail._running("Mail"):
+            body = await mail.message_text(row["id"], 1500)
+            if body:
+                texts.append(body)
     prompt = DRAFT_PROMPT.format(facts="; ".join(memory.facts()[:12]) or "nothing yet", who=row["who"],
                                  source=row["source"], group=", a group chat" if row.get("group") else "",
-                                 text=" / ".join(row.get("texts") or []) or "(media)")
+                                 text=" / ".join(texts) or "(media)")
     try:
         body = {"model": model_name(), "prompt": prompt, "stream": False,
                 "options": {"temperature": 0.3, "num_predict": 160}}
@@ -92,9 +114,9 @@ async def gather() -> list[dict]:
             print(f"[away] {e}")
     try:
         for m in await mail.unread_rows(quiet=True):
-            if m.get("score", 0) >= 2:
-                rows.append({"source": "mail", "who": m["sender"], "texts": [m["subject"]],
-                             "address": m.get("address", ""), "subject": m["subject"]})
+            if m.get("score", 0) >= 2 and m.get("source") == "mailapp":   # send_reply answers only Mail-app mail
+                rows.append({"source": "mail", "who": m["sender"], "texts": [m["subject"]], "id": m.get("id", ""),
+                             "address": m.get("address", ""), "subject": m["subject"], "date": m.get("date", "")})
     except ToolError as e:
         print(f"[away] {e}")
     return rows
@@ -107,6 +129,21 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         return 0
     rows = await gather() if rows is None else rows
     have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
+    if d.get("key_version") != 2 and any(r.get("source") == "mail" and r.get("id") for r in rows):
+        # (only once mail was really read: with Mail closed there is nothing to move yet)
+        # Once, after mail keys gained the message id: the mails handled under the old key are marked handled
+        # under the new one. Later mails with the same sender and subject are new messages and are drafted.
+        # Gathering took seconds: a reply sent or "I'm back" said meanwhile is in the file, not in this copy.
+        d = _load()
+        have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
+        # When two unread mails share the old key, one of them is new and there is no telling which: both get a
+        # held draft (he approves or drops it) rather than a new mail being taken as handled.
+        olds = [old_key(r) for r in rows if r.get("id")]
+        moved = [key(r) for r in rows if r.get("id") and old_key(r) in have and olds.count(old_key(r)) == 1]
+        d["seen"] = (d.get("seen", []) + moved)[-SEEN_CAP:]
+        d["key_version"] = 2
+        _save(d)
+        have |= set(moved)
     new = []
     for row in rows:
         k = key(row)
@@ -213,7 +250,8 @@ async def _send(x: dict, text: str) -> str:
         out = await instagram_send(x["who"], body)
     elif x["source"] == "mail":
         from jarvis.tools.mail import send_reply
-        out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body)
+        out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body,
+                               message_id=x.get("id", ""))   # the very mail it was drafted for
     else:
         raise ToolError("I do not know how to send that one.")
     # Sending takes seconds; the away check may have saved new drafts meanwhile. Mark this one on the file as it

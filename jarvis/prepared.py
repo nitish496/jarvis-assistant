@@ -18,6 +18,8 @@ from jarvis.core import hub
 FILE = config.DATA_DIR / "prepared.json"
 KEEP = 60
 HARD_CAP = 600                        # even drafts still waiting: the file must not grow for ever
+READ_TRIES = 3                        # Mail may not have the new message downloaded yet: try again before giving up
+RETRY_WAIT = 60                       # seconds between tries
 NO_REPLY = re.compile(r"no-?reply|do-?not-?reply|donotreply|notification|newsletter|mailer-daemon|marketing", re.I)
 NOTE = ("\n\nYou are preparing a draft reply for the user to approve. Write only the body of the reply, in plain English, "
         "as the user would write it: short, polite, specific. {signoff} Do not invent facts, dates, "
@@ -106,15 +108,15 @@ async def approve(item_id: str) -> str:
         from jarvis.tools import mail
         _sending.add(item_id)
         try:
-            out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"])
+            out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"],
+                                        message_id=item.get("message_id", ""))   # the very mail it was written for
         except Exception as e:  # noqa: BLE001 - keep it waiting so it can be tried again
             _set(item_id, last_error=str(e)[:160])
             return f"I could not send it, sir: {str(e)[:120]}"
         finally:
             _sending.discard(item_id)
         _set(item_id, state="sent", sent_at=time.time())
-        hub.say("jarvis", f"Sent, sir. {out}")
-        return out
+        return out                     # the caller says it (the brain replies, the dashboard shows it)
     _set(item_id, state="read")
     return "Marked as read."
 
@@ -124,19 +126,35 @@ def dismiss(item_id: str) -> bool:
 
 
 async def _draft_mail_reply(row: dict) -> None:
-    from jarvis import agents
+    from jarvis import agents, jobs
+    from jarvis.tools import mail
+    text = ""
+    # (no Message-ID: nothing to look it up by, so no point waiting for Mail to download it)
+    for attempt in range(READ_TRIES if mail.usable_id(row.get("id", "")) else 1):
+        if attempt:
+            await asyncio.sleep(RETRY_WAIT)
+        if jobs.is_stopped() or not await mail._running("Mail"):
+            return                      # (asking Mail for the text would start it again after he quit it)
+        text = await mail.message_text(row.get("id", ""))
+        if text:
+            break
+    if not text:            # the writer has no tools: without the message itself a draft would be guesswork
+        hub.activity(f"No draft reply to {row.get('sender', 'a mail')}: I could not read the message in Mail.",
+                     "warn")
+        return
     goal = (f"Write the reply to this email.\nFrom: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\n"
-            f"Received: {row.get('date', '')}")
+            f"Received: {row.get('date', '')}\n\n{text}")
     try:
         body = await agents.run_on_any(note(), goal, 120, talk_only=True)
     except Exception as e:  # noqa: BLE001 - every server failed: nothing is queued, nothing is sent
         print(f"[prepared] draft failed: {e!r}")
         return
     body = (body or "").strip()
-    if not body:
+    if not body or jobs.is_stopped():             # "stop everything" came while it was being written
         return
     item = add("mail_reply", f"Reply to {row.get('sender', 'them')}: {row.get('subject', '')}", body,
-               sender=row.get("sender", ""), subject=row.get("subject", ""), address=row.get("address", ""))
+               sender=row.get("sender", ""), subject=row.get("subject", ""), address=row.get("address", ""),
+               message_id=row.get("id", ""))
     line = f"Sir, I have a draft reply to {row.get('sender', 'someone')} ready for your approval."
     hub.activity(line, "ask")
     hub.say("jarvis", line)
@@ -145,7 +163,12 @@ async def _draft_mail_reply(row: dict) -> None:
 
 def prepare_for(rows: list[dict]) -> None:
     """Start drafting replies for the mail that needs one. Never sends anything."""
-    wanted = [r for r in rows if needs_reply(r)][:2]
+    # Only mail in the Mail app can be answered (send_reply finds it there); the university feed and the extra
+    # IMAP accounts are not in Mail, so a draft for them could never be sent.
+    from jarvis import jobs
+    if jobs.is_stopped():                         # "stop everything": no new model calls
+        return
+    wanted = [r for r in rows if r.get("source") == "mailapp" and needs_reply(r)][:2]
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:

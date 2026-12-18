@@ -40,7 +40,8 @@ async def _one(n: int, job: str) -> str:
     hub.activity(f"Sub-agent {n} started: {job[:70]}", "info")
     try:
         await asyncio.wait_for(b._chat(job), AGENT_SECONDS)
-        out = " ".join(p.strip() for p in b._parts if p.strip()) or "(no report)"
+        said = " ".join(p.strip() for p in b._parts if p.strip())
+        out = f"(failed: {said[:120]})" if getattr(b, "failed", False) else (said or "(no report)")
     except asyncio.TimeoutError:
         out = "(ran out of time) " + " ".join(p.strip() for p in b._parts if p.strip())
     except asyncio.CancelledError:

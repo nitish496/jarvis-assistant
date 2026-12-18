@@ -27,7 +27,7 @@ def test_only_people_get_a_reply_draft():
 def test_a_draft_waits_until_approved_and_then_sends(monkeypatch):
     sent = []
 
-    async def fake_send(sender="", subject="", body=""):
+    async def fake_send(sender="", subject="", body="", message_id=""):
         sent.append((sender, subject, body))
         return "Reply sent."
     monkeypatch.setattr(mail, "send_reply", fake_send)
@@ -67,10 +67,18 @@ def test_draft_is_written_by_a_silent_writer_with_no_tools(monkeypatch):
             self._parts = ["Dear Dean,", "Thank you for the notice. Alex"]
     w = Writer()
     monkeypatch.setattr(hub, "spawn_agent", lambda note: w)
-    row = {"sender": "Dean", "subject": "Fee due", "address": "dean@example.edu", "date": "today"}
+    from jarvis.tools import mail
+
+    async def text(mid, limit=2500):
+        return "Please pay the fee by Friday." if mid == "<m1@example.edu>" else ""
+    monkeypatch.setattr(mail, "message_text", text)
+    monkeypatch.setattr(mail, "_running", _mail_open)          # (pass 15: Mail must be open)
+    row = {"id": "<m1@example.edu>", "sender": "Dean", "subject": "Fee due", "address": "dean@example.edu",
+           "date": "today"}
     asyncio.run(prepared._draft_mail_reply(row))
     item = prepared.open_items()[0]
     assert w._talk_only is True and "Fee due" in seen["goal"]
+    assert "Please pay the fee by Friday." in seen["goal"]          # the writer sees the mail itself
     assert item["body"].startswith("Dear Dean,") and item["sender"] == "Dean" and item["state"] == "awaiting"
 
 
@@ -88,7 +96,7 @@ async def _prepare(rows):
 def test_voice_sends_or_dismisses_the_latest_draft(monkeypatch):
     sent = []
 
-    async def fake_send(sender="", subject="", body=""):
+    async def fake_send(sender="", subject="", body="", message_id=""):
         sent.append(body)
         return "Reply sent."
     monkeypatch.setattr(mail, "send_reply", fake_send)
@@ -118,7 +126,7 @@ def test_approving_twice_at_once_sends_the_reply_once(monkeypatch):
     """Approve on the dashboard and 'send it' by voice while the Mail app is still sending: one mail, not two."""
     sent = []
 
-    async def slow_send(sender="", subject="", body=""):
+    async def slow_send(sender="", subject="", body="", message_id=""):
         sent.append(body)
         await asyncio.sleep(0.05)
         return "Reply sent."
@@ -139,3 +147,7 @@ def test_old_drafts_still_waiting_are_never_dropped():
         prepared.dismiss(x["id"])
     assert any(x["id"] == first["id"] for x in prepared.open_items())
     assert len(prepared._load()) == prepared.KEEP
+
+
+async def _mail_open(app):
+    return True

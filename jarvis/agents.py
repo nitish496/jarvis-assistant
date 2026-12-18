@@ -12,6 +12,7 @@ import time
 from jarvis import jobs
 from jarvis.core import hub
 
+ASK_LINE = "Sir, one of my jobs needs your OK before it goes on."
 APPROVAL_SECONDS = 900          # a waiting approval is refused after this long
 _tasks: dict[str, asyncio.Task] = {}
 NOTE = ("\n\nYou are a background agent working on one job for the user. Work on it with tools, step by step, "
@@ -27,20 +28,41 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
     if hub.spawn_agent is None:
         raise RuntimeError("Background agents are not available right now.")
     last: Exception | None = None
-    for name in [None] + [n for n in config.cloud_chain() if n != "local"]:
+    others = [] if hub.provider == "local" else [n for n in config.cloud_chain() if n != "local"]
+    tried: set = set()
+    for name in [None] + others:                   # on the local model nothing may go to a cloud server
+        if name in tried:
+            continue                               # the server in use is usually first in the chain as well
+        b = None
         try:
             b = hub.spawn_agent(NOTE + note) if name is None else hub.spawn_agent(NOTE + note, name)
+            tried.add(getattr(b, "server", None) or name)
             b._talk_only = talk_only
             if on_brain:
                 on_brain(b)
-            await asyncio.wait_for(b._chat(goal), seconds)
+            await (asyncio.wait_for(b._chat(goal), seconds) if seconds else b._chat(goal))
+            if getattr(b, "failed", False):        # refused or cut off: its apology is not a report
+                raise RuntimeError(" ".join(p.strip() for p in b._parts if p.strip()) or "the request failed")
             return " ".join(p.strip() for p in b._parts if p.strip())
         except (asyncio.CancelledError, asyncio.TimeoutError):
             raise                                  # out of time or stopped: not a server problem
         except Exception as e:  # noqa: BLE001
             last = e
+            if b is not None and any(step not in READ_ONLY for step, _inp, _ok in getattr(b, "_turn_steps", [])):
+                # Steps already ran (notes made, tasks added): starting the goal again elsewhere would repeat them.
+                # Even a step reported as failed may have acted (a send that timed out after Mail sent it); only
+                # steps that just read leave the next server free to start afresh.
+                raise RuntimeError(f"stopped partway: {str(e)[:160]}") from e
             hub.activity(f"{name or 'server'} could not do the job ({type(e).__name__}); trying the next one", "warn")
     raise RuntimeError(f"no server could do the job: {str(last)[:160]}")
+
+
+# Tools that only look: running them again on the next server repeats nothing he would notice.
+READ_ONLY = {"search_web", "read_webpage", "read_text_file", "list_folder", "find_files", "view_file", "check_mail",
+             "read_mail", "mail_attention", "recall", "list_facts", "list_tasks", "list_reminders", "calendar_events",
+             "search_notes", "find_contact", "get_time", "weather", "news", "system_stats", "search_content",
+             "current_page", "browser_page", "now_playing", "list_running_apps", "whatsapp_unread", "instagram_unread",
+             "search_chats", "list_standing_jobs", "list_drafts", "claude_task_status", "usage_report", "phone_status"}
 
 
 async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bool:
@@ -48,19 +70,22 @@ async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bo
     aid = jobs.request_approval(job_id, tool, args, summary)
     hub.activity(f"A job needs your OK: {summary}", "ask")
     hub.emit("job_approval", job=job_id, approval=aid, tool=tool, summary=summary)
-    hub.say("jarvis", "Sir, one of my jobs needs your OK before it goes on.")
-    hub.emit("announce", text="Sir, one of my jobs needs your OK before it goes on.")
+    hub.say("jarvis", ASK_LINE)
+    hub.emit("announce", text=ASK_LINE)
     deadline = time.time() + APPROVAL_SECONDS
-    while time.time() < deadline:
-        j = jobs.get_job(job_id)
-        if j is None or j["status"] in jobs.FINISHED:
-            return False                                 # stopped while waiting
-        a = next((x for x in j["approvals"] if x["id"] == aid), None)
-        if a and a["state"] != "pending":
-            return a["state"] == "allowed"
-        await asyncio.sleep(0.5)
-    jobs.answer_approval(job_id, aid, False)
-    return False
+    try:
+        while time.time() < deadline:
+            j = jobs.get_job(job_id)
+            if j is None or j["status"] in jobs.FINISHED:
+                return False                                 # stopped while waiting
+            a = next((x for x in j["approvals"] if x["id"] == aid), None)
+            if a and a["state"] != "pending":
+                return a["state"] == "allowed"
+            await asyncio.sleep(0.5)
+        jobs.answer_approval(job_id, aid, False)
+        return False
+    finally:
+        jobs.settle_wait(job_id, aid)                        # waiting for him is not the job's working time
 
 
 async def _watch(job_id: str, holder: dict) -> None:
@@ -81,7 +106,8 @@ async def _run(job_id: str, goal: str) -> None:
     holder: dict = {}
     watcher = asyncio.ensure_future(_watch(job_id, holder))
     try:
-        report = await run_on_any("", goal, max_s + 30, on_brain=lambda b: holder.__setitem__("b", b))
+        report = await _within_budget(job_id, max_s + 30,
+                                      run_on_any("", goal, None, on_brain=lambda b: holder.__setitem__("b", b)))
         j = jobs.get_job(job_id)
         if j and j["status"] == jobs.RUNNING:
             jobs.finish(job_id, jobs.DONE, "Report: " + (report or "(no report)")[:1500])
@@ -104,6 +130,30 @@ async def _run(job_id: str, goal: str) -> None:
         _tasks.pop(job_id, None)
 
 
+async def _within_budget(job_id: str, limit: float, work) -> str:
+    """Run the job's work, cancelling it once it has worked longer than limit seconds. Time spent waiting for an
+    approval is not counted (a plain timeout would cut off a job whose question he answers after ten minutes)."""
+    task = asyncio.ensure_future(work)
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=1.0)
+            j = jobs.get_job(job_id)
+            if not task.done() and j is not None and jobs.active_seconds(j) > limit:
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001 - (cleanup may fail while it is cut off)
+                    me = asyncio.current_task()
+                    if me is not None and me.cancelling():
+                        raise                      # he stopped it meanwhile: a stop, not "ran out of time"
+                    raise asyncio.TimeoutError()
+                return task.result()               # it finished before the cancel could stop it: keep its report
+        return task.result()
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
+
+
 def _announce(text: str) -> None:
     hub.say("jarvis", text)
     hub.emit("announce", text=text)
@@ -117,6 +167,43 @@ def start(goal: str, max_steps: int = jobs.DEFAULT_MAX_STEPS, max_seconds: int =
     task = asyncio.get_running_loop().create_task(_run(job["id"], goal))
     _tasks[job["id"]] = task
     return job
+
+
+def stop_all() -> int:
+    """The kill switch: mark every job stopped and cancel the sub-agents still running, so none keeps calling the
+    model. Returns how many jobs were ended."""
+    count = jobs.stop_all()
+    from jarvis import prepared                       # the mail-reply writers are sub-agents too
+    for task in list(_tasks.values()) + list(prepared._tasks):
+        if not task.done():
+            task.cancel()
+    _tasks.clear()
+    return count
+
+
+STOPPED_LINE = ("Background jobs are stopped too, sir, and stay stopped until you say 'resume everything', "
+                "choose Resume Background Work in the menu, or Jarvis restarts.")
+
+
+def stop_all_and_say() -> int:
+    """The menu bar's Stop All: the kill switch stays on afterwards (standing jobs and mail drafts are skipped),
+    so say so and how to turn it off."""
+    count = stop_all()
+    hub.activity(STOPPED_LINE, "warn")
+    hub.say("jarvis", STOPPED_LINE)
+    hub.emit("announce", text=STOPPED_LINE)      # said aloud: the menu may be used with the dashboard closed
+    return count
+
+
+RESUMED_LINE = "Background work can run again, sir."
+
+
+def resume_all_and_say() -> None:
+    """The menu bar's Resume Background Work: said aloud, as Stop All is (the dashboard may be closed)."""
+    jobs.resume_all()
+    hub.activity(RESUMED_LINE, "info")
+    hub.say("jarvis", RESUMED_LINE)
+    hub.emit("announce", text=RESUMED_LINE)
 
 
 def stop(job_id: str) -> bool:

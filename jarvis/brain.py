@@ -190,12 +190,8 @@ def _spoken(s: str) -> str:
 
 
 # ---------------------------------------------------------------- local intent matching
-_YES = {"yes", "yeah", "yep", "yup", "confirm", "do it", "go ahead", "okay", "ok", "sure", "allow",
-        "yes please", "approved", "approve", "confirmed",
-        "అవును", "సరే", "ఓకే", "చేయి", "చెయ్యి", "తప్పకుండా", "హాన్", "हाँ", "हां", "ठीक है", "कर दो", "जी हाँ"}
-_NO = {"no", "nope", "don't", "dont", "do not", "don't do it", "deny", "denied", "cancel", "no thanks",
-       "no don't", "never mind", "nevermind",
-       "కాదు", "వద్దు", "లేదు", "వద్దు వద్దు", "नहीं", "मत करो", "रहने दो"}
+from jarvis.core import NO_WORDS as _ALL_NO, YES_WORDS as _YES   # one list, shared with hub.submit
+_NO = _ALL_NO - {"stop", "ఆపు"}      # here a bare "stop" is a stop (_STOP), not an answer
 _STOP = {"stop", "wait", "cancel", "never mind", "nevermind", "stop it", "stop talking", "be quiet",
          "quiet", "enough", "hold on", "stop stop",
          "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "చాలు", "ఊరుకో", "रुको", "बस", "बंद करो", "चुप"}
@@ -359,7 +355,8 @@ _VIDEO = re.compile(r"^(?:(?:hey|ok|okay)[ ,]+)?(?:jarvis[ ,.!]+)?(?:(?:please|c
 
 
 MORNING_NOTE = "Good morning. (You gave me my morning briefing: news, mail, messages, calendar, meetings, the day.)"
-_ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*(?:(?:called|named|titled)\s+)?(.+)$", re.I)
+_ADD_TASK = re.compile(r"^(?:please )?(?:add|create|new|make) (?:a |another )?(?:new )?task\s*[:,\-]?\s*"
+                       r"(?:(?:called|named|titled|to|for)\s+)?(.+)$", re.I)
 
 
 # Models that reject output_config.effort (Haiku 4.5, Sonnet 4.5 and older): the setting is left out for them.
@@ -383,6 +380,78 @@ def effort_for(model: str, effort: str) -> str:
     if _model_id(model).startswith("claude-opus-4-5") and effort in ("xhigh", "max"):
         return "high"
     return effort
+
+
+_TOOL_BLOCKS = ("tool_use", "tool_result", "server_tool_use", "web_search_tool_result")
+
+
+_NO_TOOL = {"name": "no_tool", "description": "Not available.", "input_schema": {"type": "object", "properties": {}}}
+
+
+def _has_tool_blocks(history: list) -> bool:
+    for m in history:
+        content = m.get("content") if isinstance(m, dict) else getattr(m, "content", None)
+        if isinstance(content, list):
+            for b in content:
+                kind = b.get("type") if isinstance(b, dict) else getattr(b, "type", None)
+                if kind in _TOOL_BLOCKS:
+                    return True
+    return False
+
+
+_VOICE_ANSWERED: dict = {}            # job approvals he answered by speaking (not on the dashboard), oldest first
+
+
+def _remember_voice_answer(aid: str) -> None:
+    _VOICE_ANSWERED[aid] = True
+    while len(_VOICE_ANSWERED) > 500:            # only recent questions matter: keep the set small
+        _VOICE_ANSWERED.pop(next(iter(_VOICE_ANSWERED)))
+_JOB_ALLOWED = "Allowed, sir."
+_JOB_REFUSED = "Refused, sir. The job will go around that step."
+
+
+def _job_just_asked(reply_pending: bool = False) -> bool:
+    """A bare yes/no is a job's approval only when the job's question is the last one asked: since Jarvis asked it,
+    he has not said anything and Jarvis has said nothing else. Anything else Jarvis said since (a reminder, new
+    mail, a finished job, the briefing) may be what his "ok" answers, and a job's risky step must never be allowed
+    by mistake: the job keeps waiting (the dashboard can still answer it).
+    reply_pending: his reply is not in the transcript yet (the voice part asks before it hands the reply on)."""
+    from jarvis import agents
+    from jarvis.core import answer_of
+    events = list(hub.transcript)
+    last_user = next((i for i in range(len(events) - 1, -1, -1) if events[i].get("role") == "user"), None)
+    if not reply_pending and last_user is not None and answer_of(str(events[last_user].get("text", ""))) is not None:
+        # His own "yes", added by hub.submit just before this runs. If Jarvis said anything after it (a job's
+        # question that came in while the last turn was ending), the yes was meant for what came before.
+        if last_user != len(events) - 1:
+            return False
+        events.pop()
+    skip_answer = False
+    answered = 0                                     # questions answered since: each used up one question asked
+    for ev in reversed(events):
+        text = str(ev.get("text", ""))
+        if ev.get("role") == "jarvis" and text in (_JOB_ALLOWED, _JOB_REFUSED):
+            skip_answer = True                       # an earlier job question, already answered: look past it
+            continue
+        if skip_answer and ev.get("role") == "user" and answer_of(text) is not None:
+            skip_answer = False
+            answered += 1
+            continue
+        skip_answer = False
+        if ev.get("role") == "jarvis" and text == agents.ASK_LINE:
+            if answered:
+                answered -= 1                        # the question that answer was for
+                continue
+            return True
+        return False                                 # he spoke, or Jarvis said something else since
+    return False
+
+
+def _is_mute(text: str) -> bool:
+    """"mute the sound" mutes the Mac (instant.route), it does not stop the music."""
+    from jarvis import instant
+    r = instant.route(text)
+    return r is not None and r.tool == "set_mute"
 
 
 def _norm(text: str) -> str:
@@ -454,7 +523,12 @@ class Brain:
         return (model or config.MODEL).startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
 
     def _tool_list(self) -> list[dict]:
-        tools = [dict(t) for t in self._params()]
+        if self._chat_only or self._talk_only:       # a turn meant to call nothing gets no web search either
+            return []
+        return self._all_tools(self._params())
+
+    def _all_tools(self, params: list[dict]) -> list[dict]:
+        tools = [dict(t) for t in params]
         if hub.capabilities.get("Web", True):
             tools.append(dict(WEB_SEARCH))
         if tools:
@@ -498,6 +572,12 @@ class Brain:
         tools = self._tool_list()
         if tools:
             kw["tools"] = tools
+        elif _has_tool_blocks(self.history):
+            # The API refuses a history holding tool calls unless tools are defined: define them as usual (which also
+            # keeps the prompt cache) and forbid their use this turn. With every tool turned off, a stand-in.
+            tools = self._all_tools([t for t in registry.tool_params() if t["name"] not in self.skip_tools]) \
+                if (self._chat_only or self._talk_only) else []
+            kw["tools"], kw["tool_choice"] = tools or [dict(_NO_TOOL)], {"type": "none"}
         return kw
 
     # ---------------------------------------------------------------- output helpers
@@ -551,7 +631,7 @@ class Brain:
             if await self._fast_path(text):
                 return
             await self._chat(text)
-            if self._turn_steps and self._parts:            # answered with safe steps: remember them for next time
+            if self._turn_steps and self._parts and not self.failed:   # answered with safe steps: remember them for next time
                 from jarvis import learned
                 if learned.learn(text, self._turn_steps):
                     hub.activity("Learned this as a routine", "info")
@@ -589,7 +669,7 @@ class Brain:
         if hub.has_pending_permission and n in _YES | _NO:
             hub.resolve_permission(None, n in _YES)
             return True
-        if re.fullmatch(r"(send|approve|yes send|send it|go ahead and send) (the |that |my )?(draft|reply|it)( now)?", n):
+        if re.fullmatch(r"(send|approve|yes send|go ahead and send) (the |that |my )?(draft|reply)( now)?", n):
             from jarvis import prepared
             item = prepared.latest_open()
             if item is None:
@@ -605,17 +685,38 @@ class Brain:
             else:
                 await self._reply_short("I have no draft waiting, sir.")
             return True
-        if n in _YES | _NO:
+        from jarvis.core import answer_of
+        said = answer_of(text)                         # "yes", "yes, go ahead please", "no thanks"
+        # "stop", "stop it": a stop, not an answer. "cancel", "never mind": a no to the job, and a stop as well.
+        stopping = n.split(" ", 1)[0] in ("stop", "ఆపు") or (n in _STOP and said is None)
+        if said is not None and not stopping and _job_just_asked():
             from jarvis import jobs
-            waiting = [j for j in jobs.list_jobs(jobs.WAITING) if any(a["state"] == "pending" for a in j["approvals"])]
-            if waiting:
-                j = waiting[-1]
-                a = next(x for x in j["approvals"] if x["state"] == "pending")
-                jobs.answer_approval(j["id"], a["id"], n in _YES)
-                await self._reply_short("Allowed, sir." if n in _YES else "Refused, sir. The job will go around that step.")
+            asked = [(a.get("asked_at", 0), j["id"], a["id"], a["state"]) for j in jobs.list_jobs()
+                     for a in j.get("approvals", [])]
+            pending = [x for x in asked if x[3] == "pending"
+                       and (jobs.get_job(x[1]) or {}).get("status") == jobs.WAITING]
+            chosen = max(pending) if pending else None  # the question asked last: the one he just heard
+            # A newer question answered elsewhere (the dashboard) was the one he heard last: his yes is not
+            # for an older one. Answered by voice, it is (two questions, two yeses).
+            # So was a newer question whose job was stopped meanwhile (its question was never answered).
+            if chosen and any(x[0] > chosen[0] and x not in pending and x[2] not in _VOICE_ANSWERED
+                              for x in asked):
+                chosen = None
+            if chosen:
+                _, jid, aid, _ = chosen
+                _remember_voice_answer(aid)
+                jobs.answer_approval(jid, aid, said)
+                if n in _STOP:
+                    hub.say("jarvis", _JOB_REFUSED)   # (so a second job's question can still be answered after it)
+                    hub.interrupt()            # cancels this very task, so return without awaiting anything
+                    hub.emit("announce", text=_JOB_REFUSED)   # (spoken after the stop, so he hears it was refused)
+                    return True
+                await self._reply_short(_JOB_ALLOWED if said else _JOB_REFUSED)
                 return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
                         r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
+        if mjob and re.match(r"^(?:please )?create (?:a |an |one )?task\b", text.strip(), re.I):
+            mjob = None                                  # "create a task called buy milk" is a to-do (_ADD_TASK below)
         if mjob:
             from jarvis import agents
             try:
@@ -633,9 +734,10 @@ class Brain:
                 await self._reply_short(f"{len(live)} job{'s' if len(live) != 1 else ''} running: " + "; ".join(j['goal'][:60] for j in live[:4]) + ".")
             return True
         if re.fullmatch(r"(stop|halt|kill) (everything|all( jobs| tasks| agents)?)( now)?|emergency stop", n):
-            from jarvis import jobs
-            count = jobs.stop_all()
-            await self._reply_short(f"Everything is stopped, sir. I ended {count} job{'s' if count != 1 else ''}.")
+            from jarvis import agents
+            count = agents.stop_all()
+            await self._reply_short(f"Everything is stopped, sir. I ended {count} job{'s' if count != 1 else ''}. "
+                                    "Background work stays off until you say 'resume everything' or Jarvis restarts.")
             return True
         if re.fullmatch(r"resume (everything|all)|start (everything|all) again", n):
             from jarvis import jobs
@@ -644,7 +746,8 @@ class Brain:
             return True
         if re.search(r"\b(song|songs|music|video|audio|sound|playing|track)\b", n) and \
                 re.search(r"\b(stop|pause|quiet|silence|mute|turn off|shut up)\b", n) and \
-                not re.search(r"\b(play|plays|put on|queue|listen|start)\b", n):
+                not re.search(r"\b(play|plays|put on|queue|listen|start)\b", n) and \
+                not _is_mute(text):
             # "stop the song" is about the sound, not about Jarvis's voice: check what is playing and stop it.
             await self._reply_short(await self._stop_playing())
             return True
@@ -655,10 +758,16 @@ class Brain:
         if want:
             if want == "local" and hub.provider != "local":
                 from .ollama_brain import ollama_ready       # may start Ollama and wait: not on the event loop
+                switches = hub.provider_switches
                 ok, why = await asyncio.to_thread(ollama_ready, True)
+                if hub.provider_switches != switches:            # switched another way meanwhile: the later choice wins
+                    await self._reply_short(f"You switched meanwhile, sir: I'm staying on the {hub.provider} model.")
+                    return True
                 if not ok:
                     await self._reply_short(why)
                     return True
+                await self._reply_short(hub.set_provider(want, ready=(ok, why)))
+                return True
             await self._reply_short(hub.set_provider(want))
             return True
         ears = "multi" if _EARS_MULTI.match(n) else "en" if _EARS_EN.match(n) else None
@@ -708,7 +817,11 @@ class Brain:
             return True
         taught = await learned.replay(text)                # a request that worked before: run it, no model
         if taught is not None:
-            hub.activity("Done from a routine I learned", "info")
+            if isinstance(taught, learned.Partial):
+                hub.activity("A routine I learned failed partway; I forgot it" if taught.forgotten else
+                             "A routine I learned stopped partway (a step was just done already); I kept it", "warn")
+            else:
+                hub.activity("Done from a routine I learned", "info")
             await self._reply_short(taught)
             return True
         from jarvis import instant
@@ -738,7 +851,42 @@ class Brain:
             return True
         m = _ADD_TASK.match(text.strip())
         if m:
-            title, due = tasks.split_due(m.group(1).strip().rstrip("."))
+            raw = m.group(1).strip().rstrip(".")
+            # "add a task to my list: buy milk": the list is not part of the title. Without the punctuation only
+            # "to/on/in my list" says so; "add a task called the list of books to buy" keeps its title.
+            lst = r"^(?:(?:to|on|in) )?(?:my|the) (?:to-?do |task )?list\b"
+            if re.match(lst + r"\s*[:,\-]", raw, re.I) or (
+                    re.search(r"\btask\s+(?:to|on|in)\s+(?:my|the) (?:to-?do |task )?list\b(?!\s+of\b)", text, re.I)):
+                raw = re.sub(lst + r"\s*[:,\-]?\s*", "", raw, flags=re.I)
+                raw = re.sub(r"^to\s+(?=\w)", "", raw, flags=re.I)            # "... to my list to buy milk"
+                if not raw.strip(" .,:-"):
+                    await self._reply_short("What should the task say, sir?")   # "add a task to my list": no task
+                    return True
+            else:
+                # The "to" or "for" the pattern took off may belong to the title: "a task for John: review PR",
+                # "a task to the project board". It goes only before a verb ("to buy milk") or a date ("for tomorrow:").
+                conn = re.search(r"\b(to|for)\s+$", text.strip()[:m.start(1)], re.I)
+                named = re.search(r"\b(?:called|named|titled)\s+$", text.strip()[:m.start(1)], re.I)
+                if not named and raw.lower() not in tasks._SHORT_DAYS and tasks.parse_due(raw):
+                    # "add a task for tomorrow": a date, but no task ("add a task SAT" is a word, as split_due reads it)
+                    # ("add a task called Friday" is named so on purpose)
+                    await self._reply_short("What should the task say, sir?")
+                    return True
+                lead = re.match(r"^(.{1,30}?)\s+to\s+(\S.*)$", raw, re.I)
+                if conn and conn.group(1).lower() == "for" and lead and ":" not in lead.group(1) \
+                        and tasks.parse_due(lead.group(1)):
+                    raw = f"{lead.group(1)}: {lead.group(2)}"   # "for tomorrow to call mom": as "for tomorrow: call mom"
+                head = re.match(r"^([^:]{1,30}):", raw)
+                if conn and conn.group(1).lower() == "for" and not (head and tasks.parse_due(head.group(1))):
+                    raw = "for " + raw
+                elif conn and conn.group(1).lower() == "to" and \
+                        re.match(r"(?:the|a|an|this|that|my|his|her|our|their|your)\b", raw, re.I):
+                    raw = "to " + raw
+            head = re.match(r"^([^:]{1,30}):\s*(.+)$", raw)       # "create a task for tomorrow: call mom"
+            if head and tasks.parse_due(head.group(1)):
+                title, due = head.group(2).strip(), tasks.parse_due(head.group(1))
+            else:
+                title, due = tasks.split_due(raw)
             ok, out = await registry.execute("add_task", {"title": title, **({"due": due} if due else {})})
             await self._reply_short("Added." if ok else out)
             return True
@@ -1090,6 +1238,7 @@ class BrainHost:
     def spawn(self, note: str, name: str | None = None) -> "Brain":
         """A silent sub-agent on the server in use now (or on the named server). It uses the stronger model where there is one."""
         b = make_brain(name or self.active)
+        b.server = name or self.active             # so a failover does not try the same server again
         b.quiet, b.role_note, b.skip_tools = True, note, ("delegate", "make_plan", "daily_briefing", "set_timer")
         b.smart = True
         return b
@@ -1177,6 +1326,8 @@ class BrainHost:
         full = conversation.load()
         full = (full + [(text, reply)])[-conversation.KEEP:]
         conversation.save(full)
+        if self.mode == "local":                 # "nothing leaves this Mac": no fact extraction by a cloud model
+            return
         try:
             keep(asyncio.get_running_loop().create_task(learn.learn(text, reply)))
         except RuntimeError:
@@ -1189,6 +1340,8 @@ class BrainHost:
         from jarvis import settings
         mode = "local" if mode == "local" else "cloud"
         if mode == self.mode:
+            if persist:
+                settings.put("brain", mode)       # his own choice, though netwatch got there first: keep it
             return self.mode, self.label(), f"Already on the {mode} model."
         if mode == "local":
             from .ollama_brain import ollama_ready
@@ -1196,6 +1349,8 @@ class BrainHost:
             if not ok:
                 return self.mode, self.label(), why
         self.mode = mode
+        if persist:                               # his own choice: a slower switch still checking yields to it
+            hub.provider_switches += 1            # (netwatch's temporary switch does not: his request still goes)
         self.active = self._chain()[0]
         self.brain = self._get(self.active)
         if persist:

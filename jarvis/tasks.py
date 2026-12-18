@@ -15,6 +15,9 @@ from jarvis.core import hub
 _lock = threading.RLock()
 _DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_MONTH_WORDS = {"january": "jan", "february": "feb", "march": "mar", "april": "apr", "june": "jun", "july": "jul",
+                "august": "aug", "september": "sep", "sept": "sep", "october": "oct", "november": "nov",
+                "december": "dec", **{m: m for m in _MONTHS}}   # real month names only: "5 novels" is not 5 Nov
 
 
 # ---------------------------------------------------------------- storage
@@ -113,7 +116,11 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
         return None
     today = today or date.today()
     s = text.strip().lower()
-    s = re.sub(r"^(by|due|on|before|until)\s+", "", s)
+    # "by friday" / "this friday" said on a Friday: today. A bare "friday" then means next week, as reminders read it.
+    same_day = bool(re.match(r"(?:by|due|until|this)\s", s))       # ("before friday" is earlier than Friday)
+    s = re.sub(r"^(by|due|on|before|until|for)\s+", "", s)
+    same_day = same_day or bool(re.match(r"this\s", s))
+    nxt = bool(re.match(r"next\s", s))
     s = re.sub(r"^(this|next|coming)\s+(?=(mon|tue|wed|thu|fri|sat|sun))", "", s)
     m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
     if m:
@@ -132,26 +139,28 @@ def parse_due(text: Optional[str], today: Optional[date] = None) -> Optional[str
         return (today + timedelta(days=int(m[1]))).isoformat()
     for i, d in enumerate(_DAYS):
         if s == d or s == d[:3]:
-            delta = (i - today.weekday()) % 7 or 7
+            delta = (i - today.weekday()) % 7 or (0 if same_day and not nxt else 7)
             return (today + timedelta(days=delta)).isoformat()
-    m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*", s) or \
-        re.fullmatch(r"([a-z]{3})[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?", s)
+    m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})", s) or \
+        re.fullmatch(r"([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?", s)
     if m:
         a, b = m[1], m[2]
-        day, mon = (int(a), b) if a.isdigit() else (int(b), a)
+        day, word = (int(a), b) if a.isdigit() else (int(b), a)
+        mon = _MONTH_WORDS.get(word, "")
         if mon in _MONTHS:
-            try:
-                d = date(today.year, _MONTHS.index(mon) + 1, day)
-                if d < today:
-                    d = date(today.year + 1, d.month, d.day)
-                return d.isoformat()
-            except ValueError:
-                return None
+            for year in range(today.year, today.year + 5):      # the next time that day comes (29 Feb: a leap year)
+                try:
+                    d = date(year, _MONTHS.index(mon) + 1, day)
+                except ValueError:
+                    continue
+                if d >= today:
+                    return d.isoformat()
+            return None
     return None
 
 
 _TRAIL = re.compile(
-    r"\s*[,]?\s*\b(?:(by|due|on|before)\s+)?"
+    r"\s*[,]?\s*\b(?:(by|due|on|before|for)\s+)?"
     r"(today|tonight|tomorrow|next week|in \d+ days?|(?:this |next )?(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?"
     r"|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?)\s*$", re.I)
 
@@ -166,10 +175,14 @@ def split_due(title: str) -> tuple[str, Optional[str]]:
         # only strip when a real date resulted, and the phrase used a marker or is a plain date word. A bare short
         # day name is a word, not a date: "study for the SAT", "read about the sun", "call Mon" keep their title.
         phrase = m.group(2)
-        if not m.group(1) and phrase.lower() in _SHORT_DAYS:
-            return title.strip(), None
-        iso = parse_due(phrase.lower().replace("tues", "tue").replace("thurs", "thu"))
-        if iso and title[:m.start()].strip():
+        if (not m.group(1) or m.group(1).lower() == "for") and phrase.lower() in _SHORT_DAYS:
+            return title.strip(), None              # ("study for sat": the SAT, not Saturday)
+        day = re.sub(r"\b(tue)s\b|\b(thu)rs?\b", lambda d: d.group(1) or d.group(2), phrase.lower())
+        iso = parse_due(f"{m.group(1).lower()} {day}" if m.group(1) else day)   # "by friday" on a Friday: today
+        before = title[:m.start()].strip(" ,")
+        if m.group(1) and m.group(1).lower() == "for" and len(before.split()) < 2:
+            return title.strip(), None              # "Thanks for today", "Pray for sunday": the title says it
+        if iso and before:
             return title[:m.start()].strip(" ,"), iso
     return title.strip(), None
 

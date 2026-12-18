@@ -113,6 +113,27 @@ end tell'''
     raise ToolError(f"No recent mail matches {search}, in the Mail app or the university inbox.")
 
 
+def usable_id(message_id: str) -> bool:
+    """A Message-ID Mail can find a message by. A mail without the header shows it as "missing value"."""
+    mid = (message_id or "").strip()
+    return bool(mid) and mid.lower() != "missing value"
+
+
+async def message_text(message_id: str, limit: int = 2500) -> str:
+    """The text of one Mail-app inbox message, found by its Message-ID. "" when it cannot be read."""
+    if not usable_id(message_id):
+        return ""
+    script = f'''
+tell application "Mail"
+    set m to first message of inbox whose message id is {aq(message_id)}
+    set body to content of m
+    if (length of body) > {limit} then set body to (text 1 thru {limit} of body) & " ...(cut)"
+    return body
+end tell'''
+    code, out = await registry.osa(script, timeout=30)
+    return out.strip() if code == 0 else ""
+
+
 def _compose(to: str, subject: str, body: str, send: bool) -> str:
     return f'''
 tell application "Mail"
@@ -230,6 +251,35 @@ _BULK = ("crunchyroll", "canva", "pinterest", "insideapple", "openai.com", "yout
          "coursera", "udemy", "naukri", "hackerrank", "geeksforgeeks")
 
 
+# Words that also count in their other forms ("examination", "expired", "invited"). Every other word matches as
+# itself or with a plural s, so "fee" is not found in "feedback" nor "exam" in "example".
+_FORMS = {"exam": r"exam(?:s|ination|inations)?", "expire": r"expir(?:e|es|ed|y|ing)", "grade": r"grade[sd]?",
+          "submit": r"submi(?:t|ts|tted|tting|ssion|ssions)", "register": r"register(?:s|ed|ing)?",
+          "invite": r"invit(?:e|es|ed|ing|ation|ations)", "schedule": r"schedul(?:e|es|ed|ing)",
+          "reschedul": r"reschedul\w*", "urgent": r"urgent(?:ly)?", "quiz": r"quiz(?:zes)?", "marks": r"marks(?:heets?)?", "important": r"important(?:ly)?",
+          "interview": r"interview(?:s|ed|ing)?", "verify": r"verif(?:y|ies|ied|ying|ication)", "suspended": r"suspend(?:ed|s)?", "deadline": r"deadlines?",
+          # noise words in their other forms too: "discounted", "offering", "sales"
+          "discount": r"discount(?:s|ed|ing)?", "offer": r"offer(?:s|ed|ing)?", "deal": r"deals?",
+          "sale": r"sales?", "webinar": r"webinars?"}
+
+
+def _hits(words: tuple, text: str) -> list[str]:
+    """The listed words found in text as whole words, each place counted once ("fees" is not also counted as
+    "fee"). Reported in the order they appear."""
+    import re
+    taken: list[tuple[int, int]] = []
+    found: list[tuple[int, str]] = []
+    for w in sorted({x.strip() for x in words}, key=len, reverse=True):
+        body = _FORMS.get(w) or (re.escape(w) + ("s?" if w[-1].isalnum() else ""))
+        pat = ("(?<!\\w)" if w[0].isalnum() else "") + body + ("(?!\\w)" if w[-1].isalnum() else "")
+        for m in re.finditer(pat, text):
+            if not any(m.start() < b and a < m.end() for a, b in taken):
+                taken.append(m.span())
+                if w not in (f for _, f in found):
+                    found.append((m.start(), w))
+    return [w for _, w in sorted(found)]
+
+
 def uni_domains() -> list[str]:
     from jarvis import config
     return [d.strip().lower() for d in config.UNI_DOMAINS if d.strip()]
@@ -239,9 +289,9 @@ def judge(sender: str, address: str, subject: str, to_uni: bool = False) -> tupl
     """How much one message needs him: (score, why). 2 and up is worth telling him about."""
     addr, subj = address.lower(), subject.lower()
     uni = to_uni or any(addr.endswith("@" + d) or addr.endswith("." + d) for d in uni_domains())
-    hits = [w.strip() for w in _URGENT if w in subj]
+    hits = _hits(_URGENT, subj)
     score = (2 if uni else 0) + min(3, len(hits)) * 2
-    if any(b in addr for b in _BULK) or any(n in subj for n in _NOISE):
+    if any(b in addr for b in _BULK) or _hits(_NOISE, subj):
         score -= 4
     why = ("university" if uni else "") + (", " if uni and hits else "") + (", ".join(hits[:2]) if hits else "")
     return score, why
@@ -298,7 +348,7 @@ end tell'''
         days = int(ages[k]) if ages[k].strip().lstrip("-").isdigit() else 0
         if days > (FRESH_UNI if "university" in why or accs[k] in uni_accounts else FRESH):
             score = min(score, 1)                    # old news: listed as unread, not as needing him
-        rows.append({"n": str(k + 1), "id": ids[k], "sender": name or address, "address": address, "subject": subject,
+        rows.append({"n": str(k + 1), "id": ids[k], "source": "mailapp", "sender": name or address, "address": address, "subject": subject,
                      "date": shown[k], "account": accs[k], "uni": accs[k] in uni_accounts or "university" in why,
                      "score": score, "why": why})
     return rows
@@ -514,17 +564,23 @@ register(Tool("mail_attention", "Which unread mail needs him: university mail, d
 
 # ---------------------------------------------------------------- reply and trash
 
-async def _reply(sender: str, subject: str, body: str, send: bool) -> str:
+async def _reply(sender: str, subject: str, body: str, send: bool, message_id: str = "") -> str:
     if not body.strip():
         raise ToolError("What should the reply say?")
-    cond = []
+    by_name = []
     if sender.strip():
-        cond.append(f"sender contains {aq(sender.strip())}")
+        by_name.append(f"sender contains {aq(sender.strip())}")
     if subject.strip():
-        cond.append(f"subject contains {aq(subject.strip())}")
-    if not cond:
+        by_name.append(f"subject contains {aq(subject.strip())}")
+    mid = message_id.strip()
+    # The exact message when a drafted reply knows it: no guessing. If Mail no longer has it, the reply is not
+    # sent to another mail with the same sender and subject. Sender and subject only when there is no id.
+    tries = [[f"message id is {aq(mid)}"]] if usable_id(mid) else [by_name] if by_name else []
+    if not tries:
         raise ToolError("Tell me who the mail is from or what it is about.")
-    script = f'''
+    out = "NONE"
+    for cond in tries:
+        script = f'''
 tell application "Mail"
     set hits to (messages of inbox whose {" and ".join(cond)})
     if (count of hits) is 0 then return "NONE"
@@ -534,10 +590,14 @@ tell application "Mail"
     {"send r" if send else "activate"}
     return (subject of m) & "{MARK}" & (sender of m)
 end tell'''
-    code, out = await registry.osa(script, timeout=40)
-    if code != 0:
-        raise _fail(out)
+        code, out = await registry.osa(script, timeout=40)
+        if code != 0:
+            raise _fail(out)
+        if out.strip() != "NONE":
+            break
     if out.strip() == "NONE":
+        if usable_id(mid):
+            raise ToolError("The mail this reply was written for is no longer in the inbox, so nothing was sent.")
         raise ToolError("I cannot find that mail in the inbox. Check the sender or the subject words.")
     subj, _, who = out.strip().partition(MARK)
     if send:
@@ -549,8 +609,8 @@ async def draft_reply(sender: str = "", subject: str = "", body: str = "") -> st
     return await _reply(sender, subject, body, send=False)
 
 
-async def send_reply(sender: str = "", subject: str = "", body: str = "") -> str:
-    return await _reply(sender, subject, body, send=True)
+async def send_reply(sender: str = "", subject: str = "", body: str = "", message_id: str = "") -> str:
+    return await _reply(sender, subject, body, send=True, message_id=message_id)
 
 
 async def trash_mail(sender: str = "", subject: str = "") -> str:

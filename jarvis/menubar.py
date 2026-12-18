@@ -38,6 +38,7 @@ class JarvisMenu(rumps.App):
             rumps.MenuItem("Open Dashboard", callback=self.open_dashboard),
             self.pause_item,
             rumps.MenuItem("Stop All", callback=self.stop_all),
+            rumps.MenuItem("Resume Background Work", callback=self.resume_jobs),
             None,
             rumps.MenuItem("Check Permissions…", callback=self.check_permissions),
             None,
@@ -66,6 +67,16 @@ class JarvisMenu(rumps.App):
 
     def stop_all(self, _=None) -> None:
         hub.interrupt_threadsafe()
+        if hub.loop:                                   # "Stop All" also ends the background jobs
+            from jarvis import agents
+            hub.loop.call_soon_threadsafe(agents.stop_all_and_say)
+
+    def resume_jobs(self, _=None) -> None:
+        """Turn off the job kill switch that Stop All turned on (the same as saying "resume everything")."""
+        from jarvis import agents, jobs
+        jobs.resume_all()                              # at once (the switch is a plain flag), and said aloud
+        if hub.loop:
+            hub.loop.call_soon_threadsafe(agents.resume_all_and_say)
 
     def check_permissions(self, _=None) -> None:
         from jarvis import permcheck

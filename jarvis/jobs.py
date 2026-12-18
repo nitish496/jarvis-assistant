@@ -25,6 +25,7 @@ DEFAULT_MAX_STEPS = 30
 DEFAULT_MAX_SECONDS = 600
 RUNNING, WAITING, DONE, FAILED, STOPPED, INTERRUPTED = "running", "waiting", "done", "failed", "stopped", "interrupted"
 FINISHED = (DONE, FAILED, STOPPED, INTERRUPTED)
+KEEP_FINISHED = 200       # finished jobs kept in jobs.json (it is read every second while a job runs)
 
 _lock = threading.RLock()
 _stopped = False          # the global kill switch
@@ -58,6 +59,13 @@ def _load() -> list[dict]:
 
 
 def _save(jobs: list[dict]) -> None:
+    done = [j for j in jobs if j.get("status") in FINISHED]
+    if len(done) > KEEP_FINISHED:
+        # The ones that ended longest ago go (not the ones created first: a long job that has just ended, after
+        # many quick ones, must keep its report).
+        done.sort(key=lambda j: (str(j.get("ended") or j.get("started") or ""), j.get("ended_ts", 0)))
+        drop = {id(j) for j in done[:len(done) - KEEP_FINISHED]}
+        jobs = [j for j in jobs if id(j) not in drop]
     JOBS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = JOBS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(jobs, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -82,6 +90,10 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+def _end(j: dict, status: str) -> None:
+    j["status"], j["ended"], j["ended_ts"] = status, _now(), time.time()
+
+
 def _find(jobs: list[dict], job_id: str) -> Optional[dict]:
     return next((j for j in jobs if j["id"] == job_id), None)
 
@@ -93,7 +105,7 @@ def recover() -> int:
         n = 0
         for j in jobs:
             if j["status"] in (RUNNING, WAITING):
-                j["status"], j["ended"] = INTERRUPTED, _now()
+                _end(j, INTERRUPTED)
                 j["log"].append({"at": _now(), "text": "Jarvis restarted while this job was running."})
                 n += 1
         if n:
@@ -146,7 +158,7 @@ def finish(job_id: str, status: str, note: str = "") -> None:
     def fn(j):
         if j["status"] in FINISHED:
             return                      # a finished job is not reopened by a late step
-        j["status"], j["ended"] = status, _now()
+        _end(j, status)
         if note:
             j["log"].append({"at": _now(), "text": note})
     _update(job_id, fn)
@@ -162,7 +174,7 @@ def stop_all() -> int:
         jobs = _load()
         for j in jobs:
             if j["status"] in (RUNNING, WAITING):
-                j["status"], j["ended"] = STOPPED, _now()
+                _end(j, STOPPED)
                 j["log"].append({"at": _now(), "text": "Stopped by you."})
                 n += 1
         _save(jobs)
@@ -191,12 +203,12 @@ def check_step(job_id: str) -> None:
         if job["status"] != RUNNING:
             raise JobStopped(f"Job is {job['status']}.")
         if job["steps"] >= job["max_steps"]:
-            job["status"], job["ended"] = FAILED, _now()
+            _end(job, FAILED)
             job["log"].append({"at": _now(), "text": f"Stopped: used the {job['max_steps']}-step budget."})
             _save(jobs)
             raise JobStopped("Step budget used up.")
-        if time.time() - job["started_at"] > job["max_seconds"]:
-            job["status"], job["ended"] = FAILED, _now()
+        if active_seconds(job) > job["max_seconds"]:
+            _end(job, FAILED)
             job["log"].append({"at": _now(), "text": f"Stopped: over the {job['max_seconds']}-second time budget."})
             _save(jobs)
             raise JobStopped("Time budget used up.")
@@ -209,7 +221,8 @@ def request_approval(job_id: str, tool: str, args: dict, reason: str = "") -> st
     aid = uuid.uuid4().hex[:6]
 
     def fn(j):
-        j["approvals"].append({"id": aid, "tool": tool, "args": args, "reason": reason, "state": "pending"})
+        j["approvals"].append({"id": aid, "tool": tool, "args": args, "reason": reason, "state": "pending",
+                               "asked_at": time.time()})
         j["status"] = WAITING
         j["log"].append({"at": _now(), "text": f"Waiting for your OK to run {tool}."})
     _update(job_id, fn)
@@ -222,6 +235,7 @@ def answer_approval(job_id: str, aid: str, allow: bool) -> Optional[dict]:
         for a in j["approvals"]:
             if a["id"] == aid and a["state"] == "pending":
                 a["state"] = "allowed" if allow else "refused"
+                a["answered_at"] = time.time()
                 j["log"].append({"at": _now(), "text": f"{'Allowed' if allow else 'Refused'}: {a['tool']}."})
                 if j["status"] == WAITING and not any(x["state"] == "pending" for x in j["approvals"]):
                     j["status"] = RUNNING
@@ -235,10 +249,29 @@ def stop_one(job_id: str) -> bool:
         job = _find(jobs, job_id)
         if job is None or job["status"] in FINISHED:
             return False
-        job["status"], job["ended"] = STOPPED, _now()
+        _end(job, STOPPED)
         job["log"].append({"at": _now(), "text": "Stopped by you."})
         _save(jobs)
     return True
+
+
+def active_seconds(job: dict) -> float:
+    """How long the job has been working: time spent waiting for his OK does not count against its budget, also
+    while a question is still waiting (or answered but not yet settled by settle_wait)."""
+    now = time.time()
+    open_waits = sum((a.get("answered_at") or now) - a["asked_at"] for a in job.get("approvals", [])
+                     if a.get("asked_at") and not a.get("settled"))
+    return now - job["started_at"] - job.get("waited", 0.0) - max(0.0, open_waits)
+
+
+def settle_wait(job_id: str, aid: str) -> None:
+    """Move one approval's waiting time into the job's "waited" total, once."""
+    def fn(j):
+        for a in j.get("approvals", []):
+            if a["id"] == aid and a.get("asked_at") and not a.get("settled"):
+                j["waited"] = j.get("waited", 0.0) + max(0.0, (a.get("answered_at") or time.time()) - a["asked_at"])
+                a["settled"] = True
+    _update(job_id, fn)
 
 
 def set_live(job_id: str, text: str) -> None:
