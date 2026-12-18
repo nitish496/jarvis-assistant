@@ -20,6 +20,10 @@ NOTE = ("\n\nYou are a background agent working on one job for the user. Work on
         "found, in plain sentences. If a step is refused, go around it or say what you could not do.")
 
 
+class _OutOfTime(Exception):
+    """run_on_any's own time limit ran out (a server's timeout is a server error, and the next server is tried)."""
+
+
 async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = False, on_brain=None) -> str:
     """Run one silent sub-agent on the first server that answers: the one in use first, then the other working
     cloud servers in order. A server that fails is skipped. If every server fails this raises, so the caller marks
@@ -40,12 +44,26 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
             b._talk_only = talk_only
             if on_brain:
                 on_brain(b)
-            await (asyncio.wait_for(b._chat(goal), seconds) if seconds else b._chat(goal))
+            if seconds:
+                try:
+                    async with asyncio.timeout(seconds) as limit:
+                        await b._chat(goal)
+                except asyncio.TimeoutError:
+                    if limit.expired():
+                        raise _OutOfTime() from None   # the job's own time is up
+                    raise RuntimeError("the server timed out") from None   # (its own timeout: try the next one)
+            else:
+                try:
+                    await b._chat(goal)
+                except asyncio.TimeoutError:
+                    raise RuntimeError("the server timed out") from None
             if getattr(b, "failed", False):        # refused or cut off: its apology is not a report
                 raise RuntimeError(" ".join(p.strip() for p in b._parts if p.strip()) or "the request failed")
             return " ".join(p.strip() for p in b._parts if p.strip())
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            raise                                  # out of time or stopped: not a server problem
+        except _OutOfTime:
+            raise asyncio.TimeoutError() from None  # out of time: not a server problem
+        except asyncio.CancelledError:
+            raise                                  # stopped: not a server problem
         except Exception as e:  # noqa: BLE001
             last = e
             if b is not None and any(step not in READ_ONLY for step, _inp, _ok in getattr(b, "_turn_steps", [])):

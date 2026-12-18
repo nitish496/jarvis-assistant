@@ -17,6 +17,13 @@ SEEN = config.DATA_DIR / "mail_seen.json"
 KEEP = 600
 
 
+def _mid(r: dict) -> str:
+    """The key a mail is remembered by: its Message-ID, or, without one ("missing value"), who sent it, about what
+    and when (all such mails share "missing value", so one announced would hide every later one)."""
+    from .tools.mail import usable_id
+    return r["id"] if usable_id(r.get("id") or "") else f"noid|{r.get('sender', '')}|{r.get('subject', '')}|{r.get('date', '')}"
+
+
 def _load() -> list[str] | None:
     try:
         return list(json.loads(SEEN.read_text()))
@@ -58,9 +65,12 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     needing = len(need)                              # shown on the notch: how many mails need him
     seen = _load()
     if seen is None:                                 # first time: learn what is there, say nothing
-        _save([r["id"] for r in need])
+        _save([_mid(r) for r in need])
         return []
-    new = [r for r in need if r["id"] not in seen]
+    if "missing value" in seen:                      # once, from the shared key: learn those there now, say nothing
+        seen = [x for x in seen if x != "missing value"] + [_mid(r) for r in need if _mid(r) != r["id"]]
+        _save(seen)
+    new = [r for r in need if _mid(r) not in seen]
     if not new:
         return []
     if hub.busy or hub.state != "idle":              # he is mid-request: tell him at the next check
@@ -82,7 +92,7 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
             keep(_a.ensure_future(phone.notify(line, title="Mail needs you", priority="high")))   # and on the phone
     except Exception:
         pass
-    _save(seen + [r["id"] for r in new])
+    _save(seen + [_mid(r) for r in new])
     try:
         from . import prepared
         prepared.prepare_for(new)                    # draft the replies now; nothing is sent

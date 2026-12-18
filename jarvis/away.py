@@ -66,6 +66,14 @@ def _old_raw(row: dict) -> str:
     return f"{row['source']}|{row['who']}|{' / '.join(row.get('texts') or [])}"
 
 
+KEY_VERSION = 3
+
+
+def _v2_key(row: dict) -> str:
+    """The key of version 2: the id appended as it was, "missing value" too."""
+    return hashlib.sha1(f"{_old_raw(row)}|{row['id']}".encode()).hexdigest()[:16]
+
+
 def old_key(row: dict) -> str:
     """The key before mail rows carried their id: drafts and seen lists saved by an older version use it."""
     return hashlib.sha1(_old_raw(row).encode()).hexdigest()[:16]
@@ -129,7 +137,8 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         return 0
     rows = await gather() if rows is None else rows
     have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
-    if d.get("key_version") != 2 and any(r.get("source") == "mail" and r.get("id") for r in rows):
+    ver = d.get("key_version", 1)
+    if ver < KEY_VERSION and any(r.get("source") == "mail" and r.get("id") for r in rows):
         # (only once mail was really read: with Mail closed there is nothing to move yet)
         # Once, after mail keys gained the message id: the mails handled under the old key are marked handled
         # under the new one. Later mails with the same sender and subject are new messages and are drafted.
@@ -138,10 +147,14 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
         # When two unread mails share the old key, one of them is new and there is no telling which: both get a
         # held draft (he approves or drops it) rather than a new mail being taken as handled.
-        olds = [old_key(r) for r in rows if r.get("id")]
-        moved = [key(r) for r in rows if r.get("id") and old_key(r) in have and olds.count(old_key(r)) == 1]
+        # Version 2 to 3: a mail without a Message-ID was keyed by "missing value", now by when it came.
+        from jarvis.tools.mail import usable_id
+        prev = old_key if ver < 2 else _v2_key
+        rows_ = [r for r in rows if r.get("id") and (ver < 2 or (r.get("source") == "mail" and not usable_id(r["id"])))]
+        olds = [prev(r) for r in rows_]
+        moved = [key(r) for r in rows_ if prev(r) in have and olds.count(prev(r)) == 1]
         d["seen"] = (d.get("seen", []) + moved)[-SEEN_CAP:]
-        d["key_version"] = 2
+        d["key_version"] = KEY_VERSION
         _save(d)
         have |= set(moved)
     new = []

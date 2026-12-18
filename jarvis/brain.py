@@ -874,7 +874,7 @@ class Brain:
                     return True
                 lead = re.match(r"^(.{1,30}?)\s+to\s+(\S.*)$", raw, re.I)
                 if conn and conn.group(1).lower() == "for" and lead and ":" not in lead.group(1) \
-                        and tasks.parse_due(lead.group(1)):
+                        and lead.group(1).lower() not in tasks._SHORT_DAYS and tasks.parse_due(lead.group(1)):
                     raw = f"{lead.group(1)}: {lead.group(2)}"   # "for tomorrow to call mom": as "for tomorrow: call mom"
                 head = re.match(r"^([^:]{1,30}):", raw)
                 if conn and conn.group(1).lower() == "for" and not (head and tasks.parse_due(head.group(1))):

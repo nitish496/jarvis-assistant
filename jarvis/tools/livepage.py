@@ -30,11 +30,13 @@ tell application "Safari"
     set w to front window
     set t to make new tab at end of tabs of w with properties {{URL:{registry.aq(url)}}}
     set current tab of w to t
-    return (id of w) as string
+    return ((id of w) as string) & "|" & ((index of t) as string)
 end tell''', timeout=20)
     if code != 0:
         raise ToolError("Safari would not open the page.")
-    win = out.strip()
+    win, _, idx = out.strip().partition("|")
+    if not win.isdigit() or not idx.isdigit():
+        raise ToolError("Safari would not open the page.")
     try:
         await asyncio.sleep(7.0)
         code, now = await registry.osa(f'tell application "Safari" to get URL of current tab of window id {win}', timeout=8)
@@ -48,12 +50,8 @@ end tell''', timeout=20)
         await registry.osa(f'''
 tell application "Safari"
     try
-        repeat with t in tabs of window id {win}
-            if (URL of t) contains {registry.aq(host)} then
-                close t
-                exit repeat
-            end if
-        end repeat
+        set t to tab {idx} of window id {win}
+        if (URL of t) contains {registry.aq(host)} then close t   -- the tab it opened, never his own on that site
     end try
 end tell''', timeout=8)
     return ("Safari does not let me read page text yet (Develop, Allow JavaScript from Apple Events), so I read "

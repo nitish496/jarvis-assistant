@@ -40,7 +40,8 @@ def test_away_migration_keeps_changes_made_while_gathering(tmp_path, monkeypatch
     monkeypatch.setattr(away, "write_draft", write_draft)
     asyncio.run(away.check(hub))
     d = away._load()
-    assert d["away"] is False and d["drafts"][0]["status"] == "sent" and d.get("key_version") == 2
+    # (key version 3 since the check after PR #6: mails without a Message-ID are keyed by when they came)
+    assert d["away"] is False and d["drafts"][0]["status"] == "sent" and d.get("key_version") == 3
 
 
 # 2. "stop it" said aloud to a waiting question also stops what is running, as typing it does
