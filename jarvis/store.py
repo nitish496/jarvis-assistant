@@ -6,30 +6,41 @@ moved aside first (reminders.json -> reminders.json.bad) and he is told where it
 """
 from __future__ import annotations
 
+import errno
 import json
 import threading
+import time
 from pathlib import Path
 
 _lock = threading.Lock()
+# The Mac is short of something for a moment: no fault of the file, so it stays where it is and the caller fails.
+_NOT_THE_FILE = {errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.EINTR, errno.EAGAIN}
 
 
 def load_json(path, kind: type, what: str = ""):
-    """The file's contents, a `kind` (list or dict). An empty one when the file is missing, empty or damaged; a
-    damaged one is kept beside it as *.bad. what: its name in the message to him ("reminders")."""
+    """The file's contents, a `kind` (list or dict). An empty one when the file is missing, empty or damaged; one
+    that is damaged or that macOS will not read is kept beside it as *.bad. what: its name in the message to him ("reminders")."""
     path = Path(path)
     try:
         return _read(path, kind)
-    except OSError:
-        return kind()                            # not there yet (or cannot be read at all)
+    except (FileNotFoundError, NotADirectoryError):
+        return kind()                            # not there yet
     except ValueError:
         pass
+    except OSError as e:
+        if e.errno in _NOT_THE_FILE:
+            raise
+        time.sleep(0.05)                         # a disk or a sync tool can be busy with it for a moment
     with _lock:                                  # two readers at once: only the first one moves it
         try:
             return _read(path, kind)
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             return kind()
         except ValueError:
             pass
+        except OSError as e:
+            if e.errno in _NOT_THE_FILE:
+                raise
         aside, n = path.with_name(path.name + ".bad"), 1
         while aside.exists():                    # an earlier damaged copy is kept too
             n += 1
@@ -48,7 +59,7 @@ def _read(path: Path, kind: type):
     data = path.read_bytes()
     if not data.strip():
         return kind()                            # nothing in it, so nothing to keep
-    got = json.loads(data.decode("utf-8"))       # bad UTF-8 is a ValueError too
+    got = json.loads(data.decode("utf-8-sig"))   # some editors add a mark (BOM); bad UTF-8 is a ValueError too
     if not isinstance(got, kind):
         raise ValueError(f"not a {kind.__name__}")
     return got

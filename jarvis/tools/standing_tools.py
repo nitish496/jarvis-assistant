@@ -1,7 +1,7 @@
 """Tools for standing jobs: ask Jarvis to keep working on something on a schedule."""
 from __future__ import annotations
 
-from jarvis import standing
+from jarvis import names, standing
 from jarvis.tools.registry import Tool, ToolError, register, schema
 
 S = {"type": "string"}
@@ -23,7 +23,7 @@ async def list_standing_jobs() -> str:
     return "; ".join(f"{x['goal'][:60]} (every {x['every_hours']:g} h)" for x in items)
 
 
-async def remove_standing_job(goal: str) -> str:
+def _to_remove(goal: str) -> dict:
     """By its id, its whole goal, or a part of the goal that only one job has."""
     def norm(t) -> str:                      # spaces and line breaks in the saved goal must not stop a match
         return " ".join(str(t).lower().split())
@@ -36,7 +36,19 @@ async def remove_standing_job(goal: str) -> str:
             raise ToolError("More than one standing job matches that: "
                             + "; ".join(x["goal"][:60] for x in part[:4]) + ". Which one?")
         hit = part[0] if part else None
-    if hit is None or not standing.remove(hit["id"]):
+    if hit is None:
+        raise ToolError("No standing job matches that.")
+    return hit
+
+
+async def resolve_job(inp: dict) -> dict:
+    """Before the question: which job, so it shows the whole goal and the yes is for that one."""
+    return {**inp, "goal": _to_remove(str(inp.get("goal", "")))["goal"]}
+
+
+async def remove_standing_job(goal: str) -> str:
+    hit = _to_remove(goal)
+    if not standing.remove(hit["id"]):
         raise ToolError("No standing job matches that.")
     return f"Standing job removed: {hit['goal'][:80]}."
 
@@ -44,9 +56,9 @@ async def remove_standing_job(goal: str) -> str:
 register(Tool("add_standing_job", "Give Jarvis a standing job: a goal he works on by himself every so many hours, "
               "reporting to the user's queue. Use when the user asks him to keep doing or checking something regularly.",
               schema({"goal": S, "every_hours": N}, ["goal"]), "Tasks", 3, add_standing_job,
-              lambda i: f"Setting a standing job: {str(i.get('goal', ''))[:50]}"))
+              lambda i: f"Setting a standing job: {names.short(i.get('goal', ''))}"))
 register(Tool("list_standing_jobs", "List the standing jobs Jarvis is working on regularly.",
               schema({}), "Tasks", 1, list_standing_jobs, lambda i: "Listing standing jobs"))
 register(Tool("remove_standing_job", "Stop a standing job (by part of its goal).",
               schema({"goal": S}, ["goal"]), "Tasks", 3, remove_standing_job,
-              lambda i: f"Removing standing job: {str(i.get('goal', ''))[:50]}"))
+              lambda i: f"Removing standing job: {names.short(i.get('goal', ''))}", resolve=resolve_job))

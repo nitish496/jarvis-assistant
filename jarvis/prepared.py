@@ -125,7 +125,13 @@ async def approve(item_id: str) -> str:
 async def _send_reply(item: dict) -> str:
     from jarvis.tools import mail
     try:
-        out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"],
+        who = item.get("address") or item["sender"]
+        goes = await mail.answers_to(who, item["subject"], item["message_id"]) if item.get("message_id") else ""
+        if goes and goes != item.get("reply_to"):       # (once: he has now been told, so a second yes sends it)
+            _set(item["id"], reply_to=goes, title=f"{item['title']} (the answer goes to {goes})")
+            return (f"I have not sent it, sir. The answer to that mail would go to {goes}, not to {item['sender']}. "
+                    "Tell me again if you still want it sent.")
+        out = await mail.send_reply(sender=who, subject=item["subject"], body=item["body"],
                                     message_id=item.get("message_id", ""))   # the very mail it was written for
         _set(item["id"], state="sent", sent_at=time.time())
         return out

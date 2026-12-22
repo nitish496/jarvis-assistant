@@ -63,8 +63,8 @@ async def _click_words(words: str, right: bool = False, last: bool = False, belo
     """Click some words inside the WhatsApp window, found by reading the screen. False if not there.
     region: only this part of the window. fits(line): the line they stand in must also pass this."""
     await _guard()
-    hit = await screen.find_text(words, region=region or await _window(), last=last, below=below)
-    if not hit or (fits and not fits(hit[2])):
+    hit = await screen.find_text(words, region=region or await _window(), last=last, below=below, fits=fits)
+    if not hit:
         return False
     await asyncio.to_thread(screen._click, hit[0], hit[1], False, right)
     return True
@@ -119,7 +119,7 @@ class Chat(NamedTuple):
         return self.jid.split("@")[0] if self.jid.endswith("@s.whatsapp.net") else ""
 
 
-def _chats(db=None) -> list[tuple[str, str]]:
+def _all_chats(db=None) -> list[tuple[str, str]]:
     """(name, id) of every chat in WhatsApp's own chat file, newest first. Empty when it cannot be read."""
     import sqlite3
 
@@ -134,9 +134,15 @@ def _chats(db=None) -> list[tuple[str, str]]:
     except sqlite3.Error:
         return []                        # no Full Disk Access or no file: fall back to searching
     seen = {j: n.strip() for n, j in reversed(rows) if n.strip() and j.endswith(("@s.whatsapp.net", "@g.us", "@lid"))}
-    people = [n for j, n in seen.items() if j.endswith("@s.whatsapp.net")]
-    # "@lid" is a person whose number is hidden. One that is also there with a number is the same chat, listed twice.
-    return [(n, j) for j, n in reversed(seen.items())
+    return [(n, j) for j, n in reversed(seen.items())]
+
+
+def _chats(db=None) -> list[tuple[str, str]]:
+    """The same with each person once: "@lid" is a person whose number is hidden, and one that is also there with a
+    number is the same chat, listed twice."""
+    rows = _all_chats(db)
+    people = [n for n, j in rows if j.endswith("@s.whatsapp.net")]
+    return [(n, j) for n, j in rows
             if not (j.endswith("@lid") and any(names.same(n, p) for p in people))]
 
 
@@ -154,7 +160,12 @@ def find_chat(to: str, db=None, jid: str = "") -> Chat | None:
     them, pick one. jid: the exact chat, when it is already known (a held reply)."""
     rows = _chats(db)
     if jid:
-        name = next((n for n, j in rows if j == jid), to)
+        every = _all_chats(db)
+        name = next((n for n, j in every if j == jid), to)
+        if jid.endswith("@lid"):                 # listed twice (see _chats): the one with the number can be opened
+            same = [j for n, j in every if names.same(n, name) and j != jid]
+            if len(same) == 1 and same[0].endswith("@s.whatsapp.net"):
+                return Chat(name, same[0])
         return Chat(name, jid, sum(names.same(n, name) and j != jid for n, j in rows))
     want = re.sub(r"\s+", " ", to).strip()
     end = re.search(r"\W*\b(?:number )?ending (?:in |with )?(\d{4})\W*$", want, re.I)
@@ -206,7 +217,8 @@ def recipient(to: str, jid: str = "") -> str:
             chat = find_chat(to, jid=jid)
             if chat is None:
                 return to
-            return _label(chat.name, chat.jid) if chat.twins or not chat.digits else chat.name
+            # (another id than the one the message came from: show its number, so he can see it is the right person)
+            return _label(chat.name, chat.jid) if chat.twins or not chat.digits or jid not in ("", chat.jid) else chat.name
         if _is_number(to):
             saved = name_for_number(re.sub(r"\D", "", to))
             return f"{to} ({saved})" if saved else to
@@ -418,7 +430,15 @@ async def whatsapp_delete_last(to: str, text: str, for_everyone: bool = True, ji
     def fits(line: str) -> bool:
         said = " ".join(names.words(line)) or line.strip()
         return said.startswith(start) and (not whole or said[len(start):len(start) + 1] in ("", " "))
-    if not await _click_words(probe, right=True, last=True, region=mine, fits=fits):
+
+    def exact(line: str) -> bool:                                    # nothing after it but the time and the ticks
+        said = " ".join(names.words(line)) or line.strip()
+        return fits(line) and all(len(w) == 1 or w.isdigit() or w in ("am", "pm", "edited")
+                                  for w in said[len(start):].split())
+    for its in ([exact, fits] if whole else [fits]):                 # "ok" itself before the start of "ok see you at six"
+        if await _click_words(probe, right=True, last=True, region=mine, fits=its):
+            break
+    else:
         raise ToolError(f"I cannot see a message of his saying {probe} in the chat with {seen}. Nothing was deleted.")
     await asyncio.sleep(0.9)
     await _guard()
@@ -434,8 +454,7 @@ async def whatsapp_delete_last(to: str, text: str, for_everyone: bool = True, ji
             await _guard()
             await asyncio.to_thread(screen._click, hit[0], hit[1])
             await asyncio.sleep(1.2)
-            still = await screen.find_text(probe, region=(mine[0], mine[1], mine[2], h - 160), last=True)
-            if still and fits(still[2]):
+            if await screen.find_text(probe, region=(mine[0], mine[1], mine[2], h - 160), last=True, fits=its):
                 raise ToolError("I pressed delete but the message is still showing. Please check the chat.")
             return f"Deleted the message to {seen} ({words.lower()})."
     await _keys("key code 53")

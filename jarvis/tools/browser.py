@@ -16,6 +16,7 @@ import time
 
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema
+from jarvis.tools.riskwords import Risk
 
 S = {"type": "string"}
 BROWSERS = ("Safari", "Google Chrome")
@@ -81,13 +82,8 @@ LABEL_JS = ("function(e){var box=e.isContentEditable||e.tagName==='TEXTAREA'||(e
             "!/^(button|submit|reset|checkbox|radio|image|file|color|range)$/.test(e.type));"
             "return (e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||"
             "(box?e.getAttribute('name'):(e.innerText||e.textContent||e.value))||e.alt||'').replace(/\\s+/g,' ').trim().slice(0,80);}")
-RISKY_JS = ("/\\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|trash|discard|"
-            "submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe|payment|allow|approve|authori[sz]e|"
-            "grant)\\b/")
 # Clicks that send, buy, pay or delete must be asked about, like send_mail is (ALWAYS_ASK).
-RISKY = re.compile(r"\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|"
-                   r"trash|discard|submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe|payment|"
-                   r"allow|approve|authori[sz]e|grant)\b")
+RISK = Risk("tweet|reply all|book|reserve|sign|accept|agree")
 LAST_CONTROLS: dict[int, str] = {}          # number -> label, from the last browser_controls read
 
 
@@ -110,7 +106,7 @@ def _refuse_self(res: str) -> None:
 
 
 def risky(label: str) -> bool:
-    return bool(RISKY.search((label or "").lower()))
+    return bool(RISK.acts(label))
 
 
 def _num(x) -> int:
@@ -125,6 +121,7 @@ def click_needs_ok(inp: dict) -> bool:
     """Ask before a click whose words look like send/buy/pay/delete. A click by number whose label was never read
     is asked about too, because its words are unknown."""
     if inp.get("index"):
+        registry.gate()["controls"] = dict(LAST_CONTROLS)      # what the numbers mean now, for the question and the click
         label = LAST_CONTROLS.get(_num(inp["index"]))
         return not label or risky(label)            # no name (an icon button) is as unknown as never read
     return risky(inp.get("target", ""))
@@ -148,11 +145,17 @@ async def browser_click(target: str = "", index: int = 0) -> str:
     if index:
         # Numbers are given out again whenever the page is read or changes, so check that number N is still the
         # control the user was (or was not) asked about before clicking it.
-        expected = LAST_CONTROLS.get(int(index))
+        g = registry.gate()
+        asked = g.get("controls", LAST_CONTROLS)
+        if g.get("approved") and asked != LAST_CONTROLS:
+            raise ToolError("The page's controls were read again while he was answering, so that number may be a different "
+                            "button now, and I clicked nothing. Read the controls again and use the new number.")
+        expected = asked.get(index)
         js = (f"(function(){{{_not_mine()}var e=document.querySelector('[data-jid=\"{int(index)}\"]');"
               f"if(!e)return 'missing';var lab=({LABEL_JS})(e);var want={json.dumps(expected)};"
               "if(want!==null&&lab!==want)return 'changed';"
-              f"if(want!==null&&!{json.dumps(risky(expected or ''))}&&{RISKY_JS}.test(lab.toLowerCase()+' '+(e.title||'').toLowerCase()))return 'risky:'+lab;"
+              f"var act={RISK.js()},had={json.dumps((expected or '').lower())};"
+              "if(act(lab,had).length||act(e.title,had).length)return 'risky:'+(lab||e.title);"
               "e.scrollIntoView({block:'center'});e.click();return 'clicked';})()")
     else:
         want = re.sub(r"\s+", " ", target.lower()).strip()
@@ -165,7 +168,9 @@ async def browser_click(target: str = "", index: int = 0) -> str:
               "var s=t===w?3:(t.indexOf(w)>=0?2:0);if(s>score){score=s;best=e;}});"
               "if(!best)return 'missing';"
               "var lab=((best.getAttribute('aria-label')||'')+' '+(best.innerText||'')+' '+(best.value||'')+' '+(best.title||'')+' '+(best.getAttribute('alt')||'')+' '+(best.getAttribute('placeholder')||'')).replace(/\\s+/g,' ').trim();"
-              f"if({json.dumps(not risky(want))}&&{RISKY_JS}.test(lab.toLowerCase()))return 'risky:'+lab.slice(0,60);"
+              f"var act={RISK.js()},had={json.dumps(want if risky(want) else '')};"
+              "if([best.getAttribute('aria-label'),best.innerText,best.value,best.title,best.getAttribute('alt'),"
+              "best.getAttribute('placeholder')].some(function(x){return act(x,had).length;}))return 'risky:'+lab.slice(0,60);"
               "best.scrollIntoView({block:'center'});best.click();return 'clicked';})()")
     res = await _run_js(js)
     _refuse_self(res)
@@ -178,7 +183,16 @@ async def browser_click(target: str = "", index: int = 0) -> str:
     if str(res).startswith("risky:"):
         raise ToolError(f"The closest match is '{res[6:]}', which sends, buys or deletes. Click it by that exact name "
                         "so the user is asked first.")
-    return f"Clicked {target or 'number ' + str(index)}."
+    return f"Clicked {(expected if index else target) or 'number ' + str(index)}."
+
+
+def _click_summary(i: dict) -> str:
+    """Names what will be clicked: with a number that is the control it stands for, whatever else was said."""
+    if i.get("index"):
+        n = _num(i["index"])
+        label = registry.gate().get("controls", LAST_CONTROLS).get(n)
+        return f"Clicking {label or f'number {n} on the page, which has no name I could read'}"
+    return f"Clicking {i.get('target') or 'on the page'}"
 
 
 # Words in a box's description that say nothing about which box it is.
@@ -310,8 +324,10 @@ register(Tool("browser_controls", "List the numbered links, buttons and text box
 register(Tool("browser_click", "Click something on the page in the browser: by its number from browser_controls, or by "
               "its visible words. Clicks that buy, send, pay or delete ask the user first.",
               schema({"target": S, "index": {"type": "integer"}}), "Web", 2, browser_click,
-              lambda i: f"Clicking {i.get('target') or LAST_CONTROLS.get(_num(i.get('index'))) or 'on the page'}",
-              ask=click_needs_ok))
+              _click_summary, ask=click_needs_ok))
+
+
+
 def _type_summary(i: dict) -> str:
     """What the action does, in the words the permission question uses: a send says it sends, and what."""
     box = i.get("box") or "the main box"

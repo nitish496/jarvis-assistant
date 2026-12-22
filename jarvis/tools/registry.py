@@ -86,8 +86,8 @@ class Tool:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
 
 
-# What resolve adds to a call: which chat or mail exactly. It means nothing to a reader (the name is in the question).
-TARGET_IDS = {"jid", "thread", "message_id"}
+# What resolve adds to a call: which chat, mail, held reply or task exactly. It means nothing to a reader (the name is in the question).
+TARGET_IDS = {"jid", "thread", "message_id", "key", "task_id"}
 
 # Characters that are not seen but change what is seen: control characters, and the ones that turn text round.
 _UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -242,7 +242,7 @@ def learned_yes(t: "Tool") -> bool:
 
 async def needs_ok(name: str, inp: dict) -> bool:
     """Would running this ask the user first? The same answer execute() acts on, for callers that cannot ask. The
-    call is not resolved for this (that can open a page): every tool with a resolve is in ALWAYS_ASK."""
+    call is not resolved for this (that can open a page): a tool with a resolve always asks, or asks by the words given."""
     t = REGISTRY.get(name)
     if t is None:
         return False
@@ -376,6 +376,12 @@ async def run(name: str, inp: dict | None = None) -> str:
 
 # ---------------------------------------------------------------- subprocess layer
 # Every tool shells out through these two functions, so tests can monkeypatch them.
+def _trim(out: str) -> str:
+    """Without the blank space around it. Not str.strip(): that also takes the separators (ASCII 28 to 31) the scripts
+    put between fields, and with an empty first field every other one would move up."""
+    return out.strip(" \t\r\n\v\f")
+
+
 def _sh_sync(args: list[str], timeout: float, shell_cmd: Optional[str]) -> tuple[int, str]:
     shell = shell_cmd is not None
     if shell:
@@ -389,7 +395,7 @@ def _sh_sync(args: list[str], timeout: float, shell_cmd: Optional[str]) -> tuple
         return 1, str(e)
     try:
         out, err = p.communicate(timeout=timeout)
-        return p.returncode, (out.strip() or err.strip())
+        return p.returncode, (_trim(out) or _trim(err))
     except subprocess.TimeoutExpired:
         return 124, "timed out"
     except Exception as e:  # noqa: BLE001

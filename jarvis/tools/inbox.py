@@ -14,6 +14,7 @@ import asyncio
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -165,6 +166,16 @@ def _ig_unread(th: dict, items: list, me: str) -> int:
     return max(1, n)
 
 
+def _handle(th: dict) -> str:
+    """The @name of the one person in a chat. Anybody can call himself Priya; the @name is his alone."""
+    users = th.get("users") or []
+    return str(users[0].get("username") or "") if len(users) == 1 and not th.get("is_group") else ""
+
+
+def with_handle(who: str, handle: str) -> str:
+    return f"{who} (@{handle})" if handle and handle.lower() != who.lower() else who
+
+
 def parse_ig_inbox(raw: str, chats: int = 8) -> list[dict]:
     """The inbox answer from instagram.com, as rows like the WhatsApp ones (unread threads only)."""
     status, _, body = raw.partition(" ")
@@ -190,7 +201,7 @@ def parse_ig_inbox(raw: str, chats: int = 8) -> list[dict]:
             if t:
                 texts.append(" ".join(str(t).split())[:200])
         who = th.get("thread_title") or ", ".join(u.get("username", "") for u in th.get("users") or []) or "Someone"
-        rows.append({"source": "instagram", "who": who, "unread": _ig_unread(th, items, me),
+        rows.append({"source": "instagram", "who": who, "handle": _handle(th), "unread": _ig_unread(th, items, me),
                      "texts": texts, "group": bool(th.get("is_group")), "thread": str(th.get("thread_id", "")),
                      # which message is the newest one: "call me" said again tomorrow is a new message
                      "stamp": max((str(it.get("timestamp") or "") for it in items), key=lambda t: (len(t), t), default="")})
@@ -211,7 +222,10 @@ def _pick_thread(threads: list, to: str) -> dict:
     """The one existing chat meant by `to`. An exact name wins; two different chats that only partly
     match (Sam and Sam Reddy) is a question, not a guess, as it is for WhatsApp. Names match by whole words: a chat
     that only has the letters in it (Joanna for Ann) is never taken, but is named so he can say if he meant it."""
-    want = " ".join(to.lower().lstrip("@").split())
+    at = re.search(r"\(@([\w.]+)\)\s*$", to)                 # "Priya (@priya.s)", as the questions name them
+    if at:
+        threads = [t for t in threads if _handle(t).lower() == at.group(1).lower()]
+    want = " ".join((at.group(1) if at else to).lower().lstrip("@").split())
 
     def is_group(t: dict) -> bool:
         return bool(t.get("is_group")) or len(t.get("users") or []) > 1
@@ -221,6 +235,9 @@ def _pick_thread(threads: list, to: str) -> dict:
         for u in t.get("users") or []:
             out += [str(u.get("username") or ""), str(u.get("full_name") or "")]
         return [" ".join(n.lower().split()) for n in out if n.strip()]
+
+    def label(t: dict) -> str:
+        return with_handle(str(t.get("thread_title") or called(t)[0]), _handle(t))
 
     # A group is meant only by its own title. A person who is in it ("Maya, Ravi") is not the group.
     people = [t for t in threads if is_group(t) and any(names.within(want, n) for n in called(t)[1:])
@@ -233,15 +250,15 @@ def _pick_thread(threads: list, to: str) -> dict:
         solo = [t for t in exact if len(t.get("users") or []) <= 1]      # their own chat over a group they are in
         if len({str(t.get("thread_id")) for t in solo}) == 1:
             return solo[0]
-        shown = ", ".join(str(t.get("thread_title") or called(t)[0]) for t in exact[:4])
+        shown = ", ".join(label(t) for t in exact[:4])
         raise ToolError(f"More than one Instagram chat is called {to}: {shown}. Which one did you mean?")
     if exact:
         return exact[0]
     if len({str(t.get("thread_id")) for t in hits}) > 1:
-        shown = ", ".join(str(t.get("thread_title") or called(t)[0]) for t in hits[:4])
+        shown = ", ".join(label(t) for t in hits[:4])
         raise ToolError(f"More than one Instagram chat matches {to}: {shown}. Which one did you mean?")
     if not hits and near:
-        shown = ", ".join(str(t.get("thread_title") or called(t)[0]) for t in near[:4])
+        shown = ", ".join(label(t) for t in near[:4])
         many = len({str(t.get("thread_id")) for t in near}) > 1
         raise ToolError(f"More than one Instagram chat matches {to}: {shown}. Which one did you mean?" if many else
                         f"No Instagram chat is called {to}. The closest is {shown}. Is that the one?")
@@ -326,7 +343,7 @@ async def resolve_thread(inp: dict) -> dict:
         return inp
     to = str(inp.get("to", ""))
     hit = await _ig_thread(to)
-    return {**inp, "to": hit.get("thread_title") or to, "thread": str(hit["thread_id"])}
+    return {**inp, "to": with_handle(hit.get("thread_title") or to, _handle(hit)), "thread": str(hit["thread_id"])}
 
 
 register(Tool("whatsapp_unread", "List unread WhatsApp chats and their latest messages, read from the WhatsApp "

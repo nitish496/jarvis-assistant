@@ -780,4 +780,7 @@ def test_a_caller_that_cannot_ask_is_still_told_without_a_lookup(mac, sender):
 
 
 def test_every_tool_that_settles_its_target_always_asks():
-    assert all(n in registry.ALWAYS_ASK for n, t in REGISTRY.items() if t.resolve is not None)
+    """Or asks by the words given (phone_tap: the others are not even looked up), so needs_ok need not resolve."""
+    rest = {n for n, t in REGISTRY.items() if t.resolve is not None and n not in registry.ALWAYS_ASK}
+    assert rest == {"phone_tap", "remove_standing_job"} and "remove_standing_job" in approvals.NEVER
+    assert REGISTRY["remove_standing_job"].must_ask({"goal": "x"}) and REGISTRY["phone_tap"].must_ask({"text": "Pay"})
