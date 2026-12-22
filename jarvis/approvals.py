@@ -10,8 +10,10 @@ from jarvis import config
 FILE = config.DATA_DIR / "approvals.json"
 AFTER = 5
 # Never learned: a standing job works by itself on a schedule from then on, so making or removing one is
-# asked every time (as standing.py promises).
-NEVER = {"add_standing_job", "remove_standing_job"}
+# asked every time (as standing.py promises). The keyboard and click tools ask only when the action sends, pays,
+# deletes or runs a command, so five yeses to a "Submit" say nothing about a later "Pay now".
+NEVER = {"add_standing_job", "remove_standing_job", "press_keys", "type_text", "type_into_box", "click_on_screen",
+         "click_menu", "browser_click", "browser_type"}
 
 
 def _load() -> dict:

@@ -11,14 +11,17 @@ import uuid
 
 from jarvis import config
 from jarvis.tools import registry
-from jarvis.tools.registry import Tool, ToolError, register, schema
+from jarvis.tools.registry import NotDone, Tool, ToolError, register, schema
 
 S = {"type": "string"}
 NO_SCREEN = ("macOS is not letting me see the screen. Allow Jarvis in System Settings, Privacy and Security, "
              "Screen Recording, then restart me.")
-# Clicking something that sends, pays or deletes asks first.
-_RISKY_TARGET = re.compile(r"\b(send|pay|buy|purchase|order|checkout|delete|remove|confirm|submit|post|publish|"
-                           r"sign out|log out|unsubscribe|transfer|install|erase|empty)\b", re.I)
+# Clicking something that sends, pays, deletes or gives permission asks first.
+_RISKY_TARGET = re.compile(r"\b(send|pay|payment|buy|purchase|order|checkout|check out|delete|remove|trash|discard|confirm|"
+                           r"submit|post|publish|sign out|log out|unsubscribe|subscribe|transfer|install|erase|empty|"
+                           r"allow|approve|authori[sz]e|grant)\b", re.I)
+# In a terminal or a code editor these run something too ("Terminal > Run Selected Text", "Edit > Paste").
+_RUNS_TARGET = re.compile(r"\b(run|execute|debug|debugging|build|paste)\b", re.I)
 BROWSERS = ("Safari", "Brave Browser", "Google Chrome", "Arc", "Microsoft Edge")
 
 
@@ -230,8 +233,50 @@ async def find_text(text: str, region: tuple[float, float, float, float] | None 
     return max(pts, key=lambda p: p[1]) if last else pts[0]
 
 
-async def _ax_find(text: str) -> tuple[float, float] | None:
-    """Exact position of a control with this exact name in the app in front, from macOS itself
+def _asks_words(words: str) -> bool:
+    """Does clicking something with these words ask first? Some words only count where they can run a command."""
+    from jarvis.tools import apps
+    risky = bool(_RISKY_TARGET.search(words))
+    if not risky and not _RUNS_TARGET.search(words):
+        return False
+    front = apps._note_front()
+    return risky or apps.runs_code(front)
+
+
+def _check_label(label: str, asked: str, front: str) -> None:
+    """Raises when the thing found sends, pays, deletes or runs something that the request did not say, because then
+    he was not asked about it ("Continue" that turns out to be "Continue to payment"). A long text is a row in a list
+    (a mail whose subject has "order" in it), not a button, unless it begins with such a word."""
+    from jarvis.tools import apps
+    words = " ".join(asked.lower().split())
+    new = [w for w in _RISKY_TARGET.findall(label) if not re.search(rf"\b{re.escape(w.lower())}\b", words)]
+    if len(label.split()) > 9 and not _RISKY_TARGET.match(label.strip()):
+        new = []
+    if apps.runs_code(front):
+        new += [w for w in _RUNS_TARGET.findall(label)
+                if not registry.gate().get("approved") or not re.search(rf"\b{re.escape(w.lower())}\b", words)]
+    if new:
+        raise ToolError(f"What I found is '{' '.join(label.split())[:80]}', and he was not asked about that, so I did not "
+                        "click it. If it is the right one, use that exact name so he is asked first.")
+
+
+async def _front_to_click() -> str:
+    """The app in front, by name. Refuses to click while Jarvis itself is what would be clicked: its own window is in
+    front, or one of its questions is waiting (the notch shows Allow over any app). Only he answers those."""
+    from jarvis.core import hub
+    from jarvis.tools import apps
+    if hub.has_pending_permission:
+        raise NotDone("Another question is waiting for his answer, so I clicked nothing. Try again after he answers.")
+    await apps._asked_front()
+    front = await asyncio.to_thread(apps._front_app)
+    if apps.is_self(front, await asyncio.to_thread(apps._front_url, front)):
+        raise NotDone("The window in front is my own dashboard, and only he clicks there. Open the app he meant first "
+                      "(open_app), then try once more.")
+    return front
+
+
+async def _ax_find(text: str) -> tuple[float, float, str] | None:
+    """Exact position and full label of a control with this exact name in the app in front, from macOS itself
     (menu bar items, buttons, links, tabs). None if there is no such control or it takes too long."""
     try:                                              # in-process first: sees web page links in Chrome too
         from jarvis.tools import ax
@@ -239,7 +284,7 @@ async def _ax_find(text: str) -> tuple[float, float] | None:
         el = ax.find_control(text, pid) if pid else None
         spot = ax.center(el) if el is not None else None
         if spot:
-            return spot
+            return spot[0], spot[1], ax.label(el)
     except Exception:
         pass
     script = f'''
@@ -263,7 +308,7 @@ tell application "System Events"
 end tell'''
     code, out = await registry.osa(script, timeout=7)
     nums = re.findall(r"-?\d+(?:\.\d+)?", out) if code == 0 else []
-    return (float(nums[0]), float(nums[1])) if len(nums) >= 2 else None
+    return (float(nums[0]), float(nums[1]), text) if len(nums) >= 2 else None
 
 
 _FILLER = {"the", "a", "an", "button", "link", "icon", "menu", "item", "tab", "field", "box", "on", "in", "at",
@@ -276,7 +321,11 @@ def _label_guess(target: str) -> str:
     return " ".join(words) if 1 <= len(words) <= 2 else ""
 
 
-async def click_target(target: str, double: bool = False, right: bool = False, exact_text: str = "") -> str:
+async def click_target(target: str, double: bool = False, right: bool = False, exact_text: str = "",
+                       check: bool = True, front: str = "") -> str:
+    """check=False: the label is the name of a chat, whose words say nothing about what the click does."""
+    asked = f"{target} {exact_text}"
+
     # Fastest first: macOS's own accessibility tree, in process, press without moving the mouse.
     if not right:
         name = exact_text or (re.search(r'["\u201c]([^"\u201d]{1,60})["\u201d]', target) or [None, ""])[1] \
@@ -284,8 +333,11 @@ async def click_target(target: str, double: bool = False, right: bool = False, e
         if name and not double:
             from jarvis.tools import ax
             el = await asyncio.to_thread(ax.find_control, name)
-            if el is not None and await asyncio.to_thread(ax.press, el):
-                return name
+            if el is not None:
+                if check:
+                    _check_label(await asyncio.to_thread(ax.label, el), asked, front)
+                if await asyncio.to_thread(ax.press, el):
+                    return name
     if not exact_text:                                   # a label quoted in the description: try it as the name
         q = re.search(r'["\u201c]([^"\u201d]{1,40})["\u201d]', target)
         exact_text = q.group(1) if q else ""
@@ -300,11 +352,14 @@ async def click_target(target: str, double: bool = False, right: bool = False, e
     hit = await _ax_find(exact_text) if exact_text else None
     if not hit and exact_text:                           # not a control macOS knows: read the screen for the words
         seen = await find_text(exact_text)
-        hit = (seen[0], seen[1]) if seen else None
+        hit = seen or None
     if hit:
         x, y, label = hit[0], hit[1], exact_text
     else:
-        x, y, label = await locate(target)
+        hit = await locate(target)
+        x, y, label = hit
+    if check:
+        _check_label(hit[2], asked, front)
     await asyncio.to_thread(_click, x, y, bool(double), bool(right))
     return label or target
 
@@ -312,19 +367,24 @@ async def click_target(target: str, double: bool = False, right: bool = False, e
 async def click_menu(path: str) -> str:
     """Click a menu item by its path, e.g. 'File > Save As...', in the app in front. One step, no screen read."""
     from jarvis.tools import ax
+    front = await _front_to_click()
     el = await asyncio.to_thread(ax.find_menu_item, path)
     if el is None:
         raise ToolError(f"I could not find the menu item {path} in the app in front.")
+    title = " ".join((await asyncio.to_thread(ax.label, el)).split())
+    _check_label(f"{path} {title}", path, front)
     if not await asyncio.to_thread(ax.press, el):
         pos = await asyncio.to_thread(ax.center, el)
         if pos is None:
             raise ToolError(f"Found {path} but could not press it.")
         await asyncio.to_thread(_click, pos[0], pos[1])
-    return f"Clicked {path}."
+    top = path.rpartition(">")[0].strip()                 # say the item's own name: it may be longer than was asked
+    return f"Clicked {(top + ' > ' if top else '') + title if title else path}."
 
 
 async def click_on_screen(target: str, double: bool = False, right: bool = False, exact_text: str = "") -> str:
-    return f"Clicked {await click_target(target, double, right, exact_text)}."
+    front = await _front_to_click()
+    return f"Clicked {await click_target(target, double, right, exact_text, front=front)}."
 
 
 async def current_page() -> str:
@@ -403,8 +463,9 @@ register(Tool("look_at_screen", "Look at the user's screen and answer a question
               schema({"question": S}), "Screen", 1, look_at_screen,
               lambda i: f"Looked at the screen: {str(i.get('question', ''))[:60]}".rstrip(": ")))
 register(Tool("click_menu", "Click a menu item in the app in front by its path, e.g. 'File > Save As...' or "
-              "'Edit > Select All'. One step, no screenshot.", schema({"path": S}, ["path"]), "Screen", 2, click_menu,
-              lambda i: f"Clicking menu {i.get('path', '')}"))
+              "'Edit > Select All'. One step, no screenshot. Items that send, delete or run something ask the user first.",
+              schema({"path": S}, ["path"]), "Screen", 2, click_menu,
+              lambda i: f"Clicking menu {i.get('path', '')}", ask=lambda i: _asks_words(str(i.get("path", "")))))
 register(Tool("click_on_screen", "Click something visible on the screen, described in words (a button, link, "
               "tab, field, menu item, account name). Look first if unsure it is there. Clicking something that "
               "sends, pays or deletes asks the user first.",
@@ -412,6 +473,6 @@ register(Tool("click_on_screen", "Click something visible on the screen, describ
                       "exact_text": {"type": "string", "description": "If the thing has a visible label, its exact text (e.g. Send, File, Sign in). Makes the click exact."}}, ["target"]), "Screen", 3,
               click_on_screen,
               lambda i: f"Click {i.get('target', '')}" + (f" (\"{i['exact_text']}\")" if i.get("exact_text") else ""),
-              ask=lambda i: bool(_RISKY_TARGET.search(f"{i.get('target', '')} {i.get('exact_text', '')}"))))
+              ask=lambda i: _asks_words(f"{i.get('target', '')} {i.get('exact_text', '')}")))
 register(Tool("current_page", "The address and title of the web page open in the browser.", schema(), "Screen", 1,
               current_page, lambda i: "Checked the open page"))

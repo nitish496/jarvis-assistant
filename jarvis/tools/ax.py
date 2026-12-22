@@ -55,6 +55,37 @@ def _title(el) -> str:
 _WEB_ON: set = set()     # pids where web content was already switched on
 
 
+def label(el) -> str:
+    """The words on a control: its title and description, and for a button or link its value too (not for a text box,
+    whose value is what is written in it). An icon with none of these: its help text."""
+    try:
+        keys = ["AXTitle", "AXDescription"] + (["AXValue"] if _attr(el, "AXRole") in CLICKABLE else [])
+        seen = [str(v) for v in (_attr(el, k) for k in keys) if v and isinstance(v, str)] or \
+            [str(_attr(el, "AXHelp") or "")]
+    except Exception:
+        return ""
+    return " ".join(dict.fromkeys(seen))
+
+
+def keyboard_focus() -> tuple[str, str, str]:
+    """(app, role, words) of the thing that gets the keys right now, or empty strings when macOS does not say. The app
+    can differ from the one in front: Spotlight, Alfred and Raycast take the keyboard without coming to the front."""
+    try:
+        import ApplicationServices as AS
+        from AppKit import NSRunningApplication
+        system = AS.AXUIElementCreateSystemWide()
+        AS.AXUIElementSetMessagingTimeout(system, MSG_TIMEOUT)
+        el = _attr(system, "AXFocusedUIElement")
+        if el is None:
+            return "", "", ""
+        err, pid = AS.AXUIElementGetPid(el, None)
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if err == 0 else None
+        words = " ".join(str(_attr(el, k) or "") for k in ("AXTitle", "AXDescription", "AXRoleDescription"))
+        return _norm(app.localizedName()) if app is not None else "", str(_attr(el, "AXRole") or ""), _norm(words)
+    except Exception:
+        return "", "", ""
+
+
 def ensure_web_accessibility(pid: int) -> None:
     """Chromium browsers (Chrome, Brave, Edge, Arc) build a page's accessibility tree only after an app asks for it.
     Without this the page's links and buttons are invisible to find_control. Asked once per app; a no-op elsewhere."""
@@ -106,7 +137,7 @@ def _menu_bar_items(pid: int) -> list:
 
 def find_menu_item(path: str, pid: Optional[int] = None) -> Optional[object]:
     """'File > Save As...' -> the AXMenuItem element in the frontmost app, or None.
-    Titles are matched ignoring case and the difference between '...' and '…'."""
+    Titles are matched ignoring case and a missing or extra '...' at the end."""
     pid = pid or frontmost_pid()
     parts = [_norm(p) for p in re.split(r"\s*>\s*", path) if p.strip()]
     if not pid or not parts:
@@ -114,11 +145,13 @@ def find_menu_item(path: str, pid: Optional[int] = None) -> Optional[object]:
     level = _menu_bar_items(pid)
     node = None
     for i, want in enumerate(parts):
-        hit = next((c for c in level if _norm(_title(c)) == want), None)
+        names = [(c, _norm(_title(c))) for c in level]
+        bare = want.rstrip(". ")
+        hit = next((c for c, n in names if n == want), None) or next((c for c, n in names if n.rstrip(". ") == bare), None)
         if hit is None:
-            # tolerate "Save As" vs "Save As...": prefix match, only if unique
-            cands = [c for c in level if _norm(_title(c)) and
-                     (_norm(_title(c)).startswith(want) or want.startswith(_norm(_title(c))))]
+            # tolerate "Export" for "Export as PDF...": the title may say more than asked, only if unique. Never less:
+            # "Save As..." in an app without it is not "Save".
+            cands = [c for c, n in names if bare and n.startswith(bare + " ")]
             hit = cands[0] if len(cands) == 1 else None
         if hit is None:
             return None

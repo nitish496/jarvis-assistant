@@ -82,15 +82,31 @@ LABEL_JS = ("function(e){var box=e.isContentEditable||e.tagName==='TEXTAREA'||(e
             "return (e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.getAttribute('title')||"
             "(box?e.getAttribute('name'):(e.innerText||e.textContent||e.value))||e.alt||'').replace(/\\s+/g,' ').trim().slice(0,80);}")
 RISKY_JS = ("/\\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|trash|discard|"
-            "submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe)\\b/")
+            "submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe|payment|allow|approve|authori[sz]e|"
+            "grant)\\b/")
 # Clicks that send, buy, pay or delete must be asked about, like send_mail is (ALWAYS_ASK).
 RISKY = re.compile(r"\b(send|post|publish|tweet|reply all|buy|purchase|pay|order|checkout|check out|delete|remove|"
-                   r"trash|discard|submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe)\b")
+                   r"trash|discard|submit|confirm|transfer|unsubscribe|book|reserve|sign|accept|agree|subscribe|payment|"
+                   r"allow|approve|authori[sz]e|grant)\b")
 LAST_CONTROLS: dict[int, str] = {}          # number -> label, from the last browser_controls read
 
 
 class SendUnclear(ToolError):
     """The text was typed and a send was tried, but the page does not show it went. Never type or send again blindly."""
+
+
+def _not_mine() -> str:
+    """Start of a script that clicks or types: it stops when the tab in front is Jarvis's own dashboard, where the
+    questions are answered. Checked inside the page, so the tab cannot change in between."""
+    from jarvis import config
+    return (r"if(/^(127\.\d+\.\d+\.\d+|localhost|\[::1\]|0\.0\.0\.0)$/.test(location.hostname)&&"
+            f"location.port==='{int(config.PORT)}')return 'self';")
+
+
+def _refuse_self(res: str) -> None:
+    if res == "self":
+        raise ToolError("The tab in front is my own dashboard, and only he clicks or types there. Open the page he "
+                        "meant first.")
 
 
 def risky(label: str) -> bool:
@@ -133,7 +149,7 @@ async def browser_click(target: str = "", index: int = 0) -> str:
         # Numbers are given out again whenever the page is read or changes, so check that number N is still the
         # control the user was (or was not) asked about before clicking it.
         expected = LAST_CONTROLS.get(int(index))
-        js = (f"(function(){{var e=document.querySelector('[data-jid=\"{int(index)}\"]');"
+        js = (f"(function(){{{_not_mine()}var e=document.querySelector('[data-jid=\"{int(index)}\"]');"
               f"if(!e)return 'missing';var lab=({LABEL_JS})(e);var want={json.dumps(expected)};"
               "if(want!==null&&lab!==want)return 'changed';"
               f"if(want!==null&&!{json.dumps(risky(expected or ''))}&&{RISKY_JS}.test(lab.toLowerCase()+' '+(e.title||'').toLowerCase()))return 'risky:'+lab;"
@@ -142,7 +158,7 @@ async def browser_click(target: str = "", index: int = 0) -> str:
         want = re.sub(r"\s+", " ", target.lower()).strip()
         if not want:
             raise ToolError("Say what to click.")
-        js = (f"(function(){{var w={json.dumps(want)};var best=null,score=0;"
+        js = (f"(function(){{{_not_mine()}var w={json.dumps(want)};var best=null,score=0;"
               "document.querySelectorAll('a[href],button,input,[role=button],[role=link]').forEach(function(e){"
               "var r=e.getBoundingClientRect();if(r.width<2)return;"
               "var t=((e.getAttribute('aria-label')||'')+' '+(e.innerText||'')+' '+(e.value||'')+' '+(e.title||'')).toLowerCase().replace(/\\s+/g,' ').trim();"
@@ -152,6 +168,7 @@ async def browser_click(target: str = "", index: int = 0) -> str:
               f"if({json.dumps(not risky(want))}&&{RISKY_JS}.test(lab.toLowerCase()))return 'risky:'+lab.slice(0,60);"
               "best.scrollIntoView({block:'center'});best.click();return 'clicked';})()")
     res = await _run_js(js)
+    _refuse_self(res)
     if res == "missing":
         raise ToolError(f"I could not find {target or 'number ' + str(index)} on the page. Read the controls again.")
     if res == "changed":
@@ -164,15 +181,31 @@ async def browser_click(target: str = "", index: int = 0) -> str:
     return f"Clicked {target or 'number ' + str(index)}."
 
 
+# Words in a box's description that say nothing about which box it is.
+_BOX_FILLER = {"box", "field", "the", "a", "an", "text", "input", "bar", "main", "on", "in", "to", "of", "page", "this"}
+
+
 async def browser_type(text: str, box: str = "", send: bool = False) -> str:
     """Type into a box on the front page (named by its words, or the main box), and optionally send it."""
-    want = re.sub(r"\s+", " ", (box or "").lower()).strip()
-    js = (f"(function(){{var w={json.dumps(want)};var boxes=[];"
+    want = " ".join(w for w in re.split(r"[\s_.,:;'\"()\[\]/-]+", (box or "").lower()) if w and w not in _BOX_FILLER)
+    # A named box is the one whose own words hold the whole name, else all of its words. A name that is only the site
+    # ("ChatGPT" on chatgpt.com, whose box says "Ask anything") means the main box. Otherwise nothing is typed: the
+    # lowest box may be a message to somebody.
+    js = (f"(function(){{{_not_mine()}var w={json.dumps(want)};var boxes=[];"
           "document.querySelectorAll('textarea,input:not([type=hidden]),[contenteditable=true],[role=textbox]').forEach(function(e){"
+          "if(e.tagName==='INPUT'&&/^(button|submit|reset|checkbox|radio|image|file|color|range)$/.test(e.type))return;"
+          "if(e.disabled||e.readOnly)return;"
           "var r=e.getBoundingClientRect();if(r.width<20||r.height<8)return;boxes.push(e);});"
           "document.querySelectorAll('[data-jtyped]').forEach(function(e){e.removeAttribute('data-jtyped')});"
           "if(!boxes.length)return 'nobox';var pick=null;"
-          "if(w){pick=boxes.find(function(e){var t=((e.getAttribute('aria-label')||'')+' '+(e.placeholder||'')+' '+(e.name||'')).toLowerCase();return t.indexOf(w)>=0;});}"
+          "var name=function(e){var l=e.labels&&e.labels[0]?(e.labels[0].innerText||''):'';"
+          "return ((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('placeholder')||'')+' '+(e.getAttribute('data-placeholder')||'')+' '+"
+          "(e.getAttribute('title')||'')+' '+(e.getAttribute('name')||'')+' '+l).replace(/\\s+/g,' ').trim();};"
+          "if(w){var ws=w.split(' ');var low=function(e){return name(e).toLowerCase();};"
+          "pick=boxes.find(function(e){return low(e).indexOf(w)>=0;})||"
+          "boxes.find(function(e){var t=low(e);return ws.every(function(x){return t.indexOf(x)>=0;});});"
+          "if(!pick&&!ws.every(function(x){return location.hostname.toLowerCase().indexOf(x)>=0;}))"
+          "return 'nonamed:'+boxes.map(function(e){return name(e).slice(0,40)||'(no name)';}).slice(0,8).join(', ');}"
           "if(!pick){boxes.sort(function(a,b){return b.getBoundingClientRect().bottom-a.getBoundingClientRect().bottom;});pick=boxes[0];}"
           "pick.focus();var v=" + json.dumps(text) + ";"
           "if(pick.isContentEditable){pick.innerText=v;}"
@@ -184,6 +217,10 @@ async def browser_type(text: str, box: str = "", send: bool = False) -> str:
           "pick.dispatchEvent(new Event('input',{bubbles:true}));pick.dispatchEvent(new Event('change',{bubbles:true}));"
           "return 'typed';})()")
     res = await _run_js(js)
+    _refuse_self(res)
+    if str(res).startswith("nonamed:"):
+        raise ToolError(f"This page has no box called {box}, so I typed nothing. Its boxes: {res[8:]}. Use one of those "
+                        "names, or leave box empty for the main one.")
     if res == "nobox":
         raise ToolError("I cannot see a box to type in on this page.")
     if res == "notabox":
@@ -279,7 +316,8 @@ def _type_summary(i: dict) -> str:
     """What the action does, in the words the permission question uses: a send says it sends, and what."""
     box = i.get("box") or "the main box"
     if i.get("send"):
-        return f"Send '{str(i.get('text', ''))[:120]}' from {box} on the page"
+        text = str(i.get("text", ""))
+        return f"Send '{text[:120]}{'…' if len(text) > 120 else ''}' from {box} on the page"
     return f"Typing on the page into {box}"
 
 
