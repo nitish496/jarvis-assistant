@@ -8,6 +8,7 @@ import email
 import imaplib
 import json
 import re
+import ssl
 from email.header import decode_header, make_header
 from email.utils import parseaddr, parsedate_to_datetime
 
@@ -46,7 +47,8 @@ def listing() -> list[dict]:
 
 
 def _login(address: str, password: str, host: str) -> imaplib.IMAP4_SSL:
-    m = imaplib.IMAP4_SSL(host, timeout=20)
+    # Without a context of its own imaplib accepts any certificate, and the password would go to whoever answers.
+    m = imaplib.IMAP4_SSL(host, timeout=20, ssl_context=ssl.create_default_context())
     m.login(address, password)
     return m
 
@@ -59,6 +61,9 @@ def test(address: str, password: str, host: str = "") -> str:
         return ""
     except imaplib.IMAP4.error:
         return "The server refused that password. Use an app password, not the normal one."
+    except ssl.SSLCertVerificationError:
+        return (f"The certificate of {host or host_for(address)} could not be verified, so the password was not sent. "
+                "A mail server with a self-signed certificate cannot be used.")
     except Exception as e:  # noqa: BLE001
         return f"Could not reach {host or host_for(address)}: {type(e).__name__}"
 
@@ -115,7 +120,9 @@ def fetch_unread(acc: dict, scan: int = SCAN) -> list[dict]:
                 when = parsedate_to_datetime(h.get("Date")).strftime("%a %d %b %H:%M")
             except Exception:
                 pass
-            out.append({"id": (h.get("Message-ID") or f"{acc['email']}:{n.decode()}").strip(), "sender": name or address,
+            # No Message-ID: no id. The number here is only the mail's place in the inbox, and a later mail gets the
+            # same one after a deletion. Callers then tell mails apart by sender, subject and date.
+            out.append({"id": (h.get("Message-ID") or "").strip(), "sender": name or address,
                         "address": address, "subject": _text(h.get("Subject")), "date": when, "account": acc["email"]})
     finally:
         try:
@@ -133,9 +140,11 @@ async def rows() -> list[dict]:
     for acc in accounts():
         try:
             got = await loop.run_in_executor(None, fetch_unread, acc)
-        except Exception:
+        except Exception as e:  # noqa: BLE001
+            print(f"[mail] {acc.get('host') or 'extra account'} skipped: {type(e).__name__}")
             continue
-        for k, r in enumerate(got, 1):
+        for r in got:
             score, why = judge(r["sender"], r["address"], r["subject"])
-            result.append({"n": f"{acc['email'][:1]}{k}", **r, "uni": False, "score": score, "why": why})
+            # X1, X2, ... across all these accounts: never mistaken for an inbox number or the university's U1
+            result.append({"n": f"X{len(result) + 1}", **r, "uni": False, "score": score, "why": why})
     return result

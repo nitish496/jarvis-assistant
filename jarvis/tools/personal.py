@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 
+from jarvis import names
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema
 
@@ -36,6 +37,8 @@ def _parse(when: str) -> dt.datetime:
     m = re.fullmatch(r"(today|tomorrow|tonight)?\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", low)
     if m and (m.group(1) or m.group(3) or m.group(4)):          # "today 18:00", "tomorrow 9 am", "6 pm"
         hour, minute = int(m.group(2)), int(m.group(3) or 0)
+        if m.group(1) == "tonight" and minute < 60 and (hour == 12 and m.group(4) != "pm" or hour < 5 and m.group(4) == "am"):
+            return today.replace(hour=hour % 12, minute=minute) + dt.timedelta(days=1)    # tonight at 12, at 1 am: after midnight
         if m.group(4) == "pm" and hour < 12 or m.group(1) == "tonight" and hour < 12 and not m.group(4):
             hour += 12
         if m.group(4) == "am" and hour == 12:
@@ -65,41 +68,115 @@ SKIP_CALENDARS = ("holidays", "birthdays", "siri suggestions", "scheduled remind
 CAL_LIMIT = 12.0     # seconds one calendar may take before it is left out
 
 
+CAL_ASK = 12.0       # seconds to wait for him to answer macOS's own calendar permission question
+
+
+def _may_ask_calendar() -> bool:
+    """May this process ask macOS for the calendar? Only when the app says what for: macOS refuses, and can end, a
+    program that asks without that text."""
+    import plistlib
+
+    from jarvis import config
+    try:
+        info = plistlib.loads((config.ROOT / "dist" / "Jarvis.app" / "Contents" / "Info.plist").read_bytes())
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(info.get("NSCalendarsFullAccessUsageDescription"))
+
+
+def _eventkit_events(start: dt.datetime, end: dt.datetime) -> list[tuple[dt.datetime, bool, str, str]] | None:
+    """(start, all day, title, calendar) of every event in the range, straight from the calendar store, which works out
+    each occurrence of a repeating event. None when macOS has not allowed it. Blocking: run it off the main loop."""
+    try:
+        import EventKit
+        from Foundation import NSDate
+        kind = EventKit.EKEntityTypeEvent
+        state = EventKit.EKEventStore.authorizationStatusForEntityType_(kind)      # 0 not asked yet, 3 full access
+        store = EventKit.EKEventStore.alloc().init()
+        if state == 0 and _may_ask_calendar():
+            import threading
+            answered = threading.Event()
+
+            def done(granted, error):
+                answered.set()
+            if hasattr(store, "requestFullAccessToEventsWithCompletion_"):           # macOS 14 and later
+                store.requestFullAccessToEventsWithCompletion_(done)
+            else:
+                store.requestAccessToEntityType_completion_(kind, done)
+            answered.wait(CAL_ASK)
+            state = EventKit.EKEventStore.authorizationStatusForEntityType_(kind)
+            store = EventKit.EKEventStore.alloc().init()
+        if state != 3:
+            return None
+        span = store.predicateForEventsWithStartDate_endDate_calendars_(
+            NSDate.dateWithTimeIntervalSince1970_(start.timestamp()), NSDate.dateWithTimeIntervalSince1970_(end.timestamp()), None)
+        rows = [(dt.datetime.fromtimestamp(e.startDate().timeIntervalSince1970()), bool(e.isAllDay()), str(e.title() or ""),
+                 str(e.calendar().title() or "")) for e in store.eventsMatchingPredicate_(span) or []]
+        return sorted(rows, key=lambda r: r[0])
+    except Exception as e:  # noqa: BLE001
+        print(f"[calendar] EventKit: {e!r}")
+        return None
+
+
+def _skipped(calendar: str) -> bool:
+    return any(k in calendar.lower() for k in SKIP_CALENDARS)
+
+
+NO_REPEATS = ("(Repeating events may be missing: macOS has not given me full access to the calendar. Allow Jarvis in System "
+              "Settings, Privacy and Security, Calendars.)")
+
+
 async def calendar_events(day: str = "today", days: int = 1, include_holidays: bool = False) -> str:
     start = _parse(day).replace(hour=0, minute=0)
     end = start + dt.timedelta(days=max(1, min(14, int(days or 1))))
-    code, names = await registry.osa('tell application "Calendar" to get name of calendars', timeout=20)
-    if code != 0 and "-600" in names:               # Calendar is closed: open it quietly in the background
+    found = await asyncio.to_thread(_eventkit_events, start, end)
+    if found is not None:
+        if not include_holidays:
+            found = [r for r in found if not _skipped(r[3])]
+        rows = [f"{' '.join(title.split())} | {at.strftime('%A, %d %B %Y')}{', all day' if whole else at.strftime(' at %H:%M')} | {cal}"
+                for at, whole, title, cal in found]
+        return "\n".join(rows) or "Nothing in the calendar for then."
+    # Without that access the Calendar app is asked. It gives a repeating event only on its first date.
+    ask = '''
+set AppleScript's text item delimiters to linefeed
+tell application "Calendar" to set out to (name of calendars) as string
+set AppleScript's text item delimiters to ""
+return out'''
+    code, listed = await registry.osa(ask, timeout=20)
+    if code != 0 and "-600" in listed:               # Calendar is closed: open it quietly in the background
         await registry.sh(["open", "-gja", "Calendar"])
         await asyncio.sleep(3.0)
-        code, names = await registry.osa('tell application "Calendar" to get name of calendars', timeout=20)
+        code, listed = await registry.osa(ask, timeout=20)
     if code != 0:
-        raise _fail("Calendar", names)
-    cals = [n.strip() for n in names.split(",") if n.strip()]
+        raise _fail("Calendar", listed)
+    # By place, not by name: two accounts can both have a calendar called Home.
+    cals = [(i, n.strip()) for i, n in enumerate(listed.split("\n"), 1) if n.strip()]
     if not include_holidays:
-        cals = [n for n in cals if not any(k in n.lower() for k in SKIP_CALENDARS)] or cals
+        cals = [c for c in cals if not _skipped(c[1])] or cals
     dates = _as_date("d1", start) + _as_date("d2", end)
 
-    async def one(name: str) -> tuple[str, str | None]:
+    async def one(at: int, name: str) -> tuple[str, int, str]:
         script = dates + f'''
 set out to ""
 tell application "Calendar"
-    repeat with e in (every event of calendar {aq(name)} whose start date ≥ d1 and start date < d2)
+    repeat with e in (every event of calendar {at} whose start date < d2 and end date > d1)
         set out to out & (summary of e) & " | " & ((start date of e) as string) & " | " & {aq(name)} & linefeed
     end repeat
 end tell
 return out'''
         code, out = await registry.osa(script, timeout=CAL_LIMIT)
-        return name, (out.strip() if code == 0 else None)
+        return name, code, out.strip()
 
     # Each calendar is asked on its own, all at once: one slow calendar no longer holds up the rest.
-    results = await asyncio.gather(*(one(n) for n in dict.fromkeys(cals)))
-    rows = [r for _, r in results if r]
-    slow = [n for n, r in results if r is None]
-    text = "\n".join(rows) or "Nothing in the calendar for then."
+    results = await asyncio.gather(*(one(*c) for c in cals))
+    text = "\n".join(out for _, code, out in results if code == 0 and out) or "Nothing in the calendar for then."
+    slow = [n for n, code, _ in results if code == 124]
+    broken = [n for n, code, _ in results if code not in (0, 124)]
     if slow:
         text += f"\n(These calendars were too slow and are not included: {', '.join(slow)}.)"
-    return text
+    if broken:
+        text += f"\n(These calendars could not be read and are not included: {', '.join(broken)}.)"
+    return f"{text}\n{NO_REPEATS}"
 
 
 async def add_calendar_event(title: str, start: str, minutes: int = 60, calendar: str = "") -> str:
@@ -141,6 +218,8 @@ return out'''
 async def add_reminder(title: str, due: str = "") -> str:
     if due:
         d = _parse(due)
+        if d <= dt.datetime.now():         # it would be spoken this minute, and he would be told it is set for later
+            raise ToolError(f"{d.strftime('%A %d %B at %H:%M')} has already passed. Ask him what time he means.")
         script = _as_date("d1", d) + f'tell application "Reminders" to make new reminder with properties ' \
                                      f'{{name:{aq(title)}, remind me date:d1}}'
     else:
@@ -208,10 +287,13 @@ return out'''
 
 
 async def send_message(to: str, text: str) -> str:
+    from jarvis.tools.mail import _aqml                  # keeps line breaks; aq() would turn them into spaces
+    if not text.strip():
+        raise ToolError("What should the message say?")
     script = f'''
 tell application "Messages"
     set svc to 1st account whose service type = iMessage
-    send {aq(text)} to participant {aq(to)} of svc
+    send {_aqml(text)} to participant {aq(to)} of svc
 end tell'''
     code, out = await registry.osa(script, timeout=30)
     if code != 0:
@@ -256,7 +338,7 @@ register(Tool("find_contact", "Look up a person's email and phone in Contacts.",
               find_contact, lambda i: f"Looked up {i.get('name', '')}"))
 register(Tool("send_message", "Send an iMessage or text from the Messages app. to is a phone number or email. "
               "Asks the user first.", schema({"to": S, "text": S}, ["to", "text"]), G, 3, send_message,
-              lambda i: f"Send message to {i.get('to', '')}: {str(i.get('text', ''))[:80]}"))
+              lambda i: f"Send message to {i.get('to', '')}: {names.short(i.get('text', ''))}"))
 register(Tool("get_clipboard", "Read the text the user has copied.", schema(), G, 1, get_clipboard,
               lambda i: "Read the clipboard"))
 register(Tool("set_clipboard", "Copy text to the clipboard so the user can paste it. Good for handing over a "

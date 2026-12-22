@@ -9,7 +9,7 @@ S = {"type": "string"}
 
 async def phone_notify(text: str) -> str:
     if not phone.configured():
-        raise ToolError("The phone link is not set up yet: add JARVIS_NTFY_OUT and JARVIS_NTFY_IN to .env (see jarvis/phone.py).")
+        raise ToolError("The phone link is not set up yet: run python -m jarvis.phone setup in the Jarvis folder, then restart me.")
     if not await phone.notify(text):
         raise ToolError("I could not reach ntfy. Check the internet.")
     return "Sent to your phone."
