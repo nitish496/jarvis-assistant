@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from jarvis.tools import registry
-from jarvis.tools.registry import Tool, ToolError, aq, register, schema
+from jarvis.tools.registry import NotDone, Tool, ToolError, aq, register, schema
 
 APP_DIRS = ["/Applications", "/Applications/Utilities", "/System/Applications",
             "/System/Applications/Utilities", str(Path.home() / "Applications")]
@@ -46,6 +46,7 @@ def _scan_apps() -> dict[str, str]:
                     apps.setdefault(name[:-4], os.path.join(d, name))
         except OSError:
             pass
+    apps.setdefault("Finder", "/System/Library/CoreServices/Finder.app")     # not in any of the app folders
     return apps
 
 
@@ -66,6 +67,30 @@ def _match_app(name: str) -> Optional[str]:
     return low[close[0]] if close else None
 
 
+def _app_to_quit(name: str) -> str:
+    """The app to quit, by whole words only: "Arc" is never Archive Utility, because unsaved work can be lost. The
+    question shows this name, so what is quit is what was asked. An app that is not in the app folders keeps the name
+    he said."""
+    low = {a.lower(): a for a in _installed_apps()}
+    want = name.strip().lower().removesuffix(".app").strip()
+    want = ALIASES.get(want, want)
+    if not want or want in low:
+        return low.get(want, name.strip())
+
+    def within(a: str, b: str) -> bool:
+        return re.search(rf"(?<!\w){re.escape(a)}(?!\w)", b) is not None
+    for a in sorted(low, key=len):
+        if within(want, a) or (len(a) >= 5 and within(a, want)):
+            return low[a]
+    close = difflib.get_close_matches(want, list(low), n=1, cutoff=0.8)      # misheard by a letter
+    return low[close[0]] if close else name.strip()
+
+
+async def _is_running(app: str) -> bool:
+    code, out = await registry.osa(f'application {aq(app)} is running')
+    return code == 0 and out.strip().lower() == "true"
+
+
 async def open_app(name: str) -> str:
     if re.search(r"\bdashboard\b", name, re.I):             # Jarvis's own window, not a guessed app
         from jarvis import config
@@ -83,7 +108,11 @@ async def open_app(name: str) -> str:
 
 
 async def quit_app(name: str) -> str:
-    app = _match_app(name) or name
+    app = _app_to_quit(name)
+    if not app:
+        raise ToolError("Which app should I quit?")
+    if app.lower() not in (a.lower() for a in _installed_apps()) and not await _is_running(app):
+        raise ToolError(f"I could not find an app called {name}, so I quit nothing.")
     code, out = await registry.osa(f"tell application {aq(app)} to quit")
     if code != 0:
         raise ToolError(f"Could not quit {app}: {out}")
@@ -120,7 +149,7 @@ async def open_website(url: str, browser: str = "") -> str:
         record(url)
         track(url, before)                               # find its tab, so it can be closed later even if it moves
         await asyncio.sleep(0.6)
-        front = _front_app()
+        front = await asyncio.to_thread(_front_app)
         if app.lower() not in front:
             return f"Opened {url} in {app}, but {front.strip() or 'another app'} is in front."
         return f"Opened {url} in {app}."
@@ -136,6 +165,23 @@ MODS = {"cmd": "command down", "command": "command down", "shift": "shift down",
         "option": "option down", "opt": "option down", "ctrl": "control down", "control": "control down"}
 # Pressing Return in these apps sends a message, so that asks first.
 SENDING_APPS = ("messages", "whatsapp", "mail", "slack", "telegram", "discord", "signal", "teams", "outlook")
+SENDING_KEYS = ("shift+cmd+d",)            # Mail's Send
+# Apps that run what is typed into them. Typing there, and nearly every key, asks like run_command does. "stable" is
+# how some versions of Warp are named.
+SHELL_APPS = {"terminal", "iterm", "iterm2", "warp", "stable", "ghostty", "kitty", "alacritty", "wezterm", "wezterm-gui",
+              "hyper", "tabby", "rio", "wave", "termius", "cool-retro-term", "xquartz", "x11", "script editor", "automator"}
+SHELL_SAFE_KEYS = {"escape", "esc", "tab", "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+                   "ctrl+c", "cmd+c", "cmd+t", "cmd+n", "cmd+f"}     # looking, moving and stopping, never running
+# Editors with a terminal inside. Which part has the keyboard is asked of macOS (_in_editor); when it does not say so
+# clearly, it may be the terminal.
+CODE_APPS = {"code", "code - insiders", "visual studio code", "vscodium", "electron", "cursor", "windsurf", "zed", "nova",
+             "antigravity", "positron", "rstudio", "pycharm", "intellij idea", "idea", "webstorm", "goland", "clion",
+             "rubymine", "phpstorm", "rider", "datagrip", "android studio", "studio", "emacs", "macvim", "matlab"}
+# Return here opens or runs whatever is chosen, or presses the main button of a macOS permission window.
+LAUNCHERS = {"spotlight", "raycast", "alfred", "shortcuts", "usernotificationcenter", "securityagent",
+             "coreservicesuiagent", "universalaccessauthwarn"}
+WEB_BROWSERS = ("safari", "chrome", "brave", "arc", "edge", "firefox", "opera", "vivaldi")
+TRASH_APPS = ("finder", "mail", "outlook", "photos", "notes", "messages", "calendar", "reminders")
 NO_ACCESS = ("macOS is not letting me type. Allow Jarvis in System Settings, Privacy and Security, "
              "Accessibility, then try again.")
 
@@ -143,7 +189,10 @@ NO_ACCESS = ("macOS is not letting me type. Allow Jarvis in System Settings, Pri
 def _front_app() -> str:
     code, out = registry._sh_sync(["osascript", "-e", 'tell application "System Events" to get name of first '
                                    'process whose frontmost is true'], 3, None)
-    return out.lower() if code == 0 else ""
+    front = out.lower() if code == 0 else ""
+    from jarvis.tools import ax
+    typed_in = ax.keyboard_focus()[0]        # a search panel, or Jarvis's notch, takes the keys without coming to the front
+    return typed_in if typed_in in LAUNCHERS or typed_in.startswith("jarvis") else front
 
 
 SELF_APPS = ("python", "jarvis")           # the dashboard window is a Python (pywebview) process
@@ -151,8 +200,9 @@ SELF_APPS = ("python", "jarvis")           # the dashboard window is a Python (p
 
 def _front_url(app: str) -> str:
     """The address of the tab in front, when the front app is a browser."""
-    script = {"safari": 'tell application "Safari" to get URL of current tab of front window',
-              "google chrome": 'tell application "Google Chrome" to get URL of active tab of front window'}.get(app)
+    script = {"safari": 'tell application "Safari" to get URL of current tab of front window'}.get(app)
+    if app in ("google chrome", "brave browser", "microsoft edge", "arc", "vivaldi"):
+        script = f'tell application {aq(app)} to get URL of active tab of front window'
     if not script:
         return ""
     code, out = registry._sh_sync(["osascript", "-e", script], 3, None)
@@ -170,27 +220,183 @@ async def _guard_front() -> str:
     """The app in front, by name. Refuses when it is Jarvis's own window."""
     app = await asyncio.to_thread(_front_app)
     if is_self(app, await asyncio.to_thread(_front_url, app)):
-        raise ToolError("The window in front is my own dashboard, so I did not type or press anything there. "
-                        "Open or click the app he meant first (open_app, then click_on_screen), then try once more.")
+        raise NotDone("The window in front is my own dashboard, so I did not type or press anything there. "
+                      "Open or click the app he meant first (open_app, then click_on_screen), then try once more.")
+    return app
+
+
+def _in_editor() -> bool:
+    """True only when macOS says the keyboard is in the text editor of a code app, and not in its terminal."""
+    from jarvis.tools import ax
+    _, _, words = ax.keyboard_focus()
+    return "editor" in words and "terminal" not in words
+
+
+def is_shell(app: str) -> bool:
+    return app in SHELL_APPS or app.startswith(("terminal", "iterm"))
+
+
+def runs_code(app: str) -> bool:
+    """Can this app run commands: a terminal, a code editor, or an app that could not be told?"""
+    return not app or is_shell(app) or app in CODE_APPS
+
+
+def _split_keys(keys: str) -> tuple[str, list[str]]:
+    """("cmd+shift+d") -> ("d", ["cmd", "shift"]). A bare return character is the Return key."""
+    text = re.sub(r"[\r\n\x03]+", "return", str(keys).lower().replace(" ", ""))
+    parts = [p for p in text.split("+") if p]
+    return (parts[-1], parts[:-1]) if parts else ("", [])
+
+
+def _combo(key: str, mods: list[str]) -> str:
+    """One spelling for each shortcut: "shift+command+D" -> "shift+cmd+d"."""
+    short = {"command down": "cmd", "shift down": "shift", "option down": "opt", "control down": "ctrl"}
+    have = {short.get(MODS.get(m, ""), m) for m in mods}
+    return "+".join([m for m in ("ctrl", "opt", "shift", "cmd") if m in have] + [key])
+
+
+def _lines(text: str) -> str:
+    """The text with one kind of line break. A bare carriage return is the Return key when it is typed, so no other
+    kind may slip through; other control characters are keys too (Ctrl-C, Ctrl-D) and are dropped."""
+    text = re.sub(r"\r\n|[\r\x03\x0b\x0c\x85\u2028\u2029]", "\n", str(text))
+    return re.sub(r"[\x00-\x08\x0e-\x1f\x7f]", "", text)
+
+
+def _typing_runs(app: str, text: str) -> bool:
+    """Could typing this text here run a command? In a terminal always (the question then shows the command). A line
+    break is a Return in an editor's terminal, so there it asks too, and when the app is not known."""
+    if is_shell(app):
+        return True
+    return "\n" in _lines(text) and (not app or app in LAUNCHERS or (app in CODE_APPS and not _in_editor()))
+
+
+def _keys_risky(app: str, keys: str) -> bool:
+    """Could this key or shortcut send, delete or run something in this app?"""
+    key, mods = _split_keys(keys)
+    combo = _combo(key, mods)
+    if not key:
+        return False
+    if is_shell(app):
+        return combo not in SHELL_SAFE_KEYS
+    sends = any(a in app for a in SENDING_APPS)
+    if key in ("return", "enter") or combo in ("ctrl+m", "ctrl+j"):       # Ctrl-M and Ctrl-J are Return as well
+        return (not app or sends or app in LAUNCHERS or (app in CODE_APPS and not _in_editor())
+                or (("cmd" in combo or "ctrl" in combo) and key in ("return", "enter")
+                    and any(b in app for b in WEB_BROWSERS)))             # Gmail and comment boxes send with it
+    if key == "v" and "cmd" in combo:                                     # what is copied may end in a line break
+        return not app or (app in CODE_APPS and not _in_editor())
+    if combo in SENDING_KEYS:
+        return not app or sends
+    if key in ("delete", "backspace"):
+        if "cmd" in combo:
+            return not app or any(a in app for a in TRASH_APPS)
+        if any(a in app for a in TRASH_APPS) and "finder" not in app:     # on a chosen mail or note it deletes it
+            from jarvis.tools import ax
+            return ax.keyboard_focus()[1] not in (*ax.EDITABLE_ROLES, "AXSearchField")
+    return False
+
+
+def _note_front() -> str:
+    """The app in front, noted for the question and for the handler (see _app_for)."""
+    app = _front_app()
+    registry.gate()["app"] = app
     return app
 
 
 def _keys_send(inp: dict) -> bool:
-    keys = str(inp.get("keys", "")).lower().replace(" ", "")
-    if keys.split("+")[-1] not in ("return", "enter"):
+    return _keys_risky(_note_front(), str(inp.get("keys", "")))
+
+
+def _text_asks(inp: dict) -> bool:
+    return _typing_runs(_note_front(), str(inp.get("text", "")))
+
+
+def _box_asks(inp: dict) -> bool:
+    app = _note_front()
+    return bool(inp.get("send")) or _typing_runs(app, str(inp.get("text", "")).rstrip("\r\n"))
+
+
+async def _asked_front() -> str:
+    """When he said yes to this call: the app he was asked about, brought back to the front if needed (answering on the
+    dashboard puts the dashboard in front). Empty when he was not asked, or the app was not known then."""
+    g = registry.gate()
+    asked = g.get("app", "") if g.get("approved") else ""
+    if asked and await asyncio.to_thread(_front_app) != asked:
+        await registry.osa(f'tell application "System Events" to set frontmost of (first process whose name is '
+                           f'{aq(asked)}) to true', timeout=5)
+        await asyncio.sleep(0.3)
+        now = await asyncio.to_thread(_front_app)
+        if now != asked:
+            raise NotDone(f"He said yes for {asked.title()}, but {now.title() or 'another app'} is in front now, so I did "
+                          "nothing. Open the right app and try once more.")
+    return asked
+
+
+async def _app_for(risky) -> str:
+    """The app that gets the keys, looked at again just before they are pressed: it may have changed since it was
+    decided whether to ask. When he said yes, it must be the app he was asked about. When he was not asked, risky(app)
+    must still be false."""
+    asked = await _asked_front()
+    app = await _guard_front()
+    if asked and app != asked:
+        raise NotDone(f"He said yes for {asked.title()}, but another app is in front now, so I did not type or press "
+                      "anything. Open the right app and try once more.")
+    blind_yes = registry.gate().get("approved") and not app      # asked because the app could not be told, and it still cannot
+    if not asked and not blind_yes and await asyncio.to_thread(risky, app):
+        raise NotDone(f"{app.title() or 'The app in front'} could run, send or delete something with that, and he was not "
+                      "asked, so I did not type or press anything. Try once more and he will be asked.")
+    return app
+
+
+def _clip_items():
+    """What is copied, every kind of it (an image, files, styled text), or None when macOS cannot be asked here."""
+    try:
+        from AppKit import NSPasteboard
+        items = []
+        for it in NSPasteboard.generalPasteboard().pasteboardItems() or []:
+            kinds = {str(k): it.dataForType_(k) for k in it.types()}
+            items.append({k: d for k, d in kinds.items() if d is not None})
+        return [i for i in items if i]
+    except Exception:
+        return None
+
+
+def _clip_put(items: list) -> bool:
+    try:
+        from AppKit import NSPasteboard, NSPasteboardItem
+        new = []
+        for kinds in items:
+            it = NSPasteboardItem.alloc().init()
+            for kind, data in kinds.items():
+                it.setData_forType_(data, kind)
+            new.append(it)
+        board = NSPasteboard.generalPasteboard()
+        board.clearContents()
+        return bool(board.writeObjects_(new))
+    except Exception:
         return False
-    front = _front_app()
-    return not front or any(a in front for a in SENDING_APPS)
+
+
+class _Copied(bytes):
+    """The copied text as bytes, which also remembers everything else that was copied with it (see _clip_items)."""
+    items = None
 
 
 async def _clip_get() -> bytes:
+    """What is copied now. Give this same value back to _clip_set and an image or a file comes back too."""
+    items = await asyncio.to_thread(_clip_items)
     p = await asyncio.create_subprocess_exec("pbpaste", stdout=asyncio.subprocess.PIPE,
                                              stderr=asyncio.subprocess.DEVNULL)
     out, _ = await p.communicate()
-    return out or b""
+    copied = _Copied(out or b"")
+    copied.items = items
+    return copied
 
 
 async def _clip_set(data: bytes) -> None:
+    items = getattr(data, "items", None)
+    if items and await asyncio.to_thread(_clip_put, items):
+        return
     p = await asyncio.create_subprocess_exec("pbcopy", stdin=asyncio.subprocess.PIPE)
     await p.communicate(data)
 
@@ -198,7 +404,7 @@ async def _clip_set(data: bytes) -> None:
 async def paste_text(text: str) -> None:
     """Put text into the field in front through the clipboard (works for every language and is
     instant), then give the user's clipboard back."""
-    old = await _clip_get()                              # raw bytes, nothing stripped
+    old = await _clip_get()                              # exactly as it was: text, image or files
     try:
         await _clip_set(str(text).encode())
         code, out = await registry.osa('tell application "System Events" to keystroke "v" using {command down}')
@@ -209,8 +415,18 @@ async def paste_text(text: str) -> None:
         raise ToolError(NO_ACCESS if "not allowed" in out.lower() or "1002" in out else out[:200])
 
 
+_TYPED = {"app": "", "text": "", "at": 0.0}             # what was typed last, for the question before a Return
+
+
+def _typed(app: str, text: str) -> None:
+    import time
+    _TYPED.update(app=app, text=text, at=time.time())
+
+
 async def type_text(text: str) -> str:
-    app = await _guard_front()
+    text = _lines(text)
+    app = await _app_for(lambda a: _typing_runs(a, text))
+    _typed(app, text)
     where = f" into {app.title()}" if app else ""
     if len(text) > 60 or not text.isascii() or "\n" in text:
         await paste_text(text)
@@ -225,12 +441,21 @@ async def type_into_box(box: str = "", text: str = "", send: bool = False) -> st
     """Type into a text box in the app in front, e.g. the ChatGPT box in the browser. box is a hint
     (ChatGPT, search, message...) or empty for the lowest box. send=True also presses Return (asks first)."""
     from jarvis.tools import ax
+    text = _lines(text).rstrip("\n")                     # a line break at the end is a Return: only send presses that
+    app = await _app_for(lambda a: bool(send) or _typing_runs(a, text))
     el = await asyncio.to_thread(ax.find_editable, box)
     if el is None:
         raise ToolError(f"I could not find a text box{' for ' + box if box else ''} in the app in front.")
-    await asyncio.to_thread(ax.focus, el)
+    if not await asyncio.to_thread(ax.focus, el):
+        raise ToolError(f"I found {box or 'the box'} but could not put the cursor in it, so I typed nothing. Click it, then "
+                        "use type_text.")
     await asyncio.sleep(0.15)
-    if not await asyncio.to_thread(ax.type_unicode, text):
+    if not registry.gate().get("approved") and await asyncio.to_thread(_typing_runs, app, text):
+        raise NotDone("That box may be a terminal and he was not asked, so I typed nothing. Try once more.")
+    _typed(app, text)
+    if "\n" in text:                                     # typed as keys, each line break would send what is above it
+        await paste_text(text)
+    elif not await asyncio.to_thread(ax.type_unicode, text):
         raise ToolError("Could not type into the box.")
     if send:
         await asyncio.sleep(0.1)
@@ -240,14 +465,14 @@ async def type_into_box(box: str = "", text: str = "", send: bool = False) -> st
 
 
 async def press_keys(keys: str) -> str:
-    parts = [p for p in str(keys).lower().replace(" ", "").split("+") if p]
-    if not parts:
+    key, names = _split_keys(keys)
+    if not key:
         raise ToolError("No key given.")
-    unknown = [m for m in parts[:-1] if m not in MODS]
+    unknown = [m for m in names if m not in MODS]
     if unknown:
         raise ToolError(f"I do not know the modifier {unknown[0]}. Use cmd, shift, alt or ctrl.")
-    app = await _guard_front()
-    key, mods = parts[-1], [MODS[m] for m in parts[:-1]]
+    app = await _app_for(lambda a: _keys_risky(a, keys))
+    mods = [MODS[m] for m in names]
     using = f" using {{{', '.join(mods)}}}" if mods else ""
     if key in KEY_CODES:
         cmd = f"key code {KEY_CODES[key]}{using}"
@@ -261,24 +486,47 @@ async def press_keys(keys: str) -> str:
     return f"Pressed {keys} in {app.title() or 'the app in front'}."
 
 
+def _asked_app(before: str) -> str:
+    """" in Terminal", for a question about the keyboard; empty when no app was noted."""
+    app = registry.gate().get("app", "")
+    return f"{before}{app.title()}" if app else ""
+
+
+def _short(text: str, n: int) -> str:
+    return text if len(text) <= n else text[:n] + "…"
+
+
+def _keys_more(i: dict) -> str:
+    """For the question before a key: what was just typed there, because that is what a Return sends or runs."""
+    import time
+    app = registry.gate().get("app", "")
+    if not app or _TYPED["app"] != app or time.time() - _TYPED["at"] > 120 or not _TYPED["text"]:
+        return ""
+    return f"typed there just before: {_TYPED['text']}"
+
+
 register(Tool("type_text", "Type text with the keyboard into whatever app is in front (open or focus the app "
-              "first). Does not press Return.", schema({"text": {"type": "string"}}, ["text"]), "Apps", 2,
-              type_text, lambda i: f"Typing: {str(i.get('text', ''))[:60]}"))
+              "first). Does not press Return. In a terminal it asks the user first: to run a command, use run_command.",
+              schema({"text": {"type": "string"}}, ["text"]), "Apps", 2,
+              type_text, lambda i: f"Typing{_asked_app(' into ')}: {_short(str(i.get('text', '')), 60)}", ask=_text_asks))
 register(Tool("type_into_box", "Type into a text box inside the app in front: a website's box (e.g. box='ChatGPT'), a search "
               "box, a message box. Leave box empty for the main box at the bottom. Does not send unless send is true "
               "(sending asks the user first).", schema({"box": {"type": "string"}, "text": {"type": "string"}, "send": {"type": "boolean"}}, ["text"]),
-              "Apps", 2, type_into_box, lambda i: f"Typing into {i.get('box') or 'the box'}",
-              ask=lambda i: bool(i.get("send"))))
+              "Apps", 2, type_into_box,
+              lambda i: f"{'Type and send' if i.get('send') else 'Typing'} in {i.get('box') or 'the box'}{_asked_app(', ')}",
+              ask=_box_asks))
 register(Tool("press_keys", "Press one key or shortcut in the app in front, e.g. 'return', 'cmd+t', 'cmd+shift+n', "
-              "'tab', 'escape', 'down'. Return inside a chat or mail app asks the user first.",
+              "'tab', 'escape', 'down'. Keys that send, delete or run something (Return in a chat, mail or terminal app) ask "
+              "the user first.",
               schema({"keys": {"type": "string"}}, ["keys"]), "Apps", 3, press_keys,
-              lambda i: f"Press {i.get('keys', '')}", ask=_keys_send))
+              lambda i: f"Press {i.get('keys', '')}{_asked_app(' in ')}", ask=_keys_send, more=_keys_more))
 register(Tool("open_app", "Open a Mac app by name (fuzzy match, e.g. 'chrome').",
               schema({"name": {"type": "string"}}, ["name"]), "Apps", 2, open_app,
               lambda i: f"Opening {i.get('name', 'an app')}"))
 register(Tool("quit_app", "Quit a whole running Mac app by name (every window and tab in it closes, unsaved work is lost). "
               "Never use this to close one tab or window: use close_tabs or press_keys. Asks the user first.",
-              schema({"name": {"type": "string"}}, ["name"]), "Apps", 3, quit_app, lambda i: f"Quitting {i.get('name', 'an app')}"))
+              schema({"name": {"type": "string"}}, ["name"]), "Apps", 3, quit_app,
+              lambda i: f"Quitting {_app_to_quit(str(i.get('name', ''))) or 'an app'}"))
 register(Tool("list_running_apps", "List the apps that are open right now.", schema(), "Apps", 1,
               list_running_apps, lambda i: "Listed running apps"))
 register(Tool("open_website", "Open a website. Give browser (for example Chrome or Safari) when the user names one.",
@@ -324,7 +572,7 @@ async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bo
     await open_app("Claude")
     await asyncio.sleep(1.5)
     if "claude" not in await asyncio.to_thread(_front_app):
-        raise ToolError("The Claude app did not come to the front, so I typed nothing.")
+        raise NotDone("The Claude app did not come to the front, so I typed nothing.")
     if code:                                              # Claude Code sessions sit under the Code tab
         try:
             await screen.click_target("Code tab at the top of the Claude app", False, False, "Code")
@@ -333,24 +581,24 @@ async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bo
             pass                                          # already on it, or the tab reads differently
     if chat.strip():
         try:
-            await screen.click_target(f"{chat} in the sidebar", False, False, chat)
+            await screen.click_target(f"{chat} in the sidebar", False, False, chat, check=False)
         except ToolError:
             try:
                 await screen.click_target("Code tab", False, False, "Code")
                 await asyncio.sleep(1.0)
-                await screen.click_target(f"{chat} in the sidebar", False, False, chat)
+                await screen.click_target(f"{chat} in the sidebar", False, False, chat, check=False)
             except ToolError:
-                raise ToolError(f"Claude is open but I cannot see a chat or session called {chat} in its "
-                                "sidebar. I typed nothing. Ask him for the exact name.") from None
+                raise NotDone(f"Claude is open but I cannot see a chat or session called {chat} in its "
+                              "sidebar. I typed nothing. Ask him for the exact name.") from None
         await asyncio.sleep(1.5)
         title = await _claude_chat_title()
         if chat.strip().lower() not in title.lower():
-            raise ToolError(f"I opened the Claude app but the chat in front is '{title or 'unknown'}', not {chat}. "
-                            "I typed nothing. Ask him to open it, or give the exact name.")
+            raise NotDone(f"I opened the Claude app but the chat in front is '{title or 'unknown'}', not {chat}. "
+                          "I typed nothing. Ask him to open it, or give the exact name.")
     else:
         title = await _claude_chat_title()
     if "claude" not in await asyncio.to_thread(_front_app):
-        raise ToolError("Claude lost the front before I could type, so I typed nothing.")
+        raise NotDone("Claude lost the front before I could type, so I typed nothing.")
     await paste_text(text)
     await asyncio.sleep(0.4)
     code, out = await registry.osa('tell application "System Events" to key code 36', timeout=10)

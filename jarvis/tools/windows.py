@@ -8,7 +8,6 @@ Ideas adapted from Atticus for Mac (MIT, github.com/SaarthurR/atticus-mac); the 
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 
 from jarvis.tools import registry
@@ -25,8 +24,9 @@ def _screen() -> tuple[float, float, float, float]:
     return float(b.origin.x), float(b.origin.y), float(b.size.width), float(b.size.height)
 
 
-def _place(app_name: str, layout: str) -> bool:
-    """Move and size the front window of the named running app. True if it worked."""
+def _place(app_name: str, layout: str) -> bool | str:
+    """Move and size the front window of the named running app. True if it worked, False when there is no such window,
+    or the reason it stayed where it was."""
     import AppKit
     import ApplicationServices as AS
     from Foundation import NSMakePoint, NSMakeSize
@@ -51,9 +51,14 @@ def _place(app_name: str, layout: str) -> bool:
     pos = AS.AXValueCreate(AS.kAXValueCGPointType, NSMakePoint(x0 + fx * w, y0 + fy * h))
     size = AS.AXValueCreate(AS.kAXValueCGSizeType, NSMakeSize(fw * w, fh * h))
     win = wins[0]
-    AS.AXUIElementSetAttributeValue(win, "AXPosition", pos)
-    AS.AXUIElementSetAttributeValue(win, "AXSize", size)
-    return True
+    err, full = AS.AXUIElementCopyAttributeValue(win, "AXFullScreen", None)
+    if err == 0 and full:
+        return "it is in full screen"
+    moved = AS.AXUIElementSetAttributeValue(win, "AXPosition", pos) == 0           # 0 is success
+    sized = AS.AXUIElementSetAttributeValue(win, "AXSize", size) == 0
+    if moved and sized:
+        return True
+    return "its window moved but cannot be resized" if moved else "its window does not let me move it"
 
 
 async def arrange_windows(placements: list) -> str:
@@ -69,7 +74,8 @@ async def arrange_windows(placements: list) -> str:
         if not app:
             continue
         ok = await asyncio.to_thread(_place, app, where)
-        (done if ok else missed).append(f"{app} {where}" if ok else f"{app} (not open or no window)")
+        (done if ok is True else missed).append(f"{app} {where}" if ok is True else
+                                                f"{app} ({ok or 'not open or no window'})")
     if not done:
         raise ToolError("I could not place any window: " + ", ".join(missed))
     msg = "Arranged " + ", ".join(done) + "."
@@ -80,7 +86,8 @@ async def search_content(query: str, folder: str = "") -> str:
     q = query.strip()
     if not q:
         raise ToolError("What should I look for inside the files?")
-    args = ["mdfind"] + (["-onlyin", str(Path(os.path.expanduser(folder)))] if folder else []) + [q]
+    from jarvis.tools.files import _p                     # the same rule as every file tool: his home, never secrets
+    args = ["mdfind"] + (["-onlyin", str(_p(folder))] if folder.strip() else []) + [q]
     code, out = await registry.sh(args, timeout=15)
     if code != 0:
         raise ToolError("Spotlight could not search right now.")

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
+import json
+import re
 import subprocess
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
@@ -22,6 +25,11 @@ class ToolError(Exception):
     """Expected failure: the message goes back to Claude as an error result."""
 
 
+class NotDone(ToolError):
+    """Failed before anything was typed or clicked, for a reason that can be put right (the wrong window in front).
+    Trying the same thing again is then the right move, so the repeat guard allows it."""
+
+
 @dataclass
 class Tool:
     name: str
@@ -35,6 +43,11 @@ class Tool:
     # a call it clears runs as level 2 (logged, no question). A level 1 or 2 tool with an ask
     # asks only when this says the call is risky (it never asks otherwise).
     ask: Optional[Callable[[dict], bool]] = None
+    # Anything the question should also show that is not in the input (which app gets the keys).
+    more: Optional[Callable[[dict], str]] = None
+    # Settles who or what the call is about before the question ("Sam" -> that very mail), so the question names it and
+    # the yes is for it. Gets the input, returns the call to ask about and run. A ToolError ends the call unasked.
+    resolve: Optional[Callable[[dict], Awaitable[dict]]] = None
 
     def must_ask(self, inp: dict) -> bool:
         if self.level < 3 and self.ask is None:
@@ -52,8 +65,38 @@ class Tool:
         except Exception:
             return self.name
 
+    def detail(self, inp: dict, summary: str) -> str:
+        """Everything the user is asked to allow, in full, for the question on screen: the summary is short and
+        may cut a command or a message. Empty when the summary already shows all of it."""
+        extra = ""
+        if self.more is not None:
+            try:
+                extra = self.more(inp) or ""
+            except Exception:
+                extra = ""
+        shown = {k: _plain(v) for k, v in inp.items() if k not in TARGET_IDS and v not in (None, "", False, [], {})}
+        if not extra and all(isinstance(inp[k], bool) or re.search(rf"(?<!\w){re.escape(v)}(?!\w)", summary)
+                             for k, v in shown.items()):
+            return ""
+        return "\n".join([f"{k}: {v}" for k, v in shown.items()] + ([extra] if extra else []))
+
     def definition(self) -> dict:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
+
+
+# What resolve adds to a call: which chat or mail exactly. It means nothing to a reader (the name is in the question).
+TARGET_IDS = {"jid", "thread", "message_id"}
+
+# Characters that are not seen but change what is seen: control characters, and the ones that turn text round.
+_UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _plain(v) -> str:
+    """An input as a person reads it, with nothing left out and hidden characters made visible."""
+    if v is True:
+        return "yes"
+    text = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+    return _UNSEEN.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
 
 
 REGISTRY: dict[str, Tool] = {}
@@ -131,7 +174,6 @@ REPEAT_WINDOW = 120.0
 def _repeated(name: str, inp: dict) -> str:
     """The same action with the same input, again and again, means the model is stuck in a loop
     (it typed "Make a video." eight times into the wrong window). Stop it and make it say so."""
-    import json
     import time
     now = time.time()
     sig = json.dumps(inp, sort_keys=True, default=str)
@@ -143,6 +185,44 @@ def _repeated(name: str, inp: dict) -> str:
         return (REPEAT_REFUSAL + " in the last two minutes and did not get the "
                 "result. Do not try it again. Tell him plainly what you did and what went wrong.")
     return ""
+
+
+def _forgive(name: str, inp: dict) -> None:
+    """The call just counted did nothing (NotDone), so it does not count as a repeat. Twice at most: a model that
+    keeps trying without putting the reason right is stuck too."""
+    sig = json.dumps(inp, sort_keys=True, default=str)
+    if sum(1 for _, n, sgn in _recent if n == name + " (not done)" and sgn == sig) >= 2:
+        return
+    for i in range(len(_recent) - 1, -1, -1):
+        if _recent[i][1:] == (name, sig):
+            _recent[i] = (_recent[i][0], name + " (not done)", sig)
+            return
+
+
+# What the gate knows about the tool call that is running: "approved" (he was asked and said yes), and whatever the
+# tool's own ask noted for its handler ("app": the app in front when he was asked).
+_GATE = contextvars.ContextVar("jarvis_gate", default=None)
+
+
+def gate() -> dict:
+    """The running call's notes. Outside a call: an empty dict, so nothing counts as approved."""
+    g = _GATE.get()
+    return g if g is not None else {}
+
+
+def _takes_detail(fn) -> bool:
+    try:
+        ps = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "detail" or p.kind is p.VAR_KEYWORD for p in ps)
+
+
+async def _question(ask, *args, detail: str, **kw) -> bool:
+    """Ask him, with the full text of what he is allowing."""
+    if detail and _takes_detail(ask):
+        kw["detail"] = detail
+    return bool(await ask(*args, **kw))
 
 
 # Tools that act on what is on screen or type into apps: the screen edge glows while they run.
@@ -159,7 +239,8 @@ def learned_yes(t: "Tool") -> bool:
 
 
 async def needs_ok(name: str, inp: dict) -> bool:
-    """Would running this ask the user first? The same answer execute() acts on, for callers that cannot ask."""
+    """Would running this ask the user first? The same answer execute() acts on, for callers that cannot ask. The
+    call is not resolved for this (that can open a page): every tool with a resolve is in ALWAYS_ASK."""
     t = REGISTRY.get(name)
     if t is None:
         return False
@@ -180,6 +261,23 @@ async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
 
 
 async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
+    token = _GATE.set({"approved": False})
+    try:
+        return await _gated(name, inp)
+    finally:
+        _GATE.reset(token)
+
+
+async def _resolved(t: Tool, inp: dict) -> dict:
+    """The call to ask about and run (see Tool.resolve). An id in the model's own input is dropped: the question does
+    not show ids, so it could name one person and reach another."""
+    if t.resolve is None:
+        return inp
+    known = t.input_schema.get("properties", {})
+    return await t.resolve({k: v for k, v in inp.items() if k in known or k not in TARGET_IDS})
+
+
+async def _gated(name: str, inp: dict | None) -> tuple[bool, str]:
     inp = inp if isinstance(inp, dict) else {}
     t = REGISTRY.get(name)
     if t is None:
@@ -194,13 +292,6 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
             jobs.check_step(job)
         except jobs.JobStopped as e:
             return False, str(e)
-        if name in ALWAYS_ASK or await asyncio.to_thread(t.must_ask, inp):
-            from jarvis import agents
-            if not await agents.await_approval(job, name, inp, summary):
-                return False, "The user did not allow that step, so it was skipped. Carry on without it."
-            job_ok = True                                  # allowed by the user for this job: no second question
-    if job:
-        jobs.log(job, f"Doing: {summary}")
     again = _repeated(name, inp)
     if again:
         actionlog.log(name, inp, t.level, "blocked", again)
@@ -210,26 +301,53 @@ async def _execute(name: str, inp: dict | None) -> tuple[bool, str]:
         actionlog.log(name, inp, t.level, "off", OFF_MESSAGE)
         hub.activity(f"{t.group} is off: skipped {summary}", "warn", t.level)
         return False, OFF_MESSAGE
-    asks = (await asyncio.to_thread(t.must_ask, inp) or name in ALWAYS_ASK) and not job_ok
+    try:
+        call = await _resolved(t, inp)             # inp stays as it was asked, for the repeat guard and for recipes
+    except asyncio.CancelledError:
+        actionlog.log(name, inp, t.level, "cancelled", "")
+        raise
+    except Exception as e:  # noqa: BLE001
+        if isinstance(e, NotDone):
+            _forgive(name, inp)
+        msg = str(e) if isinstance(e, ToolError) else f"Error: {type(e).__name__}: {e}"
+        actionlog.log(name, inp, t.level, "error", msg)
+        if job:
+            jobs.log(job, f"Could not: {summary}. {msg[:140]}")
+        hub.activity(f"Could not: {summary}", "warn", t.level)
+        return False, msg
+    summary = t.describe(call)
+    if job:
+        if name in ALWAYS_ASK or await asyncio.to_thread(t.must_ask, call):
+            from jarvis import agents
+            summary = t.describe(call)                     # again: the ask may have noted the app it is about
+            if not await _question(agents.await_approval, job, name, call, summary, detail=t.detail(call, summary)):
+                return False, "The user did not allow that step, so it was skipped. Carry on without it."
+            job_ok = True                                  # allowed by the user for this job: no second question
+        jobs.log(job, f"Doing: {summary}")
+    asks = not job and (await asyncio.to_thread(t.must_ask, call) or name in ALWAYS_ASK)   # (a job was asked above)
     level = t.level if (asks or t.level < 3) else 2
     if asks and learned_yes(t):
         asks = False                                   # you have said yes to this many times: no question
         hub.activity(f"Did without asking (you always said yes): {summary}", "tool", 2)
     if asks:
-        allowed = await hub.ask_permission(summary, tool=name)
+        summary = t.describe(call)                     # again: the ask may have noted the app it is about
+        allowed = await _question(hub.ask_permission, summary, tool=name, detail=t.detail(call, summary))
         if name not in ALWAYS_ASK:
             from jarvis import approvals
             approvals.record(name, bool(allowed))
         if not allowed:
             actionlog.log(name, inp, level, "denied", DENIED_MESSAGE)
             return False, DENIED_MESSAGE
+    gate()["approved"] = asks or job_ok
     try:
-        result = await t.handler(**inp)
+        result = await t.handler(**call)
         result = str(result)
     except asyncio.CancelledError:
         actionlog.log(name, inp, level, "cancelled", "")
         raise
     except ToolError as e:
+        if isinstance(e, NotDone):
+            _forgive(name, inp)
         actionlog.log(name, inp, level, "error", str(e))
         if job:
             jobs.log(job, f"Could not: {summary}. {str(e)[:140]}")
