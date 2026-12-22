@@ -18,7 +18,7 @@
   function drawEq() {
     const w = eq.width, h = eq.height, gap = 3, bw = (w - gap * (BARS - 1)) / BARS;
     eqx.clearRect(0, 0, w, h);
-    eqx.fillStyle = getComputedStyle(document.body).getPropertyValue("--acc").trim() || "#57cfff";
+    eqx.fillStyle = getComputedStyle(document.body).getPropertyValue("--state").trim() || "#57cfff";
     levels.forEach((v, i) => {
       const bh = Math.max(2, Math.min(1, v) * h);                 // never less than a 2 px dot, so the strip is always there
       eqx.globalAlpha = v > 0.02 ? 0.95 : 0.35;
@@ -62,11 +62,14 @@
         (ev.transcript || []).slice(-30).forEach((t) => add(t.role, t.text, true));
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Say "Jarvis", or type here.</p>';
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
+        hints(ev.suggestions, ev.proactive);
         if (ev.stats) setBattery({ ...ev.stats, __server: true });
         micAsleep = !!ev.mic_sleeping; setMicOff(!!ev.listening_paused);
         if (ev.status) showStatus(ev.status);
         setState(ev.state || "idle"); break;
       case "state": setState(ev.state); break;
+      case "suggestions": hints(ev.items); break;
+      case "proactive": hints(null, ev); break;
       case "status": showStatus(ev.status); break;
       case "accent": window.JarvisAccent.apply(ev.hex, cores); break;
       case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; netOn = ev.online !== false; focusOn = !!ev.focus; setState(shown); break;
@@ -169,6 +172,32 @@
   function updateHold() { native({ hold: asks.size > 0 || attached.length > 0 || uploading > 0 || dragDepth > 0 }); }
   $("yes").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: true });
   $("no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
+
+  // ---------------------------------------------------------------- the best suggestion, on one line
+  // Only shown: it never opens the notch, holds it open or takes the keyboard. The dashboard has the why and the rest.
+  let hintList = [], hintOn = true, hint = null, hintAt = 0;
+  function hints(items, setting) {
+    if (setting) hintOn = setting.on !== false;
+    if (items || !setting) hintList = Array.isArray(items) ? items : [];
+    drawHint();
+  }
+  function drawHint() {
+    const best = hintOn ? hintList.find((x) => x && x.id != null && x.title && !(x.expires && x.expires * 1000 < Date.now())) || null : null;
+    if ((best && best.id) !== (hint && hint.id)) hintAt = performance.now();
+    hint = best; $("hint").hidden = !best; if (!best) return;
+    $("hint-t").textContent = best.title; $("hint-t").title = best.why ? `${best.title}. ${best.why}` : best.title;
+    const yes = String(best.yes || "Yes");                     // a long label would leave no room for what it is about
+    $("hint-yes").textContent = yes.length > 14 ? "Yes" : yes; $("log").scrollTop = $("log").scrollHeight; $("hint-yes").title = yes;
+    $("hint-yes").setAttribute("aria-label", `${yes}: ${best.title}`); $("hint-later").setAttribute("aria-label", `Later: ${best.title}`);
+  }
+  $("hint").addEventListener("mousedown", (e) => e.preventDefault());        // a press leaves the keyboard where it was
+  [["hint-yes", "yes"], ["hint-later", "later"]].forEach(([id, answer]) => {
+    $(id).onclick = (e) => {
+      if (!hint || e.detail && performance.now() - hintAt < 450) return;     // a double click must not answer the next one too
+      if (send({ type: "suggestion_answer", id: hint.id, answer })) { hintList = hintList.filter((x) => x !== hint); drawHint(); }
+    };
+  });
+  setInterval(drawHint, 30000);
 
   // ---------------------------------------------------------------- files: drop, paste, chips
   const attached = [];

@@ -9,7 +9,11 @@
     --mono: "SF Mono", ui-monospace, Menlo, monospace; }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; color: var(--ink);
     font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-user-select: none; cursor: default; }
-  body[data-state="waiting_permission"] { --acc: #ffb24a; }
+  /* what he is doing, in the same colours as the dashboard (core.js); idle is the owner's own colour */
+  body { --state: var(--acc-ink, var(--acc)); }
+  body[data-state="listening"] { --state: rgb(79, 214, 160); }
+  body[data-state="speaking"] { --state: rgb(86, 180, 255); }
+  body[data-state="thinking"], body[data-state="waiting_permission"] { --state: rgb(242, 180, 84); }
   /* The window never changes size: the shell grows and shrinks here, on the compositor, so it stays smooth. */
   .shell { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: var(--notch); height: var(--bar);
     background: var(--bg); border-radius: 0 0 12px 12px; overflow: hidden;
@@ -51,25 +55,33 @@
   .ask-d { flex: 1; min-height: 0; margin: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.45 var(--mono); color: var(--ink); -webkit-user-select: text; }
   .ask-d[hidden] { display: none; }
   .ask button { background: #2a1d08; color: #ffd18a; border: 1px solid #ffb24a55; border-radius: 7px; padding: 2px 8px; font: 600 11px var(--mono); cursor: pointer; }
+  /* the best suggestion, one line: it gives way to a question, and to files being attached */
+  .hint { display: flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 12px; }
+  .hint[hidden], .ask.on ~ .hint, .chips:not(:empty) ~ .hint, .reviewing .hint { display: none; }
+  .hint span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+  .hint button { flex: none; max-width: 130px; height: 22px; padding: 0 9px; border: 1px solid #2a3d4b; border-radius: 7px; background: none; color: #a9bccb; font: 11.5px -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hint #hint-yes { border-color: var(--acc); color: var(--acc-hot, #eaf6ff); }
+  .hint button:hover { background: #14232e; color: var(--ink); }
+  button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
   form { display: flex; align-items: center; gap: 4px; margin-top: 7px; background: #0b1720; border: 1px solid var(--line); border-radius: 18px; padding: 2px 3px 2px 12px; }
   form:focus-within { border-color: var(--acc); }
   input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--ink); font: 12.5px -apple-system, sans-serif; padding: 6px 0; -webkit-user-select: text; }
   .ic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; background: none; border: 0; border-radius: 50%; color: var(--dim); cursor: pointer; padding: 0; }
   .ic:hover { color: var(--ink); background: #14232e; }
-  .ic.go { color: #00131c; background: var(--acc); }
+  .ic.go { color: var(--on-acc, #00131c); background: var(--acc); }
   .ic.off { color: #ff6b6b; }
   .ic.off .slash { display: inline !important; }
-  .ic.held { color: #00131c; background: var(--acc); }
+  .ic.held { color: var(--on-acc, #00131c); background: var(--acc); }
   .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
   /* left: the core, with the state under it; small icons appear on hover */
   .side { width: 104px; flex: none; display: flex; flex-direction: column; align-items: center; position: relative; }
   #big { width: 104px; height: 60px; margin-top: 14px; }
   #eq { width: 96px; height: 14px; margin-top: 2px; opacity: .9; }
-  .statusline { display: block; max-width: 100%; margin-top: 3px; background: none; border: 0; padding: 0; font: 11px var(--mono); color: var(--acc); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .statusline { display: block; max-width: 100%; margin-top: 3px; background: none; border: 0; padding: 0; font: 11px var(--mono); color: var(--acc-ink, var(--acc)); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .statusline:hover { text-decoration: underline; }
   .word { font: 600 11px/1 var(--mono); letter-spacing: .04em; color: var(--dim); margin-top: 2px; white-space: nowrap; }
-  body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word { color: var(--acc); }
+  body[data-state="listening"] .word, body[data-state="speaking"] .word, body[data-state="thinking"] .word, body[data-state="waiting_permission"] .word { color: var(--state); }
   body.offline .word { color: #ff5b5b; }
   .corner { position: absolute; top: 0; left: -4px; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity .15s; }
   .panel:hover .corner { opacity: 1; }
@@ -94,6 +106,7 @@
       <div class="chips" id="chips"></div>
       <pre class="ask-d" id="ask-d" hidden></pre>
       <div class="ask" id="ask"><span id="ask-t"></span><button id="yes">Allow</button><button id="no">Deny</button></div>
+      <div class="hint" id="hint" hidden role="group" aria-label="Jarvis noticed"><span id="hint-t"></span><button id="hint-yes" type="button"></button><button id="hint-later" type="button">Later</button></div>
       <form id="say" autocomplete="off">
         <input id="text" placeholder="Ask Jarvis" aria-label="Message">
         <button class="ic" type="button" id="talk" title="Hold to talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
