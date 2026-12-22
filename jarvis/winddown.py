@@ -37,7 +37,7 @@ async def run(hub, speak, every: float = 300.0) -> None:
     await asyncio.sleep(60)
     while True:
         try:
-            text = None if (hub.busy or hub.state != "idle" or autopilot.focusing()) else \
+            text = None if (not autopilot.may_speak(hub) or autopilot.focusing()) else \
                 line(shown_day=settings.get("winddown_day", ""))
             if text:
                 settings.put("winddown_day", dt.date.today().isoformat())

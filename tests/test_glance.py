@@ -26,6 +26,7 @@ def test_mail_count_is_kept_for_notch(monkeypatch):
     class Hub:
         busy = False
         state = "idle"
+        quiet = True
         def activity(self, *a, **k): pass
         def say(self, *a, **k): pass
         def emit(self, *a, **k): pass

@@ -8,10 +8,11 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import re
 import time
 import uuid
 
-from jarvis import config
+from jarvis import config, store
 from jarvis.core import hub as _hub
 
 FILE = config.DATA_DIR / "reminders.json"
@@ -19,11 +20,7 @@ EVERY = 20
 
 
 def _load() -> list[dict]:
-    try:
-        d = json.loads(FILE.read_text())
-        return d if isinstance(d, list) else []
-    except Exception:
-        return []
+    return store.load_json(FILE, list, "reminders")
 
 
 KEEP = 300
@@ -35,10 +32,69 @@ def _save(items: list[dict]) -> None:
     config.save_text(FILE, json.dumps(config.trim_finished(items, KEEP, lambda x: x.get("done")), indent=1))
 
 
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_DAY_WORD = re.compile(r"(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday|r|rs|s)?s?")
+_FILLER = {"every", "each", "single", "on", "and", "the", "all", "of", "in", "at", "morning", "mornings", "afternoon",
+           "afternoons", "evening", "evenings", "night", "nights"}
+
+
+def repeat_rule(text: str) -> str:
+    """How often, as it is saved: "day", "week" (the same weekday as the first time) or the days it comes on
+    ("mon", "mon,wed,fri"). Raises ValueError for anything else ("month", "every other day"): never a guess."""
+    low = re.sub(r"\b(week) ?(day|end)", r"\1\2", str(text).lower())
+    low = re.sub(r"\s*(?:-|–|\bto\b|\bthrough\b|\btill\b|\buntil\b)\s*", " to ", low)
+    words = [w for w in re.findall(r"[^\s,;&+/.]+", low) if w not in _FILLER]
+    if not words or words in (["day"], ["days"], ["daily"], ["everyday"]):
+        return "day"
+    if words in (["week"], ["weekly"]):
+        return "week"
+    if words[0] in ("week", "weekly"):                       # "every week on monday"
+        words = words[1:]
+    days: set[int] = set()
+    span = False
+    last = None
+    for w in words:
+        m = _DAY_WORD.fullmatch(w)
+        if m:
+            n = _DAYS.index(m.group(1))
+            days |= {(last + i) % 7 for i in range((n - last) % 7 + 1)} if span else {n}     # "monday to friday"
+            span, last = False, n
+        elif w == "to" and last is not None and not span:
+            span = True
+        elif w in ("weekday", "weekdays") and not span:
+            days |= {0, 1, 2, 3, 4}
+            last = None
+        elif w in ("weekend", "weekends") and not span:
+            days |= {5, 6}
+            last = None
+        else:
+            raise ValueError(f"cannot repeat {text!r}")
+    if span:
+        raise ValueError(f"cannot repeat {text!r}")
+    return "day" if len(days) == 7 else ",".join(_DAYS[n] for n in sorted(days))
+
+
+def repeat_days(rule: str) -> set[int]:
+    """The weekdays (Monday 0) a saved rule names; empty for "day" and "week"."""
+    return {_DAYS.index(d) for d in str(rule).split(",") if d in _DAYS}
+
+
+def repeat_text(rule: str) -> str:
+    """A saved rule in words: "every day", "every weekday", "every Monday and Thursday"."""
+    days = sorted(repeat_days(rule))
+    if not days:
+        return "every week" if rule == "week" else "every day"
+    if days == [0, 1, 2, 3, 4]:
+        return "every weekday"
+    names = [DAY_NAMES[n] for n in days]
+    return "every " + (", ".join(names[:-1]) + " and " if names[1:] else "") + names[-1]
+
+
 def add(title: str, when: dt.datetime, repeat: str = "") -> dict:
     item = {"id": uuid.uuid4().hex[:8], "title": " ".join(str(title).split()), "at": when.timestamp(), "done": False}
-    if repeat in ("day", "week"):
-        item["repeat"] = repeat
+    if repeat:
+        item["repeat"] = repeat_rule(repeat)
     _save(_load() + [item])
     return item
 
@@ -50,10 +106,14 @@ def due(now: float | None = None) -> list[dict]:
 
 def next_time(at: float, repeat: str, now: float | None = None) -> float:
     """The next occurrence of a repeating reminder, always in the future (a Mac asleep for days skips, not floods)."""
-    step = 86400 * (7 if repeat == "week" else 1)
     now = now or time.time()
-    while at <= now:
-        at += step
+    days = repeat_days(repeat)
+    step = dt.timedelta(days=7 if repeat == "week" else 1)
+    when = first = dt.datetime.fromtimestamp(at)      # by the clock on the wall: 07:30 stays 07:30 when it changes
+    while at <= now or (days and when.weekday() not in days):
+        when += step
+        at += round(when.timestamp() - first.timestamp())
+        first = when
     return at
 
 
@@ -127,13 +187,15 @@ async def notify_mac(line: str) -> bool:
 async def fire_due(hub) -> int:
     """Deliver every reminder that is due now (once each). Returns how many were delivered."""
     ready = due()
-    if not ready or hub.busy or hub.state != "idle":
+    from jarvis import autopilot
+    if not ready or not autopilot.may_speak(hub):
         return 0                                           # busy: stays due, and is tried again next round
     for x in ready:
         line = spoken_line(x["title"])
         hub.activity(line, "ask")
         hub.say("jarvis", line)
         hub.emit("announce", text=line)
+        mark_done([x["id"]])                               # said: "snooze" right now means this one, not an older one
         await notify_mac(line)                             # visible and audible even if the voice is not heard
         try:
             from . import phone
@@ -141,7 +203,6 @@ async def fire_due(hub) -> int:
                 await phone.notify(line, title="Reminder")
         except Exception:
             pass
-    mark_done([x["id"] for x in ready])
     return len(ready)
 
 

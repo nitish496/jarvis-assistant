@@ -14,27 +14,53 @@ import time
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, register, schema
 
-MEDIA_RE = re.compile(r"WebKit Media Playback|HTMLMediaElement|Media Playback", re.I)
+MEDIA_RE = re.compile(r"WebKit Media Playback|HTMLMediaElement|Media Playback|\"Playing audio\"", re.I)
+BROWSERS = ("Safari", "Google Chrome")
+PLAYERS = ("Music", "Spotify")          # these say themselves whether they play
 PLAY_PAUSE_KEY = 16          # NX_KEYTYPE_PLAY on the Mac keyboard
+
+
+def _sources(out: str) -> list[str]:
+    """Who is playing sound, from the text of `pmset -g assertions`. Browsers say it themselves ("Playing audio",
+    "WebKit Media Playback"); for other apps the sound system holds an "audio-out" entry in their name. The rules
+    for reading it are voice/media.py's, which also leave out Jarvis's own voice."""
+    from jarvis.voice import media
+    blocks: list[tuple[int, str, str]] = []
+    for line in out.splitlines():
+        m = media._HEAD.match(line)
+        if m:
+            blocks.append((int(m.group(1)), m.group(2), line))
+        elif blocks and line.startswith(("\t", "    ")):
+            blocks[-1] = (*blocks[-1][:2], blocks[-1][2] + "\n" + line)
+    found = set()
+    for pid, owner, text in blocks:
+        if MEDIA_RE.search(text):
+            if not media._ignored(pid, owner):
+                found.add(_app_name(owner, text))
+        elif "audio-out" in text.lower() and "coreaudiod" in owner.lower():
+            m = media._CREATED.search(text)
+            who = media._proc_name(int(m.group(1))) if m else ""
+            if not m or media._ignored(int(m.group(1)), who):
+                continue
+            name = _app_name(who.rsplit("/", 1)[-1])
+            if name not in BROWSERS:             # they speak for themselves, and this entry outlives a paused video
+                found.add(name)
+    return sorted(found)
+
+
+def _app_name(owner: str, text: str = "") -> str:
+    low = f"{owner} {text}".lower()
+    if "chrome" in low:
+        return "Google Chrome"
+    if "webkit" in low or "safari" in low:
+        return "Safari"
+    return next((p for p in PLAYERS if owner.lower() == p.lower()), owner or "an app")
 
 
 async def playing_sources() -> list[str]:
     """Names of what holds media playback right now, from macOS's own power assertions."""
     code, out = await registry.zsh("pmset -g assertions", timeout=5)
-    if code != 0:
-        return []
-    found = []
-    for line in out.splitlines():
-        if MEDIA_RE.search(line):
-            m = re.search(r'named: "([^"]+)"', line)
-            who = re.search(r"pid \d+\((\w+)\)", line)
-            name = (who.group(1) if who else "") or "an app"
-            if "Safari" in line or "WebKit" in line:
-                name = "Safari"
-            elif "Chrome" in line:
-                name = "Google Chrome"
-            found.append(name)
-    return sorted(set(found))
+    return await asyncio.to_thread(_sources, out) if code == 0 else []      # (it asks ps who a process is)
 
 
 PAUSE_JS = "document.querySelectorAll('video,audio').forEach(function(m){m.pause()});'done'"
@@ -66,35 +92,60 @@ def _press_play_pause() -> None:
         Quartz.CGEventPost(0, ev.CGEvent())
 
 
-async def _music_app_state() -> str:
-    code, out = await registry.osa('if application "Music" is running then\n tell application "Music" to player state as string\nelse\n "not running"\nend if', timeout=5)
+async def _player_state(app: str) -> str:
+    code, out = await registry.osa(f'if application "{app}" is running then\n tell application "{app}" to player state as string\nelse\n "not running"\nend if', timeout=5)
     return out.strip() if code == 0 else ""
 
 
+async def _music_app_state() -> str:
+    return await _player_state("Music")
+
+
+async def _heard() -> list[str]:
+    """Everything playing now. Music and Spotify are asked directly: what they say counts over the sound system's
+    entry, which stays for a while after a pause."""
+    names = set(await playing_sources())
+    for app, state in (("Music", await _music_app_state()), ("Spotify", await _player_state("Spotify"))):
+        if state == "playing":
+            names.add(app)
+        elif state:
+            names.discard(app)
+    return sorted(names)
+
+
+async def _pause_players(names: list[str]) -> None:
+    for app in PLAYERS:
+        if app in names:
+            await registry.osa(f'tell application "{app}" to pause', timeout=5)
+
+
 async def stop_media() -> str:
-    before = await playing_sources()
-    music = await _music_app_state()
-    if not before and music != "playing":
+    before = await _heard()
+    if not before:
         return "Nothing is playing right now."
-    if music == "playing":
-        await registry.osa('tell application "Music" to pause', timeout=5)
-    for app in ("Safari", "Google Chrome"):
-        if any(app.split()[-1] in x or x == app for x in before) or (app == "Safari" and "Safari" in before):
+    await _pause_players(before)
+    for app in BROWSERS:
+        if app in before:
             await pause_all_browser_media(app)
-    await asyncio.sleep(0.6)
-    if not await playing_sources() and await _music_app_state() != "playing":
-        return f"Stopped the sound from {', '.join(before) or 'Music'}."
+    # A browser takes a few seconds to report that its sound ended. Pressing Play/Pause meanwhile would start the
+    # video again, so it gets that time first.
+    for _ in range(5):
+        await asyncio.sleep(0.6)
+        left = await _heard()
+        if not left:
+            return f"Stopped the sound from {', '.join(before)}."
+        if not any(b in left for b in BROWSERS):
+            break
     # Still audible: press Play/Pause once more, which reaches whatever app holds the sound.
     await asyncio.to_thread(_press_play_pause)
     await asyncio.sleep(0.8)
-    left = await playing_sources()
-    if await _music_app_state() == "playing":          # the toggle may have resumed Music, which pmset cannot see
-        await registry.osa('tell application "Music" to pause', timeout=5)
+    left = await _heard()
+    if any(p in left for p in PLAYERS):                # the toggle may have resumed it
+        await _pause_players(left)
         await asyncio.sleep(0.4)
-        if await _music_app_state() == "playing":
-            left = sorted(set(left) | {"Music"})
+        left = await _heard()
     if not left:
-        return f"Stopped the sound from {', '.join(before) or 'Music'}."
+        return f"Stopped the sound from {', '.join(before)}."
     raise ToolError(f"I could not silence {', '.join(left)}. It may need a click on the page itself.")
 
 

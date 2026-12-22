@@ -53,23 +53,31 @@ register(Tool("set_focus", "Focus mode: hold spoken mail and battery news for a 
               summary=lambda i: f"Focus for {i.get('minutes', '')} minutes"))
 
 
-async def repeat_reminder(title: str, time: str, every: str = "day") -> str:
+async def repeat_reminder(title: str, time: str, every="day") -> str:
     from jarvis.tools.registry import ToolError
     try:
         h, m = (int(x) for x in time.strip().split(":"))
         assert 0 <= h < 24 and 0 <= m < 60
     except Exception:  # noqa: BLE001
         raise ToolError("I need the time like 07:30.")
-    every = "week" if "week" in every.lower() else "day"
-    at = dt.datetime.now().replace(hour=h, minute=m, second=0, microsecond=0)
-    if at <= dt.datetime.now():
+    try:
+        rule = reminders.repeat_rule(", ".join(map(str, every)) if isinstance(every, (list, tuple)) else every)
+    except ValueError:
+        raise ToolError("I can repeat a reminder every day, every week, on weekdays, on weekends or on days he names, "
+                        "like monday and thursday. Not monthly or every other day.")
+    now, days = dt.datetime.now(), reminders.repeat_days(rule)
+    at = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    while at <= now or (days and at.weekday() not in days):
         at += dt.timedelta(days=1)
-    reminders.add(title, at, repeat=every)
-    return f"I will remind you every {every} at {h:02d}:{m:02d}: {title}."
+    reminders.add(title, at, repeat=rule)
+    on = f" on {at:%A}s" if rule == "week" else ""
+    return f"I will remind you {reminders.repeat_text(rule)} at {h:02d}:{m:02d}{on}: {title}."
 
 
-register(Tool("add_repeating_reminder", "A reminder that comes back every day or every week at a time (HH:MM, 24-hour). Spoken by Jarvis.",
-              {"type": "object", "properties": {"title": {"type": "string"}, "time": {"type": "string"}, "every": {"type": "string"}},
+register(Tool("add_repeating_reminder", "A reminder that comes back at a time (HH:MM, 24-hour) every day, every week or on certain weekdays. Spoken by Jarvis.",
+              {"type": "object", "properties": {"title": {"type": "string"}, "time": {"type": "string"}, "every": {
+                  "type": "string", "description": "day (default), weekdays, weekends, or the days he named: 'monday', "
+                  "'monday, wednesday, friday'. 'week' only when he said weekly without a day."}},
                "required": ["title", "time"]}, "Tasks", 1, repeat_reminder,
               summary=lambda i: f"Repeating reminder: {i.get('title', '')}"))
 

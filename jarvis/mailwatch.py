@@ -51,11 +51,10 @@ needing = 0          # last count of mail that needs him (for the notch glance l
 async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     """One pass. Returns the messages announced."""
     hub = hub or _hub
-    from . import power
+    from . import autopilot, power
     if rows is None and power.away(0):          # locked or display off: nobody to tell, do not wake Mail or Safari
         return []
     if rows is None:
-        from . import autopilot
         if autopilot.quiet_now():                   # night: no talking; the mail waits and is said in the morning
             return []
         from .tools.mail import unread_rows
@@ -73,12 +72,11 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
     new = [r for r in need if _mid(r) not in seen]
     if not new:
         return []
-    if hub.busy or hub.state != "idle":              # he is mid-request: tell him at the next check
+    if not autopilot.may_speak(hub):                 # he is mid-request: tell him at the next check
         return []
     new.sort(key=lambda r: -r["score"])
     line = line_for(new)
     try:
-        from . import autopilot
         line += autopilot.line_for(autopilot.follow_up(new))      # decided on his own: a reminder to deal with it
     except Exception:
         pass

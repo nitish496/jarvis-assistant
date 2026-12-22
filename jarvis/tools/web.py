@@ -72,7 +72,14 @@ def _check_public_url(url: str) -> str:
     if u.scheme not in ("http", "https") or not u.hostname:
         raise ToolError("I can only read http and https pages.")
     import ipaddress
-    host = u.hostname.strip("[]")
+
+    import yarl
+    try:                                          # the host the connection will use: "１２７.0.0.1" becomes 127.0.0.1
+        host = (yarl.URL(url).host or "").strip("[]").rstrip(".")
+    except ValueError:
+        host = ""
+    if not host:
+        raise ToolError("That is not a web address I can read.")
     try:
         ipaddress.ip_address(host.split("%")[0])
         literal = True
@@ -96,6 +103,9 @@ async def _get(url: str, timeout: float = 12.0, headers: dict | None = None, pub
             await resolver.close()
 
 
+_NOT_A_PAGE = "That link is {}, not a web page, so I cannot read it as text. Open it in the browser for him instead."
+
+
 async def _fetch(url: str, timeout: float, headers: dict | None, resolver) -> str:
     import aiohttp
     public_only = resolver is not None
@@ -111,12 +121,17 @@ async def _fetch(url: str, timeout: float, headers: dict | None, resolver) -> st
                     continue
                 if r.status >= 400:
                     raise ToolError(f"The site answered with error {r.status}.")
+                kind = r.headers.get("Content-Type", "").split(";")[0].strip().lower() if public_only else ""
+                if kind and not re.search(r"^text/|html|xml|json|javascript", kind):
+                    raise ToolError(_NOT_A_PAGE.format("a PDF" if kind.endswith("/pdf") else f"a file ({kind[:40]})"))
                 raw = b""                                     # a page's text is in its first MB: never buffer a huge file
                 while len(raw) < _MAX_BODY:
                     chunk = await r.content.read(_MAX_BODY - len(raw))
                     if not chunk:
                         break
                     raw += chunk
+                if public_only and raw.startswith(b"%PDF-"):      # sent without saying so
+                    raise ToolError(_NOT_A_PAGE.format("a PDF"))
                 try:
                     return raw.decode(r.charset or "utf-8", errors="replace")
                 except LookupError:                   # a misspelled charset ("utf8mb4"): read it as UTF-8
@@ -125,7 +140,8 @@ async def _fetch(url: str, timeout: float, headers: dict | None, resolver) -> st
 
 
 def _text(page: str) -> str:
-    page = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header|form)\b.*?</\1>", " ", page)
+    # Not <form>: many sites (ASP.NET) put the whole page in one.
+    page = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header|select|button)\b.*?</\1>", " ", page)
     page = re.sub(r"(?s)<[^>]+>", " ", page)
     return re.sub(r"\s+", " ", html.unescape(page)).strip()
 
@@ -163,15 +179,26 @@ async def read_webpage(url: str) -> str:
     return text[:3500]
 
 
+# About him, not a friend: "He lives in Pune.", "His city is Pune." Where he lives counts before where he is from.
+_WHO = r"(?:he|she|they|i|(?:the )?user{name})(?: (?:currently|now|also))?"
+_LIVES = (_WHO + r" (?:(?:lives?|stays?) (?:in|at)|(?:is|am|are) (?:(?:currently |now )?(?:living|staying|based) in))",
+          r"(?:his|her|their|my|the user's) (?:(?:home|current) )?(?:city|town|home) is(?: in)?",
+          _WHO + r" (?:is|am|are) from", r"(?:his|her|their|my) (?:home ?town) is")
+_PLACE = r"\s+((?:St\. )?[A-Z][\w'-]+(?: (?:(?:de|do|da|del|of|upon) )?[A-Z][\w'-]+){0,3})"
+
+
 def home_city() -> str:
     """His city: JARVIS_CITY, or a remembered fact like "He lives in Pune"."""
     from jarvis import config, memory
     if config.HOME_CITY:
         return config.HOME_CITY
-    for f in memory.facts():
-        m = re.search(r"\b(?:lives in|lives at|is from|stays in|based in|city is|home is in)\s+([A-Z][\w .-]{2,40}?)(?:[.,;]|$)", f)
-        if m:
-            return m.group(1).strip()
+    name = f"|{re.escape(config.USER_NAME)}" if config.USER_NAME else ""
+    facts = memory.facts()
+    for how in (x.replace("{name}", name) for x in _LIVES):
+        for f in facts:
+            m = re.match(r"\s*(?i:" + how + ")" + _PLACE, f)
+            if m:
+                return m.group(1)
     return ""
 
 

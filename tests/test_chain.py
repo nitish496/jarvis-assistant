@@ -255,6 +255,7 @@ def test_mail_that_needs_him(monkeypatch, tmp_path):
 
     class Hub:
         busy, state = False, "idle"
+        quiet = property(lambda self: self.state == "idle")
         def __init__(self): self.said = []
         def activity(self, *a): pass
         def say(self, who, text): pass

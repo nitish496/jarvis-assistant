@@ -151,7 +151,7 @@ def digest(entries: list[dict]) -> dict:
 class Watch:
     def __init__(self, title: str, label: str = "the session"):
         self.title, self.label = title, label
-        self.started = time.time()
+        self.started = self.turn_started = time.time()
         self.turns0 = None
         self.offset = 0
         self.path: Path | None = None
@@ -198,6 +198,8 @@ class Watch:
                 self.last_text = self.turn_text = d["last_text"]
             if d["steps"] or d["last_text"]:            # new work since the last look, not what a finished turn left
                 self.state = "working"
+                if self.done_at and not d["ended"]:     # a new turn after one that ended: watch it to its end too
+                    self.done_at, self.turn_started = 0.0, time.time()
         turns = int(meta.get("completedTurns") or 0)
         if self.turns0 is not None and turns > self.turns0:
             self.turns0 = turns
@@ -215,13 +217,14 @@ class Watch:
         return ""
 
     async def run(self, hub=None) -> None:
+        from . import autopilot
         hub = hub or _hub
         try:
             while True:
                 await asyncio.sleep(EVERY)
                 line = self.poll() or self.pending
                 if line:
-                    if hub.busy or hub.state != "idle":  # he is mid-request: say it at the next look
+                    if not autopilot.may_speak(hub):     # he is mid-request: say it at the next look
                         self.pending = line
                     else:
                         self.pending = ""
@@ -230,7 +233,7 @@ class Watch:
                         hub.emit("announce", text=line)
                 now = time.time()
                 if (self.done_at and now - self.done_at > IDLE_STOP and not self.pending) or \
-                        (not self.done_at and now - self.started > GIVE_UP):
+                        (not self.done_at and now - self.turn_started > GIVE_UP):
                     self.state = "stopped"
                     return
         except asyncio.CancelledError:

@@ -28,6 +28,8 @@ def _sessions(now: float) -> list[list[str]]:
                     e = json.loads(line)
                 except ValueError:
                     continue
+                if e.get("job"):
+                    continue                        # a background job repeating its steps is not his routine
                 if e.get("outcome") == "ok" and now - e.get("ts", 0) < WINDOW and e.get("tool") not in ALWAYS_ASK:
                     rows.append((float(e["ts"]), e["tool"]))
     except OSError:

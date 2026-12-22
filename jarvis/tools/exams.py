@@ -78,7 +78,8 @@ def plan_titles(subject: str, topics: list[str], days: int) -> list[str]:
     topics = [t for t in topics if t] or [f"{subject} part {i + 1}" for i in range(days - 1)]
     out = []
     for i in range(days - 1):
-        chunk = topics[i * len(topics) // (days - 1):(i + 1) * len(topics) // (days - 1)] or [topics[-1]]
+        first = i * len(topics) // (days - 1)           # fewer topics than days: each stays for a few days, in order
+        chunk = topics[first:max(first + 1, (i + 1) * len(topics) // (days - 1))]
         out.append(f"Revise {subject}: {', '.join(chunk)}")
     out.append(f"Revise {subject}: past paper and weak spots")
     return out

@@ -6,7 +6,7 @@ import json
 import time
 import uuid
 
-from jarvis import config
+from jarvis import config, store
 from jarvis.tools.registry import Tool, ToolError, register
 
 FILE = config.DATA_DIR / "ideas.json"
@@ -14,11 +14,7 @@ MAX = 300
 
 
 def _load() -> list[dict]:
-    try:
-        d = json.loads(FILE.read_text(encoding="utf-8"))
-        return d if isinstance(d, list) else []
-    except Exception:  # noqa: BLE001
-        return []
+    return store.load_json(FILE, list, "ideas")
 
 
 def _save(items: list[dict]) -> None:
