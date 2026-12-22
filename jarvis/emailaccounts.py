@@ -115,15 +115,17 @@ def fetch_unread(acc: dict, scan: int = SCAN) -> list[dict]:
                 continue
             h = email.message_from_bytes(msg[0][1])
             name, address = parseaddr(_text(h.get("From")))
-            when = ""
+            when, at = "", None
             try:
-                when = parsedate_to_datetime(h.get("Date")).strftime("%a %d %b %H:%M")
+                sent = parsedate_to_datetime(h.get("Date"))
+                when, at = sent.strftime("%a %d %b %H:%M"), sent.timestamp()
             except Exception:
                 pass
             # No Message-ID: no id. The number here is only the mail's place in the inbox, and a later mail gets the
             # same one after a deletion. Callers then tell mails apart by sender, subject and date.
             out.append({"id": (h.get("Message-ID") or "").strip(), "sender": name or address,
-                        "address": address, "subject": _text(h.get("Subject")), "date": when, "account": acc["email"]})
+                        "address": address, "subject": _text(h.get("Subject")), "date": when, "account": acc["email"],
+                        "at": at})
     finally:
         try:
             m.logout()

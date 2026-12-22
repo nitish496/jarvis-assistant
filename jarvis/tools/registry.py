@@ -50,6 +50,8 @@ class Tool:
     # Settles who or what the call is about before the question ("Sam" -> that very mail), so the question names it and
     # the yes is for it. Gets the input, returns the call to ask about and run. A ToolError ends the call unasked.
     resolve: Optional[Callable[[dict], Awaitable[dict]]] = None
+    # Run only by Jarvis's own code (a suggestion he said yes to): never offered to a model.
+    internal: bool = False
 
     def must_ask(self, inp: dict) -> bool:
         if self.level < 3 and self.ask is None:
@@ -107,7 +109,8 @@ LAST_TURN_OK: list[tuple[str, dict]] = []    # the previous turn's actions: "sav
 RECENT_MAX = 40
 # Saving is not part of the job being saved, and loading a skill or noting a fact is bookkeeping, not a step
 # to replay. Left out of the record, they also do not hide the previous turn's job from "save that".
-NOT_RECORDED = {"save_recipe", "save_routine", "use_skill", "remember_fact", "forget_fact", "pin_fact"}
+NOT_RECORDED = {"save_recipe", "save_routine", "use_skill", "remember_fact", "forget_fact", "pin_fact",
+                "prepare_reply", "open_related"}
 _TURN = contextvars.ContextVar("jarvis_turn", default=0)   # which request a tool call belongs to (0: none)
 _turn_id = 0
 _cut = {"now": False, "last": False}         # a list that grew past RECENT_MAX is not the whole job
@@ -160,7 +163,7 @@ def schema(props: dict | None = None, required: list[str] | None = None) -> dict
 def tool_params() -> list[dict]:
     """Anthropic tool definitions for groups that are on. Deterministic order (cache-friendly)."""
     return [t.definition() for t in sorted(REGISTRY.values(), key=lambda t: t.name)
-            if hub.capabilities.get(t.group, True)]
+            if hub.capabilities.get(t.group, True) and not t.internal]
 
 
 # Actions that always ask him first, whatever their normal level: anything that sends to another person,

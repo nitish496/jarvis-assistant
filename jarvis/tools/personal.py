@@ -84,16 +84,17 @@ def _may_ask_calendar() -> bool:
     return bool(info.get("NSCalendarsFullAccessUsageDescription"))
 
 
-def _eventkit_events(start: dt.datetime, end: dt.datetime) -> list[tuple[dt.datetime, bool, str, str]] | None:
-    """(start, all day, title, calendar) of every event in the range, straight from the calendar store, which works out
-    each occurrence of a repeating event. None when macOS has not allowed it. Blocking: run it off the main loop."""
+def _eventkit(start: dt.datetime, end: dt.datetime, row, may_ask: bool = True) -> list | None:
+    """row(event) for every event in the range (each occurrence of a repeating event is worked out), straight from the
+    calendar store. None when macOS has not allowed it. may_ask=False: never bring up macOS's permission question.
+    Blocking: run it off the main loop."""
     try:
         import EventKit
         from Foundation import NSDate
         kind = EventKit.EKEntityTypeEvent
         state = EventKit.EKEventStore.authorizationStatusForEntityType_(kind)      # 0 not asked yet, 3 full access
         store = EventKit.EKEventStore.alloc().init()
-        if state == 0 and _may_ask_calendar():
+        if state == 0 and may_ask and _may_ask_calendar():
             import threading
             answered = threading.Event()
 
@@ -110,12 +111,33 @@ def _eventkit_events(start: dt.datetime, end: dt.datetime) -> list[tuple[dt.date
             return None
         span = store.predicateForEventsWithStartDate_endDate_calendars_(
             NSDate.dateWithTimeIntervalSince1970_(start.timestamp()), NSDate.dateWithTimeIntervalSince1970_(end.timestamp()), None)
-        rows = [(dt.datetime.fromtimestamp(e.startDate().timeIntervalSince1970()), bool(e.isAllDay()), str(e.title() or ""),
-                 str(e.calendar().title() or "")) for e in store.eventsMatchingPredicate_(span) or []]
-        return sorted(rows, key=lambda r: r[0])
+        return [row(e) for e in store.eventsMatchingPredicate_(span) or []]      # (here: events need their store)
     except Exception as e:  # noqa: BLE001
         print(f"[calendar] EventKit: {e!r}")
         return None
+
+
+def _at(date) -> dt.datetime:
+    return dt.datetime.fromtimestamp(date.timeIntervalSince1970())
+
+
+def _eventkit_events(start: dt.datetime, end: dt.datetime) -> list[tuple[dt.datetime, bool, str, str]] | None:
+    """(start, all day, title, calendar) of every event in the range, or None when it cannot be read. Blocking."""
+    rows = _eventkit(start, end, lambda e: (_at(e.startDate()), bool(e.isAllDay()), str(e.title() or ""), str(e.calendar().title() or "")))
+    return None if rows is None else sorted(rows, key=lambda r: r[0])
+
+
+def calendar_rows(start: dt.datetime, end: dt.datetime) -> list[dict] | None:
+    """For background checks: every event with its end, place and whether it takes up his time. Starts no app and never
+    brings up a permission question. None when the calendar cannot be read in full: then nothing may be said about when
+    he is free. Blocking."""
+    def row(e) -> dict:
+        return {"start": _at(e.startDate()), "end": _at(e.endDate()), "all_day": bool(e.isAllDay()),
+                "title": " ".join(str(e.title() or "").split()), "place": " ".join(str(e.location() or "").split()),
+                "busy": int(e.availability()) != 1,                                             # 1: he marked it "free"
+                "out": int(e.status()) == 3 or _skipped(str(e.calendar().title() or ""))}       # 3: cancelled
+    rows = _eventkit(start, end, row, may_ask=False)
+    return None if rows is None else sorted((r for r in rows if not r["out"]), key=lambda r: r["start"])
 
 
 def _skipped(calendar: str) -> bool:
