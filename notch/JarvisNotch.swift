@@ -36,10 +36,12 @@ final class HoverView: NSView {
 final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let panel: NotchPanel
     let web: WKWebView
-    let screen: NSScreen
-    let notchW: CGFloat
-    let barH: CGFloat
-    let notchH: CGFloat
+    var screen: NSScreen
+    var notchW: CGFloat = 0
+    var barH: CGFloat = 0
+    var notchH: CGFloat = 0
+    var tookFocus = false
+    var lastMouse = NSEvent.mouseLocation
     let wing: CGFloat = 96
     let openW: CGFloat = 430
     let openH: CGFloat = 150
@@ -56,14 +58,22 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var batteryTimer: Timer?
     var wasInside = false
 
-    override init() {
-        screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main!
+    static func notchScreen() -> NSScreen? {
+        NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main
+    }
+
+    // The notch and menu bar size of the current screen; again after a dock, an undock or the lid opening.
+    func measure() {
         let left = screen.auxiliaryTopLeftArea?.width ?? (screen.frame.width / 2 - 100)
         let right = screen.auxiliaryTopRightArea?.width ?? (screen.frame.width / 2 - 100)
         notchW = max(160, screen.frame.width - left - right)
         barH = max(24, screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top : NSStatusBar.system.thickness)
         // the visible black notch is shorter than the menu-bar safe area: hover counts only the black part
         notchH = screen.safeAreaInsets.top > 0 ? (screen.safeAreaInsets.top * 0.75).rounded() : barH
+    }
+
+    override init() {
+        screen = Notch.notchScreen()!
 
         let cfg = WKWebViewConfiguration()
         let content = WKUserContentController()
@@ -73,6 +83,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                            backing: .buffered, defer: false)
         super.init()
+        measure()
         content.add(self, name: "notch")
         web.navigationDelegate = self
 
@@ -109,8 +120,11 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            guard let s = self else { return }
+            guard let s = self, let found = Notch.notchScreen() else { return }
+            s.screen = found
+            s.measure()
             s.panel.setFrame(s.frame(open: s.isOpen), display: true)
+            s.web.evaluateJavaScript("window.notchSize(\(Int(s.notchW)), \(Int(s.barH)))")
         }
     }
 
@@ -164,12 +178,21 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if !on { typing = false; hold = false }      // a closed notch never stays out for a text box that lost focus
         panel.ignoresMouseEvents = !on
         web.evaluateJavaScript("window.notchOpen(\(on ? "true" : "false"))")
+        // Opening alone never takes the keyboard: speech or a question must not catch what he is typing elsewhere.
         if on {
-            // take focus, so the text box, Cmd+V and Cmd+C reach the page
-            NSApp.activate(ignoringOtherApps: true)
-            panel.makeKeyAndOrderFront(nil)
-            web.evaluateJavaScript("window.notchFocus && window.notchFocus()")
-        } else { panel.resignKey() }
+            panel.orderFrontRegardless()
+        } else {
+            panel.resignKey()
+            if tookFocus { NSApp.deactivate(); tookFocus = false }     // hand the keyboard back to his app
+        }
+    }
+
+    // Only when he reaches for the panel with the mouse: the text box, Cmd+V and Cmd+C then reach the page.
+    func takeFocus() {
+        tookFocus = true
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("window.notchFocus && window.notchFocus()")
     }
 
     func poll() {
@@ -189,6 +212,9 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             log("poll inside=\(inside) open=\(isOpen) y=\(Int(m.y - f.maxY)) x=\(Int(m.x - f.midX)) rect=\(r)")
             hover(inside)
         }
+        // the mouse moved onto the open panel (not just resting where the panel appeared)
+        if inside && isOpen && m != lastMouse && !panel.isKeyWindow { takeFocus() }
+        lastMouse = m
     }
 
     func dragging() -> Bool {

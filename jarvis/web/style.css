@@ -163,7 +163,12 @@ h2.lbl, .panel h2 { margin: 0; font: 400 11px var(--mono); letter-spacing: .1em;
 .ask { position: absolute; top: 6%; left: 50%; transform: translateX(-50%); width: min(520px, 90%); border: 1px solid var(--warn); border-radius: 12px; background: rgba(22, 16, 6, .94); padding: 12px 14px; z-index: 4; animation: rise .25s ease-out; }
 .ask[hidden] { display: none; }
 .ask-h { font: 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--warn); }
-.ask-t { font-size: 14px; line-height: 1.4; margin: 8px 0 12px; }
+.ask-t { font-size: 14px; line-height: 1.4; margin: 8px 0 12px; overflow-wrap: anywhere; }
+/* the full command or message being approved: line breaks kept, scrolls when long */
+.ask-d, .draft-detail { font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; margin: 0 0 10px; padding: 7px 9px; border: 1px solid var(--bd2); border-radius: 8px; background: var(--field); -webkit-user-select: text; user-select: text; }
+.ask-d { max-height: 40vh; }
+.ask-d[hidden] { display: none; }
+.draft-detail { max-height: 12em; }
 .ask-b { display: flex; gap: 8px; }
 .ask .btn.go { border-color: var(--warn); color: #fff1da; }
 .ask .btn.go:hover { background: var(--warn); color: #1c1002; }

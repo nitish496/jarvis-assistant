@@ -37,12 +37,13 @@
   drawEq();
 
   // ---------------------------------------------------------------- link
-  const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  const send = (o) => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; };
   function connect() {
     ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onopen = () => { retry = 500; document.body.classList.remove("offline"); };
     ws.onclose = () => {
       document.body.classList.add("offline"); $("word").textContent = "Offline";
+      ptt(false);
       setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
     };
     ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
@@ -80,7 +81,7 @@
       case "stats": setBattery({ ...ev, __server: true }); break;
       case "listening": setMicOff(!!ev.paused); break;
       case "mic_sleep": micAsleep = !!ev.sleeping; setState(shown); break;
-      case "stop": cores.forEach((c) => c.push(0, "voice")); levels.fill(0); drawEq(); break;
+      case "stop": endLive(); cores.forEach((c) => c.push(0, "voice")); levels.fill(0); drawEq(); break;
       case "activity": {                                    // what Jarvis is doing: opening, drafting, checking
         const log = $("log");
         if (log.querySelector(".empty")) log.innerHTML = "";
@@ -134,9 +135,11 @@
     if (!document.body.classList.contains("offline")) $("word").textContent = s === "idle" ? idleWord() : (WORD[s] || s.toUpperCase());
     cores.forEach((c) => c.setState(s));
   }
+  function endLive() { if (live) { live.classList.remove("live"); live = null; } }   // a reply cut off gets no final line
   function add(role, text, final) {
     const log = $("log"); const empty = log.querySelector(".empty"); if (empty) empty.remove();
     const mine = role === "user";
+    if (mine && !asks.size) endLive();                    // with a question waiting, his line is only the answer
     if (!mine && live) {                                   // a streaming reply grows in place
       live.querySelector(".body").textContent = text;
       if (final) { live.classList.remove("live"); live = null; }
@@ -154,14 +157,22 @@
   function showAsk() {
     const p = [...asks.values()][0];
     $("ask").classList.toggle("on", !!p);
+    const more = (p && p.detail) || "", d = $("ask-d");     // the whole command or message being approved
+    $("ask").parentElement.classList.toggle("reviewing", !!more);   // it takes the room of the chat log
+    d.hidden = !more;
+    if (d.textContent !== more || (p && $("ask").dataset.id !== p.id)) { d.textContent = more; d.scrollTop = 0; }
     if (p) { $("ask-t").textContent = p.summary || p.text || "Allow this?"; $("ask").dataset.id = p.id; }
-    native({ hold: !!p });                                 // stay open while a question waits
+    updateHold();
   }
+  // Stay open while a question waits, a file is attached or one is being dragged in. One place decides, so that
+  // every reason that goes away also lets the panel close again.
+  function updateHold() { native({ hold: asks.size > 0 || attached.length > 0 || uploading > 0 || dragDepth > 0 }); }
   $("yes").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: true });
   $("no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
 
   // ---------------------------------------------------------------- files: drop, paste, chips
   const attached = [];
+  let dragDepth = 0, uploading = 0;
   function drawChips() {
     const box = $("chips"); box.innerHTML = "";
     attached.forEach((p, i) => {
@@ -172,24 +183,28 @@
       c.querySelector("button").onclick = () => { attached.splice(i, 1); drawChips(); };
       box.appendChild(c);
     });
+    updateHold();
   }
   async function upload(files) {
     if (!files || !files.length) return;
     const fd = new FormData(); [...files].forEach((f) => fd.append("file", f, f.name || "pasted.png"));
+    uploading++; updateHold();
     try {
       const r = await fetch("/api/upload", { method: "POST", body: fd });
-      (await r.json()).paths?.forEach((p) => { if (!attached.includes(p)) attached.push(p); });
-      drawChips(); native({ hold: true }); $("text").focus();
-    } catch (e) { console.error(e); }
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      j.paths?.forEach((p) => { if (!attached.includes(p)) attached.push(p); });
+      $("text").focus();
+    } catch (e) { console.error(e); handle({ type: "activity", kind: "error", text: `Could not attach: ${e.message}` }); }
+    uploading--; drawChips();
   }
   // drag a file anywhere over the notch; the veil shows while it is over the shell
-  let dragDepth = 0;
-  window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); native({ hold: true }); });
-  window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+  window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); updateHold(); });
+  window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); updateHold(); } });
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => {
     e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
-    upload(e.dataTransfer.files);
+    upload(e.dataTransfer.files); updateHold();
   });
   // paste: an image or a file from the clipboard is attached; text goes in the box as usual
   window.addEventListener("paste", (e) => {
@@ -198,11 +213,12 @@
   });
   // send with the attachments: the same message format the dashboard uses
   function sendWithFiles(text) {
-    const paths = attached.splice(0);
-    drawChips();
+    const paths = attached.slice();
     const body = text || (paths.length ? "Take a look at what I attached." : "");
-    if (!body) return;
-    send({ type: "command", text: paths.length ? body + "\n[Attached: " + paths.join(", ") + "]" : body });
+    if (!body) return false;
+    if (!send({ type: "command", text: paths.length ? body + "\n[Attached: " + paths.join(", ") + "]" : body })) return false;
+    attached.length = 0; drawChips();
+    return true;
   }
 
   // copy a reply: the button shows on hover, copies the words only
@@ -216,7 +232,8 @@
     e.preventDefault();
     const text = $("text").value.trim();
     if (!text && !attached.length) return;
-    sendWithFiles(text); $("text").value = ""; typingNow();
+    if (!sendWithFiles(text)) return;                  // offline: what was typed stays in the box
+    $("text").value = ""; typingNow();
   };
   const typingNow = () => native({ typing: document.activeElement === $("text") && $("text").value.length > 0 });
   $("text").addEventListener("input", typingNow);
@@ -226,6 +243,10 @@
   const ptt = (down) => { if (down === held) return; held = down; $("talk").classList.toggle("held", down); send({ type: "ptt", down }); };
   $("talk").onpointerdown = () => ptt(true);
   window.addEventListener("pointerup", () => ptt(false));
+  // a window left behind never gets the pointerup, and the mic would go on sending
+  window.addEventListener("pointercancel", () => ptt(false));
+  window.addEventListener("blur", () => ptt(false));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) ptt(false); });
   $("stop").onclick = () => send({ type: "stop" });
   // microphone on / off: off closes the microphone itself (the orange dot goes out), not just ignores it
   function setMicOff(off) {

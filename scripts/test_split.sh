@@ -4,9 +4,10 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+limit=$(command -v timeout || command -v gtimeout || true)   # stock macOS has neither; then run without a limit
 fail=0  # exit 5 = no tests run (only slow ones, which are skipped by default)
 for f in tests/test_*.py; do
-  timeout 600 .venv/bin/python -m pytest -q -p no:cacheprovider "$f" > /tmp/jarvis_test_one.log 2>&1; rc=$?
+  ${limit:+"$limit" 600} .venv/bin/python -m pytest -q -p no:cacheprovider "$f" > /tmp/jarvis_test_one.log 2>&1; rc=$?
   if [ $rc -ne 0 ] && [ $rc -ne 5 ]; then
     echo "FAILED: $f"; tail -3 /tmp/jarvis_test_one.log; fail=1
   else

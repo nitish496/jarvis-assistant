@@ -9,8 +9,9 @@
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; } }
   function save(o) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) { /* private window: not remembered */ } }
   function apply(o) {
-    if (o.left) frame.style.setProperty("--left-w", o.left + "px"); else frame.style.removeProperty("--left-w");
-    if (o.right) frame.style.setProperty("--right-w", o.right + "px"); else frame.style.removeProperty("--right-w");
+    // clamped here too: a width saved on a big monitor must not squeeze out the middle on the laptop screen
+    if (o.left) frame.style.setProperty("--left-w", clamp(o.left) + "px"); else frame.style.removeProperty("--left-w");
+    if (o.right) frame.style.setProperty("--right-w", clamp(o.right) + "px"); else frame.style.removeProperty("--right-w");
   }
   function clamp(w) { return Math.max(LIMIT.min, Math.min(LIMIT.max(), Math.round(w))); }
 
@@ -50,6 +51,7 @@
   }
 
   apply(load());
+  window.addEventListener("resize", () => apply(load()));
   bind("left");
   bind("right");
 })();

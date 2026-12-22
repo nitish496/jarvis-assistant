@@ -13,12 +13,42 @@
   if (!list) return;
   const STATUS = { running: "running", waiting: "waiting for you", done: "done", failed: "failed",
     stopped: "stopped", interrupted: "interrupted by a restart" };
-  const send = (o) => window.JarvisSend && window.JarvisSend(o);
+  const send = (o) => !!(window.JarvisSend && window.JarvisSend(o));
+  const toast = (msg, onUndo, ms) => window.JarvisToast && window.JarvisToast(msg, onUndo, ms);
   const HOLD_MS = 6000;
   let lastJobs = [], lastPrepared = [];
   const held = new Map();                                   // draft id -> {timer, allow}: waiting out the undo time
 
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+  // ---- redrawing: a running job publishes every 2 s, so only what changed is replaced. Scroll positions, an opened
+  // or closed log and the button under the cursor stay as they are.
+  const SCROLLS = [".draft-body", ".draft-detail", "ul"];
+  function patch(parent, rows) {                 // rows: {key, html}, or {key, cls, rows} for an item with parts
+    const keys = new Set(rows.map((r) => r.key)), have = new Map();
+    [...parent.children].forEach((el) => { if (keys.has(el.dataset.key)) have.set(el.dataset.key, el); else el.remove(); });
+    let at = parent.firstElementChild;
+    rows.forEach((r) => {
+      let el = have.get(r.key);
+      if (r.rows) {
+        if (!el) { el = document.createElement("li"); el.dataset.key = r.key; }
+        if (el.className !== r.cls) el.className = r.cls;
+        patch(el, r.rows);
+      } else if (!el || el.html !== r.html) {
+        const old = el, t = document.createElement("template");
+        t.innerHTML = r.html.trim();
+        el = t.content.firstElementChild; el.dataset.key = r.key; el.html = r.html;
+        if (old) {
+          if (el.tagName === "DETAILS") el.open = old.open;
+          const tops = SCROLLS.map((s) => old.querySelector(s)?.scrollTop || 0);
+          if (at === old) at = el;
+          old.replaceWith(el);
+          SCROLLS.forEach((s, i) => { const x = el.querySelector(s); if (x) x.scrollTop = tops[i]; });
+        }
+      }
+      if (el === at) at = at.nextElementSibling; else parent.insertBefore(el, at);
+    });
+  }
 
   // ---- what waits for you
   function drawNeeds() {
@@ -29,26 +59,37 @@
     const total = drafts.length + approvals.length;
     if (needsCount) { needsCount.textContent = `${total} waiting`; needsCount.style.color = total ? "var(--warn)" : ""; }
     if (needsEmpty) needsEmpty.hidden = total > 0;
-    needs.innerHTML = approvals.map(({ job, a }) =>
+    const rows = approvals.map(({ job, a }) => ({ key: `a:${job.id}:${a.id}`, html:
       `<li class="draft"><div class="draft-from">Job · ${esc(job.goal)}</div>
         <p class="draft-body"><span class="tag">Asks first</span>${esc(a.reason || a.tool)}</p>
+        ${a.detail ? `<pre class="draft-detail">${esc(a.detail)}</pre>` : ""}
         <div class="draft-b"><button class="send" data-allow="1" data-job="${esc(job.id)}" data-aid="${esc(a.id)}">Allow</button>
-          <button class="btn" data-allow="0" data-job="${esc(job.id)}" data-aid="${esc(a.id)}">Deny</button></div></li>`).join("") +
-      drafts.map((it) =>
+          <button class="btn" data-allow="0" data-job="${esc(job.id)}" data-aid="${esc(a.id)}">Deny</button></div></li>` })).concat(
+      drafts.map((it) => ({ key: `d:${it.id}`, html:
       `<li class="draft"><div class="draft-from">${it.kind === "report" ? "Report" : "Mail"} · ${esc(it.title)}</div>
         <pre class="draft-body"><span class="tag">${it.kind === "report" ? "Report" : "Draft"}</span>${esc(it.body)}</pre>
         <div class="draft-b"><button class="send" data-prep="1" data-id="${esc(it.id)}" data-kind="${esc(it.kind)}">${it.kind === "report" ? "Mark read" : "Send"}</button>
-          <button class="btn" data-prep="0" data-id="${esc(it.id)}">Discard</button></div></li>`).join("");
+          <button class="btn" data-prep="0" data-id="${esc(it.id)}">Discard</button></div></li>` })));
+    // what is already on screen keeps its place and new items go underneath: an Allow never moves under the cursor
+    const shown = [...needs.children].map((el) => el.dataset.key);
+    const place = (r) => (shown.includes(r.key) ? shown.indexOf(r.key) : shown.length);
+    patch(needs, rows.sort((x, y) => place(x) - place(y)));
   }
 
   function renderPrepared(items) { lastPrepared = items || []; drawNeeds(); }
 
+  // One toast, so its Undo takes back everything still waiting, not only the last press.
+  function undoAll() { held.forEach((h) => clearTimeout(h.timer)); held.clear(); drawNeeds(); }
+
   function hold(id, allow, msg) {
     if (held.has(id)) return;
-    const timer = setTimeout(() => { held.delete(id); send({ type: "prepared_answer", id, allow }); }, HOLD_MS);
+    const timer = setTimeout(() => {
+      held.delete(id);
+      if (!send({ type: "prepared_answer", id, allow })) { drawNeeds(); toast("Not connected: nothing was sent. The draft is back."); }
+    }, HOLD_MS);
     held.set(id, { timer, allow });
     drawNeeds();
-    if (window.JarvisToast) window.JarvisToast(msg, () => { clearTimeout(timer); held.delete(id); drawNeeds(); }, HOLD_MS);
+    toast(held.size > 1 ? `${msg}. Undo takes back all ${held.size}` : msg, undoAll, HOLD_MS);
   }
 
   needs && needs.addEventListener("click", (ev) => {
@@ -68,19 +109,20 @@
     const live = jobs.filter((j) => j.status === "running" || j.status === "waiting");
     if (count) count.textContent = live.length ? String(live.length) : "";
     if (!jobs.length) { list.innerHTML = '<li class="empty">No jobs yet. Start one below, or say "start a job to ..."</li>'; return; }
-    list.innerHTML = jobs.slice().reverse().map((j) => {
+    patch(list, jobs.slice().reverse().map((j) => {
       const live2 = j.status === "running" || j.status === "waiting";
       const pend = (j.approvals || []).filter((a) => a.state === "pending").length;
-      return `<li class="job job-${esc(j.status)}">
-        <div class="job-h"><b>${esc(j.goal)}</b><span class="job-st">${esc(STATUS[j.status] || j.status)}</span></div>
-        <div class="job-meta">${j.steps || 0} of ${j.max_steps} steps${live2 ? " · working" : ""}${pend ? ` · ${pend} waiting in "Needs your yes"` : ""}</div>
-        ${j.live && live2 ? `<div class="job-live"><b>thinking</b> ${esc(j.live)}</div>` : ""}
-        <details class="job-log"${live2 ? " open" : ""}><summary>what it did (${(j.log || []).length})</summary>
+      const parts = [
+        { key: "h", html: `<div class="job-h"><b>${esc(j.goal)}</b><span class="job-st">${esc(STATUS[j.status] || j.status)}</span></div>` },
+        { key: "meta", html: `<div class="job-meta">${j.steps || 0} of ${j.max_steps} steps${live2 ? " · working" : ""}${pend ? ` · ${pend} waiting in "Needs your yes"` : ""}</div>` },
+        j.live && live2 && { key: "live", html: `<div class="job-live"><b>thinking</b> ${esc(j.live)}</div>` },
+        { key: "log", html: `<details class="job-log"${live2 ? " open" : ""}><summary>what it did (${(j.log || []).length})</summary>
           <ul>${(j.log || []).slice(-12).map((l) => `<li><span class="jt">${esc((l.at || "").slice(11, 16))}</span> ${esc(l.text)}</li>`).join("")}</ul>
-        </details>
-        ${live2 ? `<button class="btn job-stop" data-stop="${esc(j.id)}">Stop this job</button>` : ""}
-      </li>`;
-    }).join("");
+        </details>` },
+        live2 && { key: "stop", html: `<button class="btn job-stop" data-stop="${esc(j.id)}">Stop this job</button>` },
+      ];
+      return { key: String(j.id), cls: `job job-${j.status}`, rows: parts.filter(Boolean) };
+    }));
   }
 
   list.addEventListener("click", (ev) => {
@@ -91,8 +133,7 @@
     ev.preventDefault();
     const g = goal.value.trim();
     if (!g) return;
-    send({ type: "job_start", goal: g });
-    goal.value = "";
+    if (send({ type: "job_start", goal: g })) goal.value = "";
   });
 
   window.JarvisJobs = { render, renderPrepared };

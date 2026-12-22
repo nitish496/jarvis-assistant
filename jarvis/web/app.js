@@ -23,13 +23,20 @@
   let ws = null, retry = 500, state = "idle", tasks = [], asks = new Map(), liveMsg = null;
 
   // ---------------------------------------------------------------- link
-  const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  // false means it did not go: the caller keeps what was typed. A dropped push-to-talk release needs no message.
+  const send = (o) => {
+    if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; }
+    if (o.type !== "ptt") toast("Not connected to Jarvis. Try again in a moment.");
+    return false;
+  };
+  const toast = (msg) => { if (window.JarvisToast) window.JarvisToast(msg, null, 4000); };
   window.JarvisSend = send;
   function connect() {
     ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onopen = () => { retry = 500; $("link").classList.add("on"); $("link").lastElementChild.textContent = "LINKED"; };
     ws.onclose = () => {
       $("link").classList.remove("on"); $("link").lastElementChild.textContent = "Offline";
+      ptt(false);                                           // the server lets go when the link drops; so does the button
       setTimeout(connect, retry); retry = Math.min(retry * 2, 8000);
     };
     ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
@@ -78,7 +85,7 @@
       case "listening": setListening(!!ev.paused); break;
       case "stats": setStats(ev); break;
       case "level": core.push(ev.v || 0, ev.source); break;
-      case "stop": core.push(0, "voice"); break;
+      case "stop": endLive(); core.push(0, "voice"); break;
     }
   }
 
@@ -121,9 +128,12 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, old); else old();
   }
   let replaying = false;
+  function endLive() { if (liveMsg) { liveMsg.classList.remove("live"); liveMsg = null; } }   // a reply cut off gets no final line
   function addMessage(role, text, source, final) {
     const log = $("log"); const empty = log.querySelector(".empty"); if (empty) empty.remove();
     const mine = role === "user";
+    // His next request ends a cut-off reply. With a question waiting, his line is the answer and the reply goes on.
+    if (mine && !asks.size) endLive();
     if (!mine && liveMsg) {                       // a streaming reply grows in place
       liveMsg.querySelector(".body").textContent = text;
       if (final) { liveMsg.classList.remove("live"); liveMsg = null; }
@@ -154,7 +164,13 @@
   function showAsk() {
     const first = asks.values().next().value;
     $("ask").hidden = !first;
-    if (first) { $("ask-t").textContent = first.summary; $("ask").dataset.id = first.id; }
+    if (first) {
+      $("ask-t").textContent = first.summary;
+      const d = $("ask-d"), more = first.detail || "";           // the whole command or message being approved
+      d.hidden = !more;
+      if (d.textContent !== more || $("ask").dataset.id !== first.id) { d.textContent = more; d.scrollTop = 0; }
+      $("ask").dataset.id = first.id;
+    }
   }
   $("ask-yes").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: true });
   $("ask-no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
@@ -197,8 +213,12 @@
     if (!files || !files.length) return;
     const fd = new FormData(); [...files].forEach((f) => fd.append("file", f, f.name));
     $("chips").classList.add("busy");
-    try { const r = await fetch("/api/upload", { method: "POST", body: fd }); addFiles((await r.json()).paths || []); }
-    catch (e) { console.error(e); }
+    try {
+      const r = await fetch("/api/upload", { method: "POST", body: fd });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      addFiles(j.paths || []);
+    } catch (e) { console.error(e); toast(`Could not attach: ${e.message}`); }
     $("chips").classList.remove("busy");
   }
   $("attach").onclick = (e) => { e.stopPropagation(); $("attach-menu").hidden = !$("attach-menu").hidden; };
@@ -208,9 +228,15 @@
   });
   $("filein").onchange = (e) => { upload(e.target.files); e.target.value = ""; };
   const pane = $("pane-chat");
-  pane.addEventListener("dragover", (e) => { e.preventDefault(); pane.classList.add("drop"); });
-  pane.addEventListener("dragleave", () => pane.classList.remove("drop"));
-  pane.addEventListener("drop", (e) => { e.preventDefault(); pane.classList.remove("drop"); upload(e.dataTransfer.files); });
+  // a file dropped anywhere is attached; left to the browser it would open the file and leave the dashboard.
+  // Dragged text is left alone, so it still drops into the boxes.
+  const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  window.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); pane.classList.add("drop"); } });
+  window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) pane.classList.remove("drop"); });
+  window.addEventListener("drop", (e) => {
+    pane.classList.remove("drop");
+    if (hasFiles(e)) { e.preventDefault(); upload(e.dataTransfer.files); }
+  });
   $("text").addEventListener("paste", (e) => { const f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); upload(f); } });
 
   const mark = (box, v) => $(box).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
@@ -266,13 +292,15 @@
   }
   $("addtask").onsubmit = (e) => {
     e.preventDefault(); const v = $("tasktitle").value.trim(); if (!v) return;
-    send({ type: "task_add", title: v, due: $("taskdue").value || null }); $("tasktitle").value = ""; $("taskdue").value = "";
+    if (!send({ type: "task_add", title: v, due: $("taskdue").value || null })) return;
+    $("tasktitle").value = ""; $("taskdue").value = "";
   };
 
   // ---------------------------------------------------------------- controls
   $("say").onsubmit = (e) => {
     e.preventDefault(); const v = $("text").value.trim(); if (!v && !attached.length) return;
-    send({ type: "command", text: v, attachments: attached.slice() }); $("text").value = ""; attached.length = 0; drawChips();
+    if (!send({ type: "command", text: v, attachments: attached.slice() })) return;
+    $("text").value = ""; attached.length = 0; drawChips();
   };
   $("stop").onclick = () => send({ type: "stop" });
   $("actfilter").querySelectorAll("button").forEach((b) => (b.onclick = () => {
@@ -322,6 +350,7 @@
   // ---- a toast with Undo: an action waits a few seconds before it really happens
   let toastTimer = null, toastUndo = null;
   window.JarvisToast = (msg, onUndo, ms) => {
+    if (!onUndo && toastUndo) { $("toast-msg").textContent = msg; return; }   // a plain notice never takes Undo away
     clearTimeout(toastTimer); toastUndo = onUndo || null;
     $("toast-msg").textContent = msg; $("toast-undo").hidden = !onUndo; $("toast").hidden = false;
     toastTimer = setTimeout(() => { $("toast").hidden = true; toastUndo = null; }, ms || 6000);
@@ -339,11 +368,19 @@
   $("feedback").onclick = async () => {
     const text = window.prompt("What should I fix or add? (saved on this Mac)");
     if (!text || !text.trim()) return;
-    try { await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }); $("feedback").textContent = "THANKS"; setTimeout(() => ($("feedback").textContent = "FEEDBACK"), 1500); } catch (e) { console.error(e); }
+    try {
+      const r = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      if (!r.ok) throw new Error(r.status);
+      toast("Thanks. Your feedback is saved on this Mac.");            // the button itself is hidden: say it where it is seen
+    } catch (e) { console.error(e); toast("Could not save your feedback."); }
   };
   $("ptt").onpointerdown = () => ptt(true);
   window.addEventListener("pointerup", () => ptt(false));
-  const typing = () => /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  // a window left behind never gets the keyup or pointerup, and the mic would go on sending
+  window.addEventListener("pointercancel", () => ptt(false));
+  window.addEventListener("blur", () => ptt(false));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) ptt(false); });
+  const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { send({ type: "stop" }); $("text").blur(); }
     else if (e.key === "/" && !typing()) { e.preventDefault(); document.querySelector('.tab[data-tab="chat"]').click(); $("text").focus(); }
@@ -383,7 +420,7 @@
     const s = d.stats || {};
     const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`;
     $("diag-rows").innerHTML = [
-      row("state", d.state), row("provider", (d.provider && d.provider.model) || "?"),
+      row("state", d.state), row("provider", d.provider || "?"),
       row("mic", d.mic_asleep ? "asleep" : d.listening ? "on" : "off (paused)"),
       row("cpu", s.cpu_percent != null ? Math.round(s.cpu_percent) + "%" : "?"),
       row("memory", s.memory_percent != null ? Math.round(s.memory_percent) + "%" : "?"),
