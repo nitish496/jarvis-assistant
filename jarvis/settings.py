@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import threading
 
 from jarvis import config
+
+_lock = threading.Lock()          # put() reads, changes and writes the whole file, from the voice threads and the server
 
 
 def get(key: str, default: str = "") -> str:
@@ -15,11 +18,12 @@ def get(key: str, default: str = "") -> str:
 
 def put(key: str, value: str) -> None:
     try:
-        try:
-            d = json.loads(config.SETTINGS_FILE.read_text())
-        except Exception:
-            d = {}
-        d[key] = value
-        config.save_text(config.SETTINGS_FILE, json.dumps(d))
+        with _lock:
+            try:
+                d = json.loads(config.SETTINGS_FILE.read_text())
+            except Exception:
+                d = {}
+            d[key] = value
+            config.save_text(config.SETTINGS_FILE, json.dumps(d))
     except Exception as e:  # noqa: BLE001
         print(f"[settings] could not save: {e!r}")

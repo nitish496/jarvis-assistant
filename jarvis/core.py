@@ -17,7 +17,8 @@ EVENTS (dicts sent to every subscriber, and to the dashboard as JSON):
   {"type":"state",      "state": one of STATES, "detail": str}
   {"type":"activity",   "id": int, "ts": float, "text": str, "kind": "info|tool|warn|error|ask", "level": 1|2|3|None}
   {"type":"transcript", "role": "user|jarvis", "text": str, "source": "voice|typed|hotkey", "final": bool}
-  {"type":"permission", "id": str, "summary": str, "tool": str, "status": "pending|allowed|denied|expired"}
+  {"type":"permission", "id": str, "summary": str, "tool": str, "status": "pending|allowed|denied|expired",
+                         "detail": str}          # everything being approved; "" when the summary already says it all
   {"type":"tasks",      "tasks": [ {id,title,done,due,created} ... ]}
   {"type":"capabilities","groups": {name: bool}}
   {"type":"listening",  "paused": bool}
@@ -139,6 +140,7 @@ class Hub:
         self._ids = itertools.count(1)
         self._command_handler: Optional[CommandHandler] = None
         self._current: Optional[asyncio.Task] = None
+        self._ending: set[asyncio.Task] = set()     # requests cut off but still unwinding: the next one waits for them
         self._pending: dict[str, asyncio.Future] = {}
         self._pending_info: dict[str, dict] = {}
         self._stop_hooks: list[Callable[[], None]] = []
@@ -149,6 +151,7 @@ class Hub:
         self.provider: str = "cloud"                # "cloud" or "local" (Ollama on this Mac)
         self.provider_model: str = ""
         self._provider_handler: Optional[Callable[[str], tuple]] = None
+        self.user_speaking: bool = False            # the voice part sets it while he is talking or holds push-to-talk
         self.stop_event = asyncio.Event()           # set while a Stop All is in force
         self.stopped_at = 0.0                       # when the last real Stop came (monotonic clock)
         self.submitted_at = 0.0                     # when he last gave a command of his own (monotonic clock)
@@ -288,12 +291,14 @@ class Hub:
             return None
         if not show and self._pending:
             return None                     # a request of his own does not start next to a question he is answering
-        old = self._current
         if show or self.busy:
             # A request of his own cuts in on everything. One Jarvis makes himself (show=False) with nothing running
             # leaves alone what is not a request: speech already playing (a reminder) and questions waiting for
             # his answer (a standing job's), which interrupt() would cut off and count as refused.
             self.interrupt(announce=False)
+        # Every request still unwinding, whoever cut it off (this call, or a voice cut-in just before it) and however
+        # many there are: they share one Brain, so this one starts only after them.
+        old = {t for t in self._ending if not t.done()}
         self.stop_event.clear()
         if show:
             self.submitted_at = time.monotonic()    # the briefing waiting after a cut-in goes by it
@@ -301,8 +306,8 @@ class Hub:
 
         async def _run() -> None:
             try:
-                if old is not None and not old.done():      # let the cancelled turn finish unwinding: they share one Brain
-                    await asyncio.wait({old}, timeout=3)
+                if old:
+                    await asyncio.wait(old, timeout=3)
                 await self._command_handler(text, source)
             except asyncio.CancelledError:
                 me = asyncio.current_task()
@@ -348,6 +353,8 @@ class Hub:
                 print(f"[hub] stop hook error: {e!r}")
         if self._current is not None and not self._current.done():
             self._current.cancel()
+            self._ending.add(self._current)
+            self._current.add_done_callback(self._ending.discard)
         self._current = None
         for pid in list(self._pending):
             self.resolve_permission(pid, False, status="expired")
@@ -362,17 +369,19 @@ class Hub:
             self.loop.call_soon_threadsafe(self.interrupt, announce)
 
     # ---------------------------------------------------------------- permission (level 3)
-    async def ask_permission(self, summary: str, tool: str = "", timeout: float = 60.0) -> bool:
+    async def ask_permission(self, summary: str, tool: str = "", timeout: float = 60.0, detail: str = "") -> bool:
         """Block until the user allows or denies. Shown on the dashboard, and the voice
-        part may resolve it when the user says 'Jarvis, yes' / 'Jarvis, no'."""
+        part may resolve it when the user says 'Jarvis, yes' / 'Jarvis, no'. detail: the complete inputs in readable
+        form, for the screens to show with the question when the (spoken, short) summary leaves something out."""
         pid = uuid.uuid4().hex[:8]
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[pid] = fut
-        self._pending_info[pid] = {"id": pid, "summary": summary, "tool": tool, "status": "pending"}
+        self._pending_info[pid] = {"id": pid, "summary": summary, "tool": tool, "status": "pending",
+                                   "detail": detail}
         prev = self.state
         self.set_state("waiting_permission", summary)
         self.activity(f"Waiting for your OK: {summary}", "ask", 3)
-        self.emit("permission", id=pid, summary=summary, tool=tool, status="pending")
+        self.emit("permission", id=pid, summary=summary, tool=tool, status="pending", detail=detail)
         try:
             return bool(await asyncio.wait_for(fut, timeout))
         except asyncio.TimeoutError:
@@ -383,7 +392,10 @@ class Hub:
             raise
         finally:
             if self.state == "waiting_permission" and not self._pending:
-                self.set_state(prev if prev in ("idle", "thinking", "speaking") else "thinking")
+                # (a second question found the first one's "waiting": with no request running there is nothing to go
+                # back to, and "thinking" would never end)
+                self.set_state(prev if prev in ("idle", "thinking", "speaking") else
+                               "thinking" if self.busy else "idle")
 
     def resolve_permission(self, pid: Optional[str], allowed: bool, status: Optional[str] = None) -> bool:
         """pid=None resolves the oldest pending request (used by voice 'yes'/'no')."""

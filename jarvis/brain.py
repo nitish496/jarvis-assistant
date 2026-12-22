@@ -388,6 +388,39 @@ _TOOL_BLOCKS = ("tool_use", "tool_result", "server_tool_use", "web_search_tool_r
 _NO_TOOL = {"name": "no_tool", "description": "Not available.", "input_schema": {"type": "object", "properties": {}}}
 
 
+def _kind(block) -> str:
+    return (block.get("type") if isinstance(block, dict) else getattr(block, "type", None)) or ""
+
+
+def _without_thinking(history: list) -> list:
+    """The history with no thinking left in it. Claude checks a thinking block against everything sent before it
+    (instructions, tools, messages) and refuses the request when any of that has changed. The instructions here change
+    every minute, so thinking is only good for the turn it came from. All of it goes or none: a gap is refused too.
+    "fallback" blocks only mark places between thinking, so they go with it. The lists already sent are not touched."""
+    out = []
+    for m in history:
+        content = m.get("content") if isinstance(m, dict) else None
+        if m.get("role") == "assistant" and isinstance(content, list):
+            left = [b for b in content if _kind(b) not in ("thinking", "redacted_thinking", "fallback")]
+            if not left:
+                continue
+            if len(left) != len(content):
+                m = {**m, "content": left}
+        out.append(m)
+    return out
+
+
+def _to_send_back(content: list) -> list:
+    """A reply as it must go back in this turn's next request. When another model took over halfway (a "fallback"
+    block), the first one's thinking and unfinished tool calls are left out, as the API asks."""
+    last = max((i for i, b in enumerate(content) if _kind(b) == "fallback"), default=None)
+    if last is None:
+        return content
+    done = {getattr(b, "tool_use_id", None) for b in content}
+    return [b for b in content[:last] if _kind(b) not in ("thinking", "redacted_thinking", "tool_use")
+            and not (_kind(b) == "server_tool_use" and getattr(b, "id", None) not in done)] + content[last:]
+
+
 def _has_tool_blocks(history: list) -> bool:
     for m in history:
         content = m.get("content") if isinstance(m, dict) else getattr(m, "content", None)
@@ -465,6 +498,9 @@ class Brain:
         self.speak = speak
         self.history: list[dict] = []
         self._safe_len = 0
+        self._turn: "tuple | None" = None   # (mark, history) of the turn in hand; None once it has ended
+        self.resume: "_Failover | None" = None   # set by BrainHost: go on where the server before this one failed
+        self.out_of_steps = False           # the last turn was cut off at MAX_STEPS
         self._turn_steps: list = []         # this turn's tool calls: (name, input, ok), for learned routines
         self._parts: list[str] = []         # reply text of the current command
         self._said = ""                     # same, as one string, for partial transcript events
@@ -506,13 +542,17 @@ class Brain:
         hub.set_command_handler(self.handle)
 
     def _get_client(self):
-        if self._client is None:
-            import anthropic
+        key = os.getenv("ANTHROPIC_API_KEY", "")
+        if self._client is None or (self._built_for is not None and self._built_for != key):
+            import anthropic                  # (also when the key was added or replaced on the settings screen)
             try:
                 self._client = anthropic.AsyncAnthropic()
             except Exception as e:  # no credentials at all
                 raise _MissingKey() from e
+            self._built_for = key
         return self._client
+
+    _built_for = None                   # the key the client in use was made with (None: the client was handed in)
 
     @staticmethod
     def _fallbacks_on(model: str | None = None) -> bool:
@@ -520,7 +560,8 @@ class Brain:
         so sending the beta with it would fail every easy request."""
         if os.getenv("JARVIS_FALLBACKS", "1").strip().lower() in ("0", "false", "no", "off"):
             return False
-        return (model or config.MODEL).startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5"))
+        return (model or config.MODEL).startswith(("claude-opus-5", "claude-fable", "claude-sonnet-5-5",
+                                                     "claude-sonnet-5-6"))
 
     def _tool_list(self) -> list[dict]:
         if self._chat_only or self._talk_only:       # a turn meant to call nothing gets no web search either
@@ -578,7 +619,16 @@ class Brain:
             tools = self._all_tools([t for t in registry.tool_params() if t["name"] not in self.skip_tools]) \
                 if (self._chat_only or self._talk_only) else []
             kw["tools"], kw["tool_choice"] = tools or [dict(_NO_TOOL)], {"type": "none"}
+        # A part switched off or on, or the budget passed, in the middle of a turn: what this turn's thinking was
+        # checked against has changed, so it goes (see _without_thinking).
+        base = (kw["system"][0]["text"], json.dumps(kw.get("tools"), sort_keys=True, default=str), self._fallbacks_on(model))
+        if self._sent_base is not None and self._sent_base != base:
+            kw["messages"] = self.history[:] = _without_thinking(self.history)
+            self._safe_len = min(self._safe_len, len(self.history))
+        self._sent_base = base
         return kw
+
+    _sent_base: "tuple | None" = None   # instructions and tools of this turn's last request
 
     # ---------------------------------------------------------------- output helpers
     def _say_chunk(self, text: str, raw: bool = False) -> None:
@@ -627,11 +677,20 @@ class Brain:
             registry.new_turn()                       # what this request did, for a recipe to save (BrainHost does it
             #                                           once itself, so a failover to the next server keeps the job)
         self._easy = self.is_easy(text)              # chooses the small model for easy requests
+        resume, self.resume = self.resume, None
+        ask = text
         try:
-            if await self._fast_path(text):
+            if resume is not None:
+                # The server before this one failed in the middle: what it did before asking its model (gathered the
+                # morning, ran half a recipe) is in its question, so that goes on from there and is not done twice.
+                ask, self._easy = resume.ask, resume.easy
+                if resume.talk_only:
+                    await self._tell(ask)
+                    return
+            elif await self._fast_path(text):
                 return
-            await self._chat(text)
-            if self._turn_steps and self._parts and not self.failed:   # answered with safe steps: remember them for next time
+            await self._chat(ask)
+            if ask == text and self._turn_steps and self._parts and not self.failed:   # answered with safe steps: remember them for next time
                 from jarvis import learned
                 if learned.learn(text, self._turn_steps):
                     hub.activity("Learned this as a routine", "info")
@@ -671,7 +730,7 @@ class Brain:
             return True
         if re.fullmatch(r"(send|approve|yes send|go ahead and send) (the |that |my )?(draft|reply)( now)?", n):
             from jarvis import prepared
-            item = prepared.latest_open()
+            item = prepared.latest_open("mail_reply")
             if item is None:
                 await self._reply_short("I have no draft waiting, sir.")
             else:
@@ -679,7 +738,7 @@ class Brain:
             return True
         if re.fullmatch(r"(dismiss|discard|drop|cancel) (the |that |my )?(draft|reply)", n):
             from jarvis import prepared
-            item = prepared.latest_open()
+            item = prepared.latest_open("mail_reply")
             if item and prepared.dismiss(item["id"]):
                 await self._reply_short("Dismissed, sir. Nothing was sent.")
             else:
@@ -951,7 +1010,10 @@ class Brain:
             hub.emit("briefing", rows=briefing_rows(data))     # the on-screen card, same numbers as the voice
         except Exception as e:  # noqa: BLE001
             print(f"[brain] briefing card: {e!r}")
-        ask = MORNING_ASK.format(data=morning_pages(data))
+        await self._tell(MORNING_ASK.format(data=morning_pages(data)))
+
+    async def _tell(self, ask: str) -> None:
+        """The gathered morning, told by the model."""
         self._talk_only = True
         try:
             await self._chat(ask)
@@ -969,7 +1031,12 @@ class Brain:
         self._lang_note = textnorm.reply_language_note(text)
         from jarvis import chatguard
         self._chat_only = chatguard.is_chat(text)
-        self._sys_base = None
+        self._sys_base = self._sent_base = None
+        self.out_of_steps, self._empty = False, 0
+        if self._turn is not None and self._turn[1] is self.history:
+            del self.history[self._safe_len:]      # a stopped turn that has still not ended: its loose end goes first
+        self.history[:] = _without_thinking(self.history)
+        turn = self._turn = (object(), self.history)
         start = len(self.history)
         self._safe_len = start
         self._parts, self._said = [], ""
@@ -978,31 +1045,66 @@ class Brain:
         try:
             await self._loop()
         except asyncio.CancelledError:
-            del self.history[self._safe_len:]
+            self._drop_rest(turn)
             raise
         except _Refused:
-            del self.history[self._safe_len:]
+            self._drop_rest(turn)
             self.failed = True
             await self._reply_short("I can't help with that one.")
             return
         except _Truncated:
-            del self.history[self._safe_len:]
+            self._drop_rest(turn)
             self.failed = True
             await self._reply_short("That got cut off. Please ask again.")
             return
         except Exception as e:  # noqa: BLE001
-            del self.history[self._safe_len:]
+            self._drop_rest(turn)
             if self.quiet:
                 raise                              # a silent sub-agent reports failure, it never speaks an apology
             # Nothing said and nothing done yet: let the next server answer instead of apologising.
             if self.failover and self._safe_len == start and not self._said.strip():
-                raise _Failover(f"{type(e).__name__}: {str(e)[:80]}") from e
+                raise _Failover(f"{type(e).__name__}: {str(e)[:80]}", ask=text, talk_only=self._talk_only,
+                                easy=self._easy) from e
             self.failed = True
             await self._explain_error(e)
             return
+        self._turn = None
         self._safe_len = len(self.history)
         self._finish_reply()
         self._trim()
+
+    def _drop_rest(self, turn: tuple) -> None:
+        """This turn ended early: take off what it had not finished. If a newer turn has begun meanwhile (this one was
+        stopped, and slow to end), the end of the history is the newer one's and is left alone."""
+        if self._turn is turn:
+            self._turn = None
+            if turn[1] is self.history:
+                del self.history[self._safe_len:]
+
+    _empty = 0
+
+    def _came_empty(self) -> bool:
+        """The model sent nothing: no words, no tool call. True: ask it once more. The second time, hand over to the
+        next server (or say it went wrong) if nothing was done yet; if tools did run, tell him how they went."""
+        self._empty += 1
+        if self._empty == 1:
+            hub.activity("The model sent an empty answer, asking again", "warn")
+            return True
+        if self.quiet or not self._turn_steps:
+            raise RuntimeError("the model sent an empty answer")
+        line = self._sir("Done." if self._turn_steps[-1][2] else "I could not finish that.")
+        self._state("speaking")
+        self._say_chunk(line)
+        self._parts.append(line)
+        self._said += line + " "
+        self.history.append({"role": "assistant", "content": line})
+        return False
+
+    def _too_many_steps(self) -> None:
+        """Too many rounds: stop quietly with what we have. (A sub-agent's caller reads out_of_steps: what it wrote is
+        not a finished report.)"""
+        self.out_of_steps = True
+        hub.activity("Stopped after too many steps", "warn")
 
     async def _explain_error(self, e: Exception) -> None:
         import anthropic
@@ -1032,10 +1134,17 @@ class Brain:
             stop = getattr(final, "stop_reason", None)
             if stop == "refusal":
                 raise _Refused()
-            content = list(final.content)
+            content = _to_send_back(list(final.content))
             tool_uses = [b for b in content if b.type == "tool_use"]
             if stop == "max_tokens" and tool_uses:
                 raise _Truncated()
+            if stop != "pause_turn" and not tool_uses and \
+                    not any(b.type == "text" and (b.text or "").strip() for b in content):
+                if stop == "max_tokens":             # it used the whole answer on thinking
+                    raise _Truncated()
+                if self._came_empty():
+                    continue
+                return
             self.history.append({"role": "assistant", "content": content})
             if stop == "pause_turn":
                 continue
@@ -1051,8 +1160,7 @@ class Brain:
                 results.append(r)
             self.history.append({"role": "user", "content": results})
             self._safe_len = len(self.history)
-        # too many rounds: stop quietly with what we have
-        hub.activity("Stopped after too many steps", "warn")
+        self._too_many_steps()
 
     async def _stream_once(self):
         client = self._get_client()
@@ -1139,7 +1247,11 @@ class _MissingKey(Exception):
 
 
 class _Failover(Exception):
-    pass
+    """This server failed before saying or doing anything. ask: the exact question it was put, for the next server."""
+
+    def __init__(self, why: str = "", ask: str = "", talk_only: bool = False, easy: bool = False) -> None:
+        super().__init__(why)
+        self.ask, self.talk_only, self.easy = ask, talk_only, easy
 
 
 class _Refused(Exception):
@@ -1217,6 +1329,8 @@ class BrainHost:
         self.active = self._chain()[0]
         self.brain = self._get(self.active)
 
+    _switches = 0            # counts every change of mode, so a request knows one came while it ran
+
     def _chain(self) -> list[str]:
         return ["local"] if self.mode == "local" else config.cloud_chain()
 
@@ -1286,17 +1400,25 @@ class BrainHost:
     async def handle(self, text: str, source: str) -> None:
         import time
         registry.new_turn()                          # once per request: a failover must not start a second turn
-        order = self._order()
-        for i, name in enumerate(order):
+        order, i = self._order(), 0
+        switches = self._switches
+        resume = None                                # the failure of the server before, once there is one
+        while True:
+            name = order[i]
             if name == "local" and self.mode == "cloud":
                 from .ollama_brain import ollama_ready
-                if not (await asyncio.to_thread(ollama_ready))[0]:
+                ready = (await asyncio.to_thread(ollama_ready))[0]
+                if self._switches != switches:      # he switched meanwhile: start again with his choice
+                    order, i, switches = self._order(), 0, self._switches
+                    continue
+                if not ready:
                     name = order[0]                 # no local model: let the first server explain itself
                     i = len(order) - 1
             b = self._get(name)
             b.host_turn = True
             b.failover = i < len(order) - 1
             b._parts = []
+            b.resume = resume if resume is not None and resume.ask else None
             if self._turns and (not b.history or self._last_by is not b):
                 # A server joining mid-conversation, or coming back after another one answered, gets the gist
                 b.history = [m for u, a in self._turns for m in
@@ -1306,7 +1428,12 @@ class BrainHost:
                 await b.handle(text, source)
             except _Failover as f:
                 self._cool[name] = time.time() + COOL_OFF
-                hub.activity(f"{name} did not answer ({f}). Handing over to {order[i + 1]}", "warn")
+                resume = f
+                if self._switches != switches:      # he switched meanwhile (to local, say): never on down the old list
+                    order, i, switches = self._order(), 0, self._switches
+                else:
+                    i += 1
+                hub.activity(f"{name} did not answer ({f}). Handing over to {order[i]}", "warn")
                 continue
             reply = " ".join(p.strip() for p in b._parts if p.strip())
             if reply:
@@ -1314,7 +1441,7 @@ class BrainHost:
                 self._last_by = b
                 if getattr(self, "_persist", False):
                     self._remember_talk(text, reply)
-            if name != self.active:
+            if name != self.active and self._switches == switches:   # (a switch made meanwhile stands)
                 self.active = name
                 hub.provider_model = self.label()
                 hub.emit("provider", mode=hub.provider, model=hub.provider_model)
@@ -1349,6 +1476,7 @@ class BrainHost:
             if not ok:
                 return self.mode, self.label(), why
         self.mode = mode
+        self._switches += 1
         if persist:                               # his own choice: a slower switch still checking yields to it
             hub.provider_switches += 1            # (netwatch's temporary switch does not: his request still goes)
         self.active = self._chain()[0]

@@ -22,11 +22,14 @@ ASKS = {
     "which", "can", "could", "would", "will", "please", "need", "want", "music", "song", "songs", "listen", "weather", "news",
     "calendar", "task", "tasks", "timer", "alarm", "note", "notes", "file", "files", "whatsapp", "instagram", "battery", "volume",
     "mute", "lock", "screen", "brightness", "start", "stop", "turn", "switch", "create", "delete", "remove", "cancel", "make",
-    "give", "help", "explain", "write", "draft", "summarise", "summarize", "list", "read",
+    "give", "help", "close", "quit", "exit", "dim", "skip", "move", "pause", "resume", "take", "put", "change",
+    "increase", "decrease", "raise", "lower", "louder", "quieter", "unmute", "hide", "minimise", "minimize", "maximise", "maximize",
+    "restart", "shut", "record", "click", "press", "type", "scroll", "copy", "paste", "download", "upload", "rename",
+    "reply", "archive", "translate", "tab", "tabs", "window", "windows", "lights", "explain", "write", "draft", "summarise", "summarize", "list", "read",
     # a go-ahead to something just offered: "great, do it" must keep its tools
     "do", "go", "ahead", "yes", "yeah", "yep", "ok", "okay", "sure", "continue", "proceed",
-    "గుర్తు", "చెప్పు", "చూడు", "పెట్టు", "తెరువు", "పంపు", "చెయ్యి", "చేయి",
-    "बताओ", "दिखाओ", "खोलो", "भेजो", "लगाओ", "याद",
+    "గుర్తు", "చెప్పు", "చూడు", "పెట్టు", "తెరువు", "పంపు", "చెయ్యి", "చేయి", "ఆపు", "మూసెయ్",
+    "बताओ", "दिखाओ", "खोलो", "भेजो", "लगाओ", "याद", "रोको", "बंद",
 }
 MAX_WORDS = 25
 

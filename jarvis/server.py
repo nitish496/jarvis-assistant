@@ -123,6 +123,8 @@ def _get_stats() -> dict:
 class _State:
     def __init__(self) -> None:
         self.clients: set[web.WebSocketResponse] = set()
+        self.joining: dict[web.WebSocketResponse, list[str]] = {}   # still being sent the snapshot: events for after it
+        self.ptt: set[web.WebSocketResponse] = set()                # pages holding push-to-talk down
         self.unsubscribe = None
         self.stats_task: Optional[asyncio.Task] = None
         self.last_stats: dict = {}
@@ -148,6 +150,13 @@ async def _only_this_mac(request: web.Request, handler):
     return await handler(request)
 
 
+async def _no_framing(request: web.Request, response: web.StreamResponse) -> None:
+    """No page may show the dashboard inside a frame, where a click meant for that page could land on Allow. The app
+    window and the notch open these pages directly, so this does not touch them."""
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+
+
 async def _send(ws: web.WebSocketResponse, payload: dict) -> None:
     try:
         await ws.send_str(json.dumps(payload, default=str))
@@ -159,9 +168,11 @@ def _make_app() -> web.Application:
     st = _State()
 
     def broadcast(ev: dict) -> None:
-        if not st.clients:
+        if not st.clients and not st.joining:
             return
         text = json.dumps(ev, default=str)
+        for early in st.joining.values():
+            early.append(text)
         for ws in list(st.clients):
             if ws.closed:
                 st.clients.discard(ws)
@@ -222,16 +233,27 @@ def _make_app() -> web.Application:
         await ws.prepare(request)
         loop = asyncio.get_running_loop()
         from jarvis import theme
+        stats = st.last_stats or await loop.run_in_executor(None, _get_stats)
+        # The snapshot is taken only now, and from this moment every event is kept for this page and sent after it:
+        # nothing (a permission question) can fall between the two.
+        early = st.joining[ws] = []
         snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "prepared": _list_prepared(), "status": _status(), "accent": theme.current(),
-                "stats": st.last_stats or await loop.run_in_executor(None, _get_stats)}
-        await _send(ws, snap)
+                "stats": stats}
+        try:
+            await _send(ws, snap)
+        finally:
+            st.joining.pop(ws, None)
         st.clients.add(ws)
+        for text in early:
+            keep(asyncio.ensure_future(_safe_send(ws, text)))
         try:
             async for msg in ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
                     try:
                         data = json.loads(msg.data)
                         if isinstance(data, dict):
+                            if data.get("type") == "ptt":
+                                (st.ptt.add if data.get("down") else st.ptt.discard)(ws)
                             _handle(data)
                     except Exception as e:
                         print(f"[server] bad client message: {e!r}")
@@ -239,9 +261,14 @@ def _make_app() -> web.Application:
                     break
         finally:
             st.clients.discard(ws)
+            if ws in st.ptt:                         # it went away with the button held: no "up" will ever come
+                st.ptt.discard(ws)
+                if not st.ptt:
+                    hub.emit("ptt", down=False)
         return ws
 
     app = web.Application(middlewares=[_only_this_mac])
+    app.on_response_prepare.append(_no_framing)      # every answer: pages, files, errors
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/", index)

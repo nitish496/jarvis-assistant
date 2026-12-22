@@ -15,6 +15,7 @@ import urllib.request
 from . import config
 from .brain import MAX_STEPS, Brain, SentenceChunker
 from .core import hub
+from .openai_brain import BAD_ARGS, read_args
 from .tools import registry
 
 NOT_RUNNING = "The local model is not running. Open the Ollama app and ask me again."
@@ -371,6 +372,10 @@ class OllamaBrain(Honest, Brain):
         for _ in range(MAX_STEPS):
             self._state("thinking")
             text, calls = await self._stream_once()
+            if not calls and not text.strip():
+                if self._came_empty():
+                    continue
+                return
             msg: dict = {"role": "assistant", "content": text}
             if calls:
                 msg["tool_calls"] = calls
@@ -379,20 +384,17 @@ class OllamaBrain(Honest, Brain):
                 return
             for c in calls:
                 fn = c.get("function") or {}
-                args = fn.get("arguments") or {}
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except Exception:
-                        args = {}
-                if not isinstance(args, dict):
-                    args = {}
-                ok, out = await registry.execute(fn.get("name", ""), args)
+                args = read_args(fn)
+                if args is None:                     # half a call must not run as a call with nothing filled in
+                    args, ok, out = {}, False, BAD_ARGS
+                    fn["arguments"] = {}
+                else:
+                    ok, out = await registry.execute(fn.get("name", ""), args)
                 self._turn_steps.append((fn.get("name", ""), args, bool(ok)))     # for learned routines
                 self.history.append({"role": "tool", "tool_name": fn.get("name", ""),
                                      "content": (out or "Done.") if ok else f"Error: {out or 'failed'}"})
             self._safe_len = len(self.history)
-        hub.activity("Stopped after too many steps", "warn")
+        self._too_many_steps()
 
     async def _raw_stream(self) -> tuple[str, list]:
         import aiohttp
