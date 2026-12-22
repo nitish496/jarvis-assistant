@@ -42,6 +42,8 @@ async def _one(n: int, job: str) -> str:
         await asyncio.wait_for(b._chat(job), AGENT_SECONDS)
         said = " ".join(p.strip() for p in b._parts if p.strip())
         out = f"(failed: {said[:120]})" if getattr(b, "failed", False) else (said or "(no report)")
+        if getattr(b, "out_of_steps", False) and not getattr(b, "failed", False):    # what it has is only part of the job
+            out = "(unfinished: it ran out of steps) " + out
     except asyncio.TimeoutError:
         out = "(ran out of time) " + " ".join(p.strip() for p in b._parts if p.strip())
     except asyncio.CancelledError:
