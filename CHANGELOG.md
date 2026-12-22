@@ -5,6 +5,35 @@ when something you rely on changes, the second for new features, the third for f
 
 ## [Unreleased]
 
+### Security
+- Running commands, sending, paying and deleting through the keyboard, menus or clicks now ask first, and are never
+  learned as "no need to ask". Questions show the full command or message and the real recipient. Jarvis cannot
+  answer its own questions.
+- Mail servers must have a valid certificate before the password is sent.
+- File safety rules hold however a folder name is capitalised or typed. Pages opened in Safari to be read must be
+  public ones. The dashboard cannot be embedded in another web page.
+- `python -m jarvis.phone setup` makes long random names for the phone link.
+
+### Fixed
+- **Messages and mail:** a message goes only to the chat you named (two matches are asked about); a leftover draft is
+  never sent along; a Stop during a send can no longer lead to a second one; held replies and listed mails keep
+  their numbers; phone messages sent while the link was down are picked up.
+- **Voice:** reminders are no longer held back after a voice turn; hold-to-talk answers a waiting question, ends on
+  release even in a noisy room and is capped at 30 seconds; the microphone stays off after MIC OFF; a lost sound
+  device no longer silences Jarvis; one-word Telugu and Hindi answers count.
+- **Thinking:** requests that interrupt each other no longer mix; switching to the local model holds; works with Claude
+  Opus 5.6 and Sonnet 5.6 at the right prices; new API keys work without a restart; jobs that hit their limit say so;
+  memory keeps facts about family apart from yours and accepts corrected dates.
+- **Reminders and calendar:** "every Monday" and "weekdays" come on those days; repeating calendar events are read, once
+  Calendars access is allowed.
+- **Apps, browser and phone:** no more typing into the wrong box, pressing a shorter menu item or quitting the wrong
+  app; phone taps never use an old screen; "stop the song" works for Chrome and Spotify; trashing an alias leaves the
+  original; a copied image survives a paste.
+- **Dashboard:** an interrupted reply no longer swallows the next one; Undo takes back everything still waiting; text
+  typed while Jarvis is offline is kept; files can be dropped anywhere; the notch does not take the keyboard when it
+  opens by itself.
+- Damaged data files are kept aside (`*.bad`) and you are told, instead of being overwritten.
+
 ## [1.0.0] - 2026-12-16
 
 The first version made to be installed by other people.

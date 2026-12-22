@@ -128,6 +128,9 @@ def _corrects(old: str, new: str) -> bool:
 def _load() -> list[dict]:
     try:
         d = json.loads(config.MEMORY_FILE.read_text())
+    except ValueError:                                       # damaged: kept aside, never overwritten as if it were empty
+        from jarvis import store
+        d = store.load_json(config.MEMORY_FILE, dict, "memory")
     except Exception:
         return []
     if isinstance(d, dict) and isinstance(d.get("notes"), list):

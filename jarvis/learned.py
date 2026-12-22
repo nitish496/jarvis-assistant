@@ -9,6 +9,7 @@ call, so it is fast and cannot change its mind. Rules that keep it safe:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import threading
@@ -51,7 +52,7 @@ def safe_to_learn(text: str, steps: list) -> bool:
         if not ok or name not in registry.REGISTRY or name in ("ask_claude_app", "run_steps", "delegate"):
             return False
         tool = registry.REGISTRY[name]
-        if tool.must_ask(inp) or name in registry.ALWAYS_ASK:
+        if name in registry.ALWAYS_ASK or tool.must_ask(inp):
             return False
         if DATED.search(json.dumps(inp, ensure_ascii=False, default=str)):
             return False
@@ -97,7 +98,7 @@ async def replay(text: str):
     for name, inp in steps:                          # every step first: a refused late step must not leave early ones run
         tool = registry.REGISTRY.get(name)
         if (tool is None or not hub.capabilities.get(tool.group, True)   # switched off for now: keep the routine
-                or tool.must_ask(inp) or name in registry.ALWAYS_ASK
+                or name in registry.ALWAYS_ASK or await asyncio.to_thread(tool.must_ask, inp)   # (may ask macOS)
                 or DATED.search(json.dumps(inp, ensure_ascii=False, default=str))):
             return None                              # changed since it was learned, or dated: let the model handle it
     outs = []

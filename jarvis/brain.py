@@ -692,7 +692,7 @@ class Brain:
             await self._chat(ask)
             if ask == text and self._turn_steps and self._parts and not self.failed:   # answered with safe steps: remember them for next time
                 from jarvis import learned
-                if learned.learn(text, self._turn_steps):
+                if await asyncio.to_thread(learned.learn, text, list(self._turn_steps)):   # (may ask macOS)
                     hub.activity("Learned this as a routine", "info")
         finally:
             if hub.state != "idle" and not self.quiet:
@@ -1460,6 +1460,18 @@ class BrainHost:
         except RuntimeError:
             pass
 
+    @staticmethod
+    def _cloud_work_running() -> bool:
+        """Is anything begun before this switch still at work: a job, a mail draft, or another request of his (the
+        switch itself, asked for in words, is the current request)?"""
+        from jarvis import agents, prepared
+        try:
+            me = asyncio.current_task()
+        except RuntimeError:
+            me = None
+        return (any(not t.done() for t in [*agents._tasks.values(), *prepared._tasks])
+                or (hub.busy and hub._current is not me))
+
     def switch(self, mode: str, persist: bool = True, ready: tuple[bool, str] | None = None) -> tuple[str, str, str]:
         """Returns (mode now in use, model label, one spoken line). persist=False: a temporary switch (no internet)
         that is not remembered for the next start. ready: the local model's readiness, already checked off the
@@ -1487,6 +1499,9 @@ class BrainHost:
         hub.emit("provider", mode=hub.provider, model=hub.provider_model)
         line = ("Switched to the local model. Nothing I think about leaves this Mac now, though I am a little slower."
                 if mode == "local" else "Back on the cloud model.")
+        if mode == "local" and self._cloud_work_running():      # do not promise more than is true
+            line = ("Switched to the local model. Work that was already running still finishes on the cloud model; "
+                    "stop it if it should not. Everything new stays on this Mac.")
         return self.mode, self.label(), line
 
 

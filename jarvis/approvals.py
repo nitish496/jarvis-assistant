@@ -17,15 +17,13 @@ NEVER = {"add_standing_job", "remove_standing_job", "press_keys", "type_text", "
 
 
 def _load() -> dict:
-    try:
-        return json.loads(FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    from jarvis import store
+    return store.load_json(FILE, dict, "approvals")
 
 
 def _save(d: dict) -> None:
     try:
-        FILE.write_text(json.dumps(d), encoding="utf-8")
+        config.save_text(FILE, json.dumps(d))
     except OSError:
         pass
 

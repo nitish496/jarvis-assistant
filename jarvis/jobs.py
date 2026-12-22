@@ -51,11 +51,8 @@ class JobStopped(Exception):
 
 # ---------------------------------------------------------------- storage
 def _load() -> list[dict]:
-    try:
-        data = json.loads(JOBS_FILE.read_text(encoding="utf-8"))
-        return [j for j in data if isinstance(j, dict) and "id" in j] if isinstance(data, list) else []
-    except Exception:
-        return []
+    from jarvis import store
+    return [j for j in store.load_json(JOBS_FILE, list, "background jobs") if isinstance(j, dict) and "id" in j]
 
 
 def _save(jobs: list[dict]) -> None:

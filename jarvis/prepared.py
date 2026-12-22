@@ -37,11 +37,8 @@ def note() -> str:
 
 
 def _load() -> list[dict]:
-    try:
-        d = json.loads(FILE.read_text(encoding="utf-8"))
-        return [x for x in d if isinstance(x, dict) and "id" in x] if isinstance(d, list) else []
-    except Exception:
-        return []
+    from jarvis import store
+    return [x for x in store.load_json(FILE, list, "prepared drafts") if isinstance(x, dict) and "id" in x]
 
 
 def _save(items: list[dict]) -> None:

@@ -62,6 +62,7 @@ therefore reports the permissions of whichever app launched it.
 | Microphone | hear you | Microphone |
 | Accessibility | Option+Space hotkey, controlling apps | Accessibility (add the app under Input Monitoring too if the hotkey does nothing) |
 | Automation: Music, Finder, System Events | play songs, handle files, volume | Automation, under the host app |
+| Calendars | read your events, including repeating ones | Calendars (full access) |
 | Screen Recording | only if you ask Jarvis to look at the screen | Screen & System Audio Recording |
 | Full Disk Access | only for protected folders such as Mail | Full Disk Access |
 
@@ -75,7 +76,8 @@ The menu bar item "Check Permissions…" re-checks and opens the right pane. Aut
 - Menu bar icon: `◉ J` idle, `● J` listening, `◌ J` thinking, `♪ J` speaking, `? J` waiting for your OK, `⏸ J` paused.
   Menu: Open Dashboard, Pause/Resume Listening, Stop All, Check Permissions…, Quit.
 - Dashboard: http://127.0.0.1:8765/ (native window via the menu, or any browser).
-- Say "Jarvis, ..." or hold **Control+Space** (or Option+Space) to talk without the wake word.
+- Say "Jarvis, ..." or hold **Control+Space** (or Option+Space) to talk without the wake word. One hold takes up to
+  30 seconds. If Jarvis is waiting for your OK, hold and say yes or no to answer it.
 - Say "good morning" for the day's briefing. New mail that needs you (university mail, deadlines, fees, security
   alerts) is spoken as it arrives; set `JARVIS_UNI_DOMAINS` in `.env`, and `JARVIS_MAIL_WATCH=0` turns the alerts off.
   A university Google account that cannot be added to the Mail app is read through Safari, where you are signed
@@ -110,7 +112,7 @@ ask for each permission again after a rebuild.
 
 ### Phone (Android)
 
-- **Notifications:** install the free **ntfy** app on the Android phone. Open `.env` in the Jarvis folder and copy the two topic names from `JARVIS_NTFY_OUT` (Jarvis to you) and `JARVIS_NTFY_IN` (you to Jarvis) into the app as subscriptions. Treat them like passwords. Mail that needs you and reminders then also arrive on the phone. Jarvis can ask you a question on the phone; answer by publishing to the IN topic starting with the question code shown.
+- **Notifications:** in the Jarvis folder run `.venv/bin/python -m jarvis.phone setup`. It makes two long random topic names, saves them in `.env` and shows them. Install the free **ntfy** app on the Android phone, subscribe to both, and restart Jarvis. Keep them secret: anyone who knows the IN name can give Jarvis commands and answer his questions. Mail that needs you and reminders then also arrive on the phone. Jarvis can ask you a question on the phone; answer by publishing to the IN topic starting with the question code shown.
 - **Calls:** not included. A real phone call needs a paid service (for example Twilio), so Jarvis notifies you instead.
 - **Controlling the phone:** connect the phone with a cable, turn on Developer options and USB debugging, and tap Allow on the phone. Then Jarvis can read the screen, tap things by their text, type, open apps and press back/home. Sending a message is always asked first.
 - **Old chats:** every conversation is saved on this Mac (one file a day, kept a year). Ask "what did I say about ..." to search them.
@@ -137,7 +139,7 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 ### Safety and the diagnostics panel (from the JARVIS repo, made ours)
 
 - **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused.
-- **Always asks:** sending mail or messages, deleting, moving to Trash and shell commands always ask first, whatever their normal level.
+- **Always asks:** sending mail or messages, deleting, moving to Trash and shell commands always ask first, whatever their normal level. This includes the keyboard and the mouse: typing or pressing Return in a terminal, Return in a chat or mail app, and shortcuts, menu items and buttons that send, pay, delete or give permission. Jarvis does not learn to skip these. In code editors with a built-in terminal it asks before Return unless macOS says you are in the editor. The question shows the whole command or message.
 - **Diagnostics (D):** state, mic, CPU, memory, battery, errors in the last hour, and the shortcuts. M toggles the mic, F sends feedback.
 
 ### Ordering food

@@ -32,11 +32,8 @@ Their message: {text}"""
 
 
 def _load() -> dict:
-    try:
-        d = json.loads(STATE.read_text())
-        return _number(d) if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    from jarvis import store
+    return _number(store.load_json(STATE, dict, "away mode"))
 
 
 def _number(d: dict) -> dict:

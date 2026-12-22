@@ -4,14 +4,14 @@ from __future__ import annotations
 import json
 import threading
 
-from jarvis import config
+from jarvis import config, store
 
 _lock = threading.Lock()          # put() reads, changes and writes the whole file, from the voice threads and the server
 
 
 def get(key: str, default: str = "") -> str:
     try:
-        return str(json.loads(config.SETTINGS_FILE.read_text()).get(key, default))
+        return str(store.load_json(config.SETTINGS_FILE, dict, "settings").get(key, default))
     except Exception:
         return default
 
@@ -19,10 +19,7 @@ def get(key: str, default: str = "") -> str:
 def put(key: str, value: str) -> None:
     try:
         with _lock:
-            try:
-                d = json.loads(config.SETTINGS_FILE.read_text())
-            except Exception:
-                d = {}
+            d = store.load_json(config.SETTINGS_FILE, dict, "settings")
             d[key] = value
             config.save_text(config.SETTINGS_FILE, json.dumps(d))
     except Exception as e:  # noqa: BLE001

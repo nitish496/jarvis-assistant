@@ -26,6 +26,8 @@ cat > "$APP/Contents/Info.plist" <<PL
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>Jarvis listens for the wake word "Jarvis" and your commands.</string>
     <key>NSAppleEventsUsageDescription</key><string>Jarvis controls Music, Finder and System Events when you ask it to.</string>
+    <key>NSCalendarsUsageDescription</key><string>Jarvis reads your calendar to tell you what is coming up.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Jarvis reads your calendar to tell you what is coming up.</string>
 </dict>
 </plist>
 PL
