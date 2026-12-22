@@ -8,7 +8,8 @@ when something you rely on changes, the second for new features, the third for f
 ### Security
 - Running commands, sending, paying and deleting through the keyboard, menus or clicks now ask first, and are never
   learned as "no need to ask". Questions show the full command or message and the real recipient. Jarvis cannot
-  answer its own questions.
+  answer its own questions. A yes only covers what was shown: if the chat, the page, the button or the held reply
+  changed meanwhile, nothing happens. Return on chat and mail web pages asks too.
 - Mail servers must have a valid certificate before the password is sent.
 - File safety rules hold however a folder name is capitalised or typed. Pages opened in Safari to be read must be
   public ones. The dashboard cannot be embedded in another web page.

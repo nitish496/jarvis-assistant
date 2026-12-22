@@ -97,3 +97,20 @@ def test_marks_of_two_semesters_are_two_facts(tmp_path, monkeypatch):
     memory.add("He is in semester 2 of his degree")
     memory.add("He is in semester 3 of his degree")
     assert [f for f in memory.facts() if "degree" in f] == ["He is in semester 3 of his degree"]
+
+
+def test_a_memory_file_that_cannot_be_read_is_never_taken_for_empty(tmp_path, monkeypatch):
+    import errno
+    import pathlib
+    f = tmp_path / "memory.json"
+    f.write_text(json.dumps({"notes": [{"text": "He likes tea."}]}))
+    monkeypatch.setattr(config, "MEMORY_FILE", f)
+
+    def short(*_a, **_k):
+        raise OSError(errno.EMFILE, "Too many open files")
+    with monkeypatch.context() as m:
+        m.setattr(pathlib.Path, "read_text", short)
+        m.setattr(pathlib.Path, "read_bytes", short)
+        with pytest.raises(OSError):
+            memory.add("He likes coffee in the morning.")
+    assert "He likes tea." in f.read_text()

@@ -138,12 +138,12 @@ def _corrects(old: str, new: str) -> bool:
 
 def _load() -> list[dict]:
     try:
-        d = json.loads(config.MEMORY_FILE.read_text())
-    except ValueError:                                       # damaged: kept aside, never overwritten as if it were empty
+        d = json.loads(config.MEMORY_FILE.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return []
+    except (ValueError, OSError):                            # damaged or unreadable: kept aside, never overwritten as if empty
         from jarvis import store
         d = store.load_json(config.MEMORY_FILE, dict, "memory")
-    except Exception:
-        return []
     if isinstance(d, dict) and isinstance(d.get("notes"), list):
         return [n for n in d["notes"] if isinstance(n, dict) and str(n.get("text", "")).strip()]
     if isinstance(d, list):                                  # version 1: a plain list of sentences
