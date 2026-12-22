@@ -6,7 +6,7 @@
 <title>Jarvis</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&amp;family=Inter+Tight:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body data-state="idle">
 <div class="space" aria-hidden="true"><div class="st1"></div><div class="st2"></div><div class="st3"></div><div class="shoot"><i></i></div></div>
@@ -84,6 +84,7 @@
     <div class="ask" id="ask" hidden role="alertdialog" aria-label="Permission required">
       <div class="ask-h">Permission required</div>
       <div class="ask-t" id="ask-t"></div>
+      <pre class="ask-d" id="ask-d" hidden></pre>
       <div class="ask-b"><button class="btn go" id="ask-yes">Allow</button><button class="btn" id="ask-no">Deny</button></div>
     </div>
   </main>
@@ -219,6 +220,6 @@
 <script src="app.js"></script>
 <script src="memory.js"></script>
 <script src="jobs.js"></script>
-<script src="layout.js?v=3"></script>
+<script src="layout.js?v=4"></script>
 </body>
 </html>

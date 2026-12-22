@@ -10,7 +10,9 @@ cd "$(dirname "$0")/.."
 TOTAL="${TOTAL:-1500}"; CHUNK="${CHUNK:-250}"; REST="${REST:-300}"; OUT=models/jarvis-lora
 [ -f models/train/train.jsonl ] && [ -z "$REBUILD" ] || PYTHONPATH=. .venv/bin/python scripts/make_trainset.py
 MODEL="$(.venv/bin/python -c 'from jarvis import config; print(config.TUNED_BASE)')"
+.venv/bin/python -c 'import mlx_lm' || { echo "mlx-lm is needed to train: .venv/bin/pip install mlx-lm"; exit 1; }
 mkdir -p "$OUT"
+made=$(printf '%07d_adapters.safetensors' "$CHUNK")   # mlx_lm numbers its checkpoints with seven digits
 done_steps=$(cat "$OUT/steps_done" 2>/dev/null || echo 0)
 LR=$(cat "$OUT/lr" 2>/dev/null || echo "${LR:-4e-5}")      # 1e-4 made the weights blow up; this is safe
 while [ "$done_steps" -lt "$TOTAL" ]; do
@@ -22,16 +24,19 @@ while [ "$done_steps" -lt "$TOTAL" ]; do
     --num-layers 8 --learning-rate "$LR" --max-seq-length 2048 --steps-per-report 50 --steps-per-eval "$CHUNK" \
     --val-batches 20 --save-every "$CHUNK" --seed "$((3 + done_steps))" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' > "$OUT/chunk.log" || true
   grep -E "^ +[0-9]+ +val" "$OUT/chunk.log" | tail -1 || true
-  if grep -qi "nan" "$OUT/chunk.log" || [ ! -f "$OUT/0000${CHUNK}_adapters.safetensors" ]; then
-    # Bad numbers or a crash: throw this chunk away, go back to the last good checkpoint, learn more slowly.
-    LR=$(.venv/bin/python -c "print($LR / 2)"); echo "$LR" > "$OUT/lr"; fails=$((${fails:-0} + 1))
-    rm -f "$OUT/0000${CHUNK}_adapters.safetensors" "$OUT/adapters.safetensors"
+  bad=""; grep -qiw "nan" "$OUT/chunk.log" && bad=nan
+  if [ -n "$bad" ] || [ ! -f "$OUT/$made" ]; then
+    # Bad numbers or a crash: throw this chunk away and go back to the last good checkpoint. Only bad numbers
+    # mean it should learn more slowly; a crash (memory, a missing file) is tried again at the same speed.
+    [ -n "$bad" ] && { LR=$(.venv/bin/python -c "print($LR / 2)"); echo "$LR" > "$OUT/lr"; }
+    fails=$((${fails:-0} + 1))
+    rm -f "$OUT/$made" "$OUT/adapters.safetensors"
     [ -f "$OUT/step_$done_steps.safetensors" ] && cp "$OUT/step_$done_steps.safetensors" "$OUT/adapters.safetensors"
     echo "== that chunk went bad; redoing it at speed $LR"
     [ "$fails" -ge 4 ] && { tail -5 "$OUT/chunk.log"; echo "training failed"; exit 1; }
   else
     done_steps=$((done_steps + CHUNK)); echo "$done_steps" > "$OUT/steps_done"
-    mv "$OUT/0000${CHUNK}_adapters.safetensors" "$OUT/step_$done_steps.safetensors"
+    mv "$OUT/$made" "$OUT/step_$done_steps.safetensors"
   fi
   [ "$done_steps" -lt "$TOTAL" ] && { echo "== cooling for $REST s"; sleep "$REST"; }
 done

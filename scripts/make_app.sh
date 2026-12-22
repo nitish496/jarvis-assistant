@@ -30,10 +30,11 @@ cat > "$APP/Contents/Info.plist" <<PL
 </plist>
 PL
 
+ROOT_Q="$(printf '%q' "$ROOT")"                       # a $, quote or backtick in the folder name stays text
 cat > "$APP/Contents/MacOS/Jarvis" <<LAUNCH
 #!/bin/bash
 # Thin launcher: runs the project's venv. Edit ROOT if you move the project folder.
-ROOT="$ROOT"
+ROOT=$ROOT_Q
 cd "\$ROOT"
 export PATH="/opt/homebrew/bin:\$PATH"
 exec "\$ROOT/.venv/bin/python" -m jarvis.app --open "\$@"

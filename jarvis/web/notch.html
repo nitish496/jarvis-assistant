@@ -44,7 +44,12 @@
   .chip button { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 0; font-size: 12px; }
   .ask { display: none; align-items: center; gap: 7px; margin-top: 6px; padding: 5px 11px; border: 1px solid #ffb24a55; border-radius: 11px; color: #ffe1b5; font-size: 11.5px; }
   .ask.on { display: flex; }
-  .ask span { flex: 1; min-width: 0; }
+  .ask span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* something long to approve: it takes the room of the log and the text box (answer with the buttons or by voice) */
+  .reviewing .log, .reviewing form, .reviewing .chips { display: none; }
+  .reviewing .ask span { max-height: 2.8em; overflow-y: auto; }
+  .ask-d { flex: 1; min-height: 0; margin: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.45 var(--mono); color: var(--ink); -webkit-user-select: text; }
+  .ask-d[hidden] { display: none; }
   .ask button { background: #2a1d08; color: #ffd18a; border: 1px solid #ffb24a55; border-radius: 7px; padding: 2px 8px; font: 600 11px var(--mono); cursor: pointer; }
   form { display: flex; align-items: center; gap: 4px; margin-top: 7px; background: #0b1720; border: 1px solid var(--line); border-radius: 18px; padding: 2px 3px 2px 12px; }
   form:focus-within { border-color: var(--acc); }
@@ -87,6 +92,7 @@
     <div class="chat">
       <div class="log" id="log"><p class="empty">Say "Jarvis", or type.</p></div>
       <div class="chips" id="chips"></div>
+      <pre class="ask-d" id="ask-d" hidden></pre>
       <div class="ask" id="ask"><span id="ask-t"></span><button id="yes">Allow</button><button id="no">Deny</button></div>
       <form id="say" autocomplete="off">
         <input id="text" placeholder="Ask Jarvis" aria-label="Message">

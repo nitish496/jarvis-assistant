@@ -14,20 +14,19 @@ mkdir -p "$DEST_DIR" "$LOGDIR"
 
 APP_LAUNCHER="$ROOT/dist/Jarvis.app/Contents/MacOS/Jarvis"
 if [ -x "$APP_LAUNCHER" ]; then
-  ARGS="        <string>$APP_LAUNCHER</string>"
+  ARGS=("$APP_LAUNCHER")
 else
   PY="$ROOT/.venv/bin/python"
   [ -x "$PY" ] || { echo "Missing $PY - create the venv first (see README)"; exit 1; }
-  ARGS="        <string>$PY</string>
-        <string>-m</string>
-        <string>jarvis.app</string>
-        <string>--open</string>"
+  ARGS=("$PY" -m jarvis.app --open)
 fi
 
-python3 - "$TEMPLATE" "$DEST" "$ROOT" "$LOGDIR" "$ARGS" <<'PY'
+python3 - "$TEMPLATE" "$DEST" "$ROOT" "$LOGDIR" "${ARGS[@]}" <<'PY'
 import sys
-t, dest, root, logdir, args = sys.argv[1:6]
-s = open(t).read().replace("@@PROGRAM_ARGS@@", args).replace("@@ROOT@@", root).replace("@@LOGDIR@@", logdir)
+from xml.sax.saxutils import escape                 # a folder named "R&D" must not break the plist
+t, dest, root, logdir = sys.argv[1:5]
+args = "\n".join(f"        <string>{escape(a)}</string>" for a in sys.argv[5:])
+s = open(t).read().replace("@@PROGRAM_ARGS@@", args).replace("@@ROOT@@", escape(root)).replace("@@LOGDIR@@", escape(logdir))
 open(dest, "w").write(s)
 PY
 plutil -lint "$DEST"
