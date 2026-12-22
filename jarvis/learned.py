@@ -14,7 +14,7 @@ import re
 import threading
 import time
 
-from jarvis import config
+from jarvis import config, store
 
 FILE = config.DATA_DIR / "learned.json"
 MAX = 200
@@ -34,11 +34,7 @@ def _key(text: str) -> str:
 
 
 def _load() -> dict:
-    try:
-        d = json.loads(FILE.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return store.load_json(FILE, dict, "learned routines")
 
 
 def _save(d: dict) -> None:
@@ -67,9 +63,11 @@ def learn(text: str, steps: list) -> bool:
         return False
     with _lock:
         d = _load()
-        d[_key(text)] = {"steps": [[n, i] for n, i, _ in steps], "learned": time.time(), "used": 0}
+        new = _key(text)
+        d[new] = {"steps": [[n, i] for n, i, _ in steps], "learned": time.time(), "used": 0}
         if len(d) > MAX:
-            for k in sorted(d, key=lambda k: d[k].get("used", 0))[: len(d) - MAX]:
+            # The new one has not been used yet either, but it is not the one to go.
+            for k in sorted((k for k in d if k != new), key=lambda k: d[k].get("used", 0))[: len(d) - MAX]:
                 d.pop(k, None)
         _save(d)
     return True

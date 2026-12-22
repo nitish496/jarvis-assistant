@@ -13,7 +13,7 @@ import json
 import time
 import uuid
 
-from jarvis import config
+from jarvis import config, store
 
 FILE = config.DATA_DIR / "standing.json"
 MIN_HOURS, MAX_HOURS = 0.5, 24 * 7
@@ -22,11 +22,7 @@ MARK = config.DATA_DIR / "morning_said.txt"   # the day it was last said, so a r
 
 
 def _load() -> list[dict]:
-    try:
-        d = json.loads(FILE.read_text(encoding="utf-8"))
-        return [x for x in d if isinstance(x, dict) and "id" in x] if isinstance(d, list) else []
-    except Exception:
-        return []
+    return [x for x in store.load_json(FILE, list, "standing jobs") if isinstance(x, dict) and "id" in x]
 
 
 def _save(items: list[dict]) -> None:
@@ -118,6 +114,7 @@ def morning_summary(now=None) -> str:
 
 async def loop(hub) -> None:
     """Every few minutes: start due standing jobs, and once each morning give the summary."""
+    from jarvis import autopilot
     await asyncio.sleep(90)
     while True:
         try:
@@ -125,7 +122,7 @@ async def loop(hub) -> None:
             now = time.localtime()
             day = time.strftime("%Y-%m-%d")
             said = MARK.read_text().strip() if MARK.exists() else ""
-            if MORNING_HOUR <= now.tm_hour < MORNING_END and said != day and not hub.busy:
+            if MORNING_HOUR <= now.tm_hour < MORNING_END and said != day and autopilot.may_speak(hub):
                 MARK.write_text(day)
                 line = morning_summary()
                 hub.say("jarvis", line)

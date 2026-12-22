@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+import time
 import zipfile
 from pathlib import Path
 
@@ -134,6 +135,11 @@ def test_a_pid_reused_by_another_program_is_not_jarvis(data, monkeypatch):
     import sys
     child = sp.Popen([sys.executable, "-c", "import time; time.sleep(30)", "jarvis_tests_only"])
     try:
+        # Popen returns while the child is still starting its program, and for a moment the system shows no command
+        # line for it. The check rightly calls such a process "maybe Jarvis", so wait until it has one.
+        end = time.time() + 5
+        while "jarvis_tests_only" not in backup._command_line(child.pid) and time.time() < end:
+            time.sleep(0.01)
         (Path(config.DATA_DIR) / f"app.{child.pid}.pid").write_text(str(child.pid))
         assert not backup._app_alive()
     finally:

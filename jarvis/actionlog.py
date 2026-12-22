@@ -32,6 +32,9 @@ def log(tool: str, input: dict, level: int, outcome: str, result: str = "") -> d
     """outcome: ok | denied | off | error | cancelled | unknown"""
     entry = {"ts": time.time(), "tool": tool, "input": _safe(input), "level": level,
              "outcome": outcome, "result": (result or "")[:PREVIEW]}
+    from jarvis import jobs
+    if jobs.current_job():                       # done by a background job, not at his request (see routines, habits)
+        entry["job"] = jobs.current_job()
     try:
         with _lock:
             _rotate()

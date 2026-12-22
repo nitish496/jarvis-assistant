@@ -37,6 +37,7 @@ def test_due_reminder_is_notified_and_marked_done(monkeypatch):
     class Hub:
         busy = False
         state = "idle"
+        quiet = True
 
         def __init__(self):
             self.said = []
@@ -59,6 +60,7 @@ def test_busy_jarvis_keeps_the_reminder_due(monkeypatch):
     class Hub:
         busy = True
         state = "thinking"
+        quiet = False
     assert asyncio.run(reminders.fire_due(Hub())) == 0
     assert marked == []
 

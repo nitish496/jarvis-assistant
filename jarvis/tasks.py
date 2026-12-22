@@ -9,7 +9,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from jarvis import config
+from jarvis import config, store
 from jarvis.core import hub
 
 _lock = threading.RLock()
@@ -22,11 +22,7 @@ _MONTH_WORDS = {"january": "jan", "february": "feb", "march": "mar", "april": "a
 
 # ---------------------------------------------------------------- storage
 def _load() -> list[dict]:
-    try:
-        data = json.loads(config.TASKS_FILE.read_text(encoding="utf-8"))
-        return [t for t in data if isinstance(t, dict) and "id" in t] if isinstance(data, list) else []
-    except Exception:
-        return []
+    return [t for t in store.load_json(config.TASKS_FILE, list, "tasks") if isinstance(t, dict) and "id" in t]
 
 
 def _save(tasks: list[dict]) -> None:

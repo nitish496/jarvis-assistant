@@ -85,6 +85,12 @@ def quiet_window() -> tuple[int, int] | None:
     return QUIET
 
 
+def may_speak(hub) -> bool:
+    """Is this a moment to say something nobody asked for: nothing running, nothing being said, no question waiting,
+    and he is not in the middle of a sentence. A microphone that is only listening does not hold it back."""
+    return hub.quiet and not getattr(hub, "user_speaking", False)
+
+
 def quiet_now(now: dt.datetime | None = None) -> bool:
     if now is None and focusing():
         return True

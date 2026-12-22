@@ -17,7 +17,7 @@ STATE = config.DATA_DIR / "habits.json"
 FEATURES = [
     ("add_reminder", "remind me at six to call home"),
     ("check_mail", "check my mail"),
-    ("set_away", "go away mode for an hour"),
+    ("set_away", "turn on away mode"),
     ("add_exam", "my physics exam is on the twelfth"),
     ("recall", "what did I say about my project"),
     ("save_recipe", "learn this routine as morning mode"),
@@ -33,6 +33,11 @@ FEATURES = [
 ]
 
 
+def _his(e: dict) -> bool:
+    """A successful action he asked for: a background job's own steps say nothing about what he uses."""
+    return e.get("outcome") == "ok" and not e.get("job")
+
+
 def last_used(now: float | None = None) -> dict[str, float]:
     """Latest successful run per tool, from the action log."""
     seen: dict[str, float] = {}
@@ -43,7 +48,7 @@ def last_used(now: float | None = None) -> dict[str, float]:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get("outcome") == "ok":
+                if _his(e):
                     seen[e["tool"]] = max(seen.get(e["tool"], 0.0), float(e.get("ts", 0)))
     except OSError:
         pass
@@ -95,7 +100,7 @@ def streak(now: float | None = None) -> int:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get("outcome") == "ok" and e.get("ts"):
+                if _his(e) and e.get("ts"):
                     days.add(datetime.fromtimestamp(float(e["ts"])).date())
     except OSError:
         return 0
@@ -126,7 +131,7 @@ def week_counts(now: float | None = None, days: int = 7) -> dict[str, int]:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get("outcome") == "ok" and now - float(e.get("ts", 0)) <= days * 86400:
+                if _his(e) and now - float(e.get("ts", 0)) <= days * 86400:
                     out[e["tool"]] = out.get(e["tool"], 0) + 1
     except OSError:
         pass

@@ -5,6 +5,7 @@ import asyncio
 import os
 import re
 import shutil
+import unicodedata
 from pathlib import Path
 
 from jarvis.tools import registry
@@ -33,6 +34,30 @@ SECRET_DIRS += [HOME / ".config" / "gh", HOME / ".config" / "anthropic", HOME / 
 _EXAMPLE = re.compile(r"\.(example|sample|template)$", re.I)
 
 
+def _fold(path) -> str:
+    """A name or path as the Mac's disk compares it: capitals, the two ways to store an accented letter and invisible
+    characters make no difference there, so ~/library/launchagents IS ~/Library/LaunchAgents. Every rule below that
+    looks at names compares them this way (on a disk that does tell them apart, it only refuses a little more)."""
+    s = "".join(c for c in str(path) if unicodedata.category(c) != "Cf")
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", s).casefold())
+
+
+def _under(real: Path, folder) -> bool:
+    """real is that folder or something in it, by the disk's own rules for names."""
+    r, f = _fold(real), _fold(folder)
+    return r == f or r.startswith(f.rstrip("/") + "/")
+
+
+def _parts(real: Path) -> tuple[str, ...]:
+    """The folders below his home folder, folded."""
+    return tuple(_fold(x) for x in real.relative_to(HOME).parts)
+
+
+def _secret_name(name: str) -> bool:
+    n = _fold(name)
+    return bool(SECRET_FILE.match(n)) and not _EXAMPLE.search(n)
+
+
 def _p(path: str, write: bool = False) -> Path:
     """The path he named, checked: file tools stay inside his home folder and never touch secrets (SSH keys,
     cloud logins, Keychain, files of API keys). write=True (creating, moving into): never into ~/Library (but for
@@ -47,14 +72,14 @@ def _p(path: str, write: bool = False) -> Path:
     if not (real == HOME or HOME in real.parents):
         raise ToolError("That is outside your home folder. I only work inside it.")
     for s in SECRET_DIRS:
-        if real == s or s in real.parents:
+        if _under(real, s):
             raise ToolError("That holds secrets (keys or logins), so I will not touch it.")
-    if SECRET_FILE.match(real.name) and not _EXAMPLE.search(real.name):
+    if _secret_name(real.name):
         raise ToolError("That file holds secrets (keys or logins), so I will not touch it.")
     if write:
-        parts = real.relative_to(HOME).parts
-        synced = parts[:2] in (("Library", "Mobile Documents"), ("Library", "CloudStorage"))   # iCloud, Drive...
-        if parts and ((parts[0] == "Library" and not synced) or any(x.startswith(".") for x in parts)):
+        parts = _parts(real)
+        synced = parts[:2] in (("library", "mobile documents"), ("library", "cloudstorage"))   # iCloud, Drive...
+        if parts and ((parts[0] == "library" and not synced) or any(x.startswith(".") for x in parts)):
             raise ToolError("I do not create or move files into Library or hidden folders: a file there can run "
                             "code or change how apps behave. Do that one yourself.")
     return p
@@ -65,7 +90,7 @@ def _inside(real: Path, folder: Path) -> bool:
         f = folder.resolve()
     except Exception:
         f = folder
-    return real == f or f in real.parents
+    return _under(real, f)
 
 
 def _view_path(path: str) -> Path:
@@ -83,8 +108,8 @@ def _view_path(path: str) -> Path:
         # Hidden folders and Library hold app logins and keys beyond the known list (a session file, cookies): what
         # is looked at goes to Gemini, so they are not looked into, except the places files he means to show are
         # kept (files dropped on the dashboard, Messages attachments, iCloud Drive and other synced drives).
-        parts = real.relative_to(HOME).parts
-        if any(x.startswith(".") for x in parts) or parts[:1] == ("Library",):
+        parts = _parts(real)
+        if any(x.startswith(".") for x in parts) or parts[:1] == ("library",):
             from jarvis import config
             open_ok = [Path(config.DATA_DIR) / "uploads", HOME / "Library" / "Messages" / "Attachments",
                        HOME / "Library" / "Mobile Documents", HOME / "Library" / "CloudStorage"]
@@ -96,11 +121,11 @@ def _view_path(path: str) -> Path:
     if not any(r in real.parents for r in roots):
         raise ToolError("That is outside your home folder. I only look at files there, on external drives or "
                         "attached ones.")
-    if SECRET_FILE.match(real.name) and not _EXAMPLE.search(real.name):
+    if _secret_name(real.name):
         raise ToolError("That file holds secrets (keys or logins), so I will not touch it.")
     # A backup disk or another Mac's disk holds a whole home folder: its hidden folders (.ssh, .config/gh,
     # .password-store ...) and Library (Keychains) hold keys and logins, so they are not looked into either.
-    if any(x.startswith(".") or x == "Library" for x in real.parts[1:]):
+    if any(x.startswith(".") or x == "library" for x in map(_fold, real.parts[1:])):
         raise ToolError("That is in a hidden or Library folder, where keys and logins are kept, so I will not "
                         "look at it.")
     return real
@@ -111,7 +136,7 @@ def _is_protected(p: Path) -> bool:
         r = str(p.resolve())
     except Exception:
         r = str(p)
-    return r in PROTECTED or str(p) in PROTECTED or r.rstrip("/") in PROTECTED
+    return bool({_fold(r), _fold(p), _fold(r).rstrip("/")} & {_fold(x) for x in PROTECTED})
 
 
 def is_blocked_command(cmd: str) -> bool:
@@ -175,7 +200,7 @@ async def find_files(name: str, folder: str = "") -> str:
     code, out = await registry.sh(args, timeout=15)
     if code != 0:
         raise ToolError(f"Search failed: {out}")
-    lines = [ln for ln in out.splitlines() if ln][:20]
+    lines = [ln for ln in out.splitlines() if ln.startswith("/")][:20]      # nothing found: only mdfind's own log lines
     return "\n".join(lines) or "No files found."
 
 
@@ -208,7 +233,11 @@ async def move_to_trash(path: str) -> str:
         raise ToolError(f"{path} is a protected folder and cannot be deleted.")
     if not p.exists():
         raise ToolError(f"{path} does not exist.")
-    code, out = await registry.osa(f'tell application "Finder" to delete POSIX file {aq(str(p.resolve()))}', timeout=20)
+    target = p.resolve()
+    if p.is_symlink():                       # an alias goes itself, not the folder or file it points to
+        _p(str(p.parent))
+        target = p.parent.resolve() / p.name
+    code, out = await registry.osa(f'tell application "Finder" to delete POSIX file {aq(str(target))}', timeout=20)
     if code != 0:
         raise ToolError(f"Could not move it to the Trash: {out}")
     return f"Moved {p.name} to the Trash. It can be put back from there."
@@ -220,9 +249,15 @@ async def move_or_rename(source: str, destination: str) -> str:
         raise ToolError(f"{source} does not exist.")
     if _is_protected(s):
         raise ToolError(f"{source} is a protected folder and cannot be moved.")
-    if d.is_dir():
-        d = _p(str(d / s.name), write=True)        # the name it lands under is checked too (~/.zshrc)
-    if d.exists():
+    # "foo.txt" to "Foo.txt": on the Mac's disk that name is already there, but it is this same file.
+    recased = s.name != d.name and _fold(s.name) == _fold(d.name) and d.exists() and os.path.samefile(s, d)
+    if not recased and (d.is_dir() or destination.endswith("/")):          # "~/Archive/": a folder, made if missing
+        folder, d = d, _p(str(d / s.name), write=True)     # the name it lands under is checked too (~/.zshrc)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise ToolError(str(e))
+    if d.exists() and not recased:
         raise ToolError(f"{d} already exists. I will not overwrite it.")
     try:
         shutil.move(str(s), str(d))

@@ -55,7 +55,13 @@ async def phone_status() -> str:
 
 
 async def _screen_nodes(dev: str) -> list[ET.Element]:
-    await _adb("-s", dev, "shell", "uiautomator", "dump", "/sdcard/jarvis_ui.xml", timeout=20)
+    # The last screen's file goes first: when the phone cannot describe a moving screen (a video), it only prints an
+    # error, and the old file would be read as if it were what is on the screen now.
+    await _adb("-s", dev, "shell", "rm", "-f", "/sdcard/jarvis_ui.xml")
+    said = await _adb("-s", dev, "shell", "uiautomator", "dump", "/sdcard/jarvis_ui.xml", timeout=20)
+    if "error" in said.lower():
+        raise ToolError("The phone could not describe its screen, probably because something on it is moving (a video "
+                        "or an animation). Pause it, or use phone_look_picture.")
     xml = await _adb("-s", dev, "shell", "cat", "/sdcard/jarvis_ui.xml", timeout=20)
     try:
         root = ET.fromstring(xml[xml.index("<?xml"):] if "<?xml" in xml else xml)
@@ -99,7 +105,7 @@ async def phone_tap(text: str) -> str:
     # The question is decided by the words asked for; the tap lands on the whole label. "Proceed" must not
     # tap "Proceed to pay" without asking.
     if PAY_WORDS.search(label) and not PAY_WORDS.search(text):
-        raise ToolError(f"The closest match is '{label[:60]}', which pays, orders or sends. Tap it by that exact "
+        raise ToolError(f"The closest match is '{label[:60]}', which pays, orders, sends or deletes. Tap it by that exact "
                         "name so he is asked first.")
     await _adb("-s", dev, "shell", "input", "tap", str(c[0]), str(c[1]))
     return f"Tapped {label[:60]} on the phone."
@@ -123,16 +129,74 @@ async def phone_key(key: str) -> str:
     return f"Pressed {key} on the phone."
 
 
+async def _launchable(dev: str) -> list[str]:
+    """The apps with an icon to open (not the services and add-ons that share their names)."""
+    try:
+        out = await _adb("-s", dev, "shell", "cmd", "package", "query-activities", "--brief",
+                         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+        pkgs = re.findall(r"^\s*([\w.]+)/\S+\s*$", out, re.M)
+    except ToolError:
+        pkgs = []
+    if not pkgs:                                 # an older Android: every package
+        out = await _adb("-s", dev, "shell", "pm", "list", "packages")
+        pkgs = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:")]
+    return list(dict.fromkeys(pkgs))
+
+
+# Apps whose package does not say their name, or says it for another app too.
+APP_PACKAGES = {
+    "youtube": "com.google.android.youtube", "youtubemusic": "com.google.android.apps.youtube.music",
+    "chrome": "com.android.chrome", "whatsapp": "com.whatsapp", "whatsappbusiness": "com.whatsapp.w4b",
+    "gmail": "com.google.android.gm", "maps": "com.google.android.apps.maps",
+    "googlemaps": "com.google.android.apps.maps", "playstore": "com.android.vending",
+    "drive": "com.google.android.apps.docs", "googledrive": "com.google.android.apps.docs",
+    "gpay": "com.google.android.apps.nbu.paisa.user", "googlepay": "com.google.android.apps.nbu.paisa.user",
+    "photos": "com.google.android.apps.photos", "messages": "com.google.android.apps.messaging",
+    "twitter": "com.twitter.android", "x": "com.twitter.android", "facebook": "com.facebook.katana",
+    "messenger": "com.facebook.orca", "telegram": "org.telegram.messenger", "spotify": "com.spotify.music",
+    "netflix": "com.netflix.mediaclient", "settings": "com.android.settings",
+}
+
+
+_PLAIN = {"android", "app", "apps", "mobile", "client", "main"}      # package words that say nothing about the app
+
+
+def pick_app(name: str, pkgs: list[str]) -> tuple[str, bool]:
+    """(package, sure): the app he named. sure is False when it may be another app, so the reply says what was opened."""
+    want = re.sub(r"[^a-z0-9]", "", name.lower())
+    if APP_PACKAGES.get(want) in pkgs:
+        return APP_PACKAGES[want], True
+    ranked = []
+    for p in pkgs if want else []:
+        parts = p.lower().split(".")
+        if parts[-1] == want:
+            rank = 0                              # com.google.android.youtube
+        elif want in parts[1:]:
+            rank = 1                              # com.instagram.android, but also ...apps.youtube.music
+        elif any(x.startswith(want) for x in parts[1:]):
+            rank = 2                              # com.phonepe.app for "phone pe"
+        elif want in "".join(parts[1:]):
+            rank = 3
+        else:
+            continue
+        ranked.append((rank, len(parts), p))
+    if not ranked:
+        raise ToolError(f"I cannot find an app called {name} on the phone.")
+    ranked.sort()
+    best = [r for r in ranked if r[0] == ranked[0][0]]
+    if len(best) > 1 and best[0][0] >= 2:
+        raise ToolError(f"I am not sure which app {name} is: {', '.join(p for _, _, p in best[:4])}. Ask him which one.")
+    hit = best[0][2]
+    rest = hit.lower().split(".")[1:]
+    return hit, want in rest and set(rest[rest.index(want) + 1:]) <= _PLAIN      # not "youtube" for ...youtube.music
+
+
 async def phone_open_app(name: str) -> str:
     dev = await _device()
-    out = await _adb("-s", dev, "shell", "pm", "list", "packages")
-    pkgs = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:")]
-    want = name.lower().replace(" ", "")
-    hit = next((p for p in pkgs if want in p.lower()), None) or next((p for p in pkgs if want.split(".")[0] in p.lower()), None)
-    if not hit:
-        raise ToolError(f"I cannot find an app called {name} on the phone.")
+    hit, sure = pick_app(name, await _launchable(dev))
     await _adb("-s", dev, "shell", "monkey", "-p", hit, "-c", "android.intent.category.LAUNCHER", "1")
-    return f"Opened {name} on the phone."
+    return f"Opened {name} on the phone." if sure else \
+        f"Opened {hit} on the phone, the closest app to {name}. Say so if that is not the one he meant."
 
 
 async def phone_screenshot_to_look() -> str:
@@ -154,13 +218,19 @@ register(Tool("phone_look_picture", "Describe the Android phone screen from a pi
               "Personal", 1, phone_screenshot_to_look, lambda i: "Looking at the phone"))
 register(Tool("phone_open_app", "Open an app on the Android phone by its name (e.g. WhatsApp, Gmail, Maps).",
               schema({"name": S}, ["name"]), "Personal", 2, phone_open_app, lambda i: f"Opening {i.get('name', '')} on the phone"))
-PAY_WORDS = re.compile(r"\b(place order|place the order|pay|payment|checkout|confirm order|buy|book now|proceed to pay|order now|send)\b", re.I)
+# Words on a button that pays, orders, sends or deletes. A bare "Order" counts at the start of a label ("Order now",
+# "Order for ₹250"), not in "Track order" or "Order history", which only show something.
+PAY_WORDS = re.compile(
+    r"\b(place (?:an? |the |your |my )?order|pay|payment|check ?out|confirm|buy|purchase|book now|transfer|subscribe|send|"
+    r"delete|remove|erase|uninstall|clear (?:all )?(?:data|storage|history)|factory reset|"
+    r"(?:move to|empty) (?:the )?(?:trash|bin))\b"
+    r"|^\s*order\b(?!\s+(?:history|details?|summary|status|tracking|id|number)\b)", re.I)
 register(Tool("phone_tap", "Tap something on the Android phone screen by its visible text (a button, a chat name, a tab). "
-              "Tapping anything that pays or places an order always asks him first.",
+              "Tapping anything that pays, orders, sends or deletes always asks him first.",
               schema({"text": S}, ["text"]), "Personal", 3, phone_tap, lambda i: f"Tapping {i.get('text', '')} on the phone",
               ask=lambda i: bool(PAY_WORDS.search(str(i.get("text", ""))))))
 register(Tool("phone_type", "Type text into the field that is open on the Android phone. Does not send.",
               schema({"text": S}, ["text"]), "Personal", 2, phone_type, lambda i: f"Typing on the phone: {str(i.get('text', ''))[:60]}"))
 register(Tool("phone_key", "Press back, home or enter on the Android phone. Enter/send asks the user first.",
               schema({"key": S}, ["key"]), "Personal", 3, phone_key, lambda i: f"Pressing {i.get('key', '')} on the phone",
-              ask=lambda i: str(i.get("key", "")).lower() in ("enter", "send")))
+              ask=lambda i: str(i.get("key", "")).lower().strip() in ("enter", "send")))
