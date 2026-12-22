@@ -51,7 +51,7 @@
   function handle(ev) {
     switch (ev.type) {
       case "snapshot":
-        if (ev.accent) window.JarvisAccent.apply(ev.accent, [core]);
+        if (ev.accent) window.JarvisAccent.apply(ev.accent, cores);
         $("feed").innerHTML = ""; $("log").innerHTML = ""; asks.clear(); liveMsg = null;
         (ev.activity || []).forEach(addActivity);
         replaying = true;                                   // a redraw of old talk: no entrance animation
@@ -64,10 +64,11 @@
         if (ev.status) showStatus(ev.status);
         if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.prepared || []);
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
+        JarvisSuggest.setProactive(ev.proactive); JarvisSuggest.render(ev.suggestions);
         setState(ev.state || "idle", ev.detail || "");
         break;
       case "state": setState(ev.state, ev.detail || ""); break;
-      case "accent": window.JarvisAccent.apply(ev.hex, [core]); break;
+      case "accent": window.JarvisAccent.apply(ev.hex, cores); break;
       case "activity": addActivity(ev); break;
       case "transcript": addMessage(ev.role, ev.text, ev.source, ev.final !== false); break;
       case "permission":
@@ -77,40 +78,57 @@
       case "jobs": if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []); break;
       case "status": showStatus(ev.status); break;
       case "prepared": if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.items || []); break;
-      case "briefing": showBriefing(ev.rows || []); break;
+      case "briefing": showBriefing(ev.rows || [], ev.line || ""); break;
+      case "suggestions": JarvisSuggest.render(ev.items); break;
+      case "proactive": JarvisSuggest.setProactive(ev); break;
       case "capabilities": setCaps(ev.groups || {}); break;
       case "provider": setBrain(ev); break;
       case "picked": addFiles(ev.paths || []); break;
       case "ears": setEars(ev.mode); break;
       case "listening": setListening(!!ev.paused); break;
       case "stats": setStats(ev); break;
-      case "level": core.push(ev.v || 0, ev.source); break;
-      case "stop": endLive(); core.push(0, "voice"); break;
+      case "level": cores.forEach((c) => c.push(ev.v || 0)); break;
+      case "stop": endLive(); cores.forEach((c) => c.push(0)); break;
     }
   }
 
-  // ---------------------------------------------------------------- morning briefing card
-  function showBriefing(rows) {
-    const box = $("brief"), list = $("brief-rows");
-    list.innerHTML = "";
-    rows.forEach((r) => {
-      const row = document.createElement("div"); row.className = "brief-row";
-      const k = document.createElement("span"); k.className = "brief-k"; k.textContent = String(r.label || "");
-      const v = document.createElement("span"); v.className = "brief-v"; v.textContent = String(r.value || "");
-      row.append(k, v); list.append(row);
-    });
-    box.hidden = !rows.length;
+  // ---------------------------------------------------------------- morning briefing: one card for each thing, in turn
+  const BRIEF_ITEMS = 3;                                      // more than this is a list, not a glance: the rest is counted
+  function showBriefing(rows, line) {
+    const el = (cls, text) => { const x = document.createElement("div"); x.className = cls; x.textContent = String(text); return x; };
+    const isToday = (r) => String(r.label || "").toLowerCase() === "today";
+    const cards = rows.filter((r) => r && !(line && isToday(r)));
+    // the line that sums up the day goes last, as the Today card; what Today counted goes under it
+    if (line) { const t = rows.find((r) => r && isToday(r)) || {}; cards.push({ ...t, label: "Today", value: line, sub: t.value !== line ? t.value : "" }); }
+    $("brief-rows").replaceChildren(...cards.map((r, i) => {
+      const li = document.createElement("li"), mid = el("brief-m", ""), items = Array.isArray(r.items) ? r.items.filter((x) => x && (x.text || x.t)) : [];
+      li.className = isToday(r) ? "brief-row today" : "brief-row"; li.style.setProperty("--i", i);
+      mid.append(el("brief-v", r.value || ""));
+      if (r.sub) mid.append(el("brief-s", r.sub));
+      items.slice(0, BRIEF_ITEMS).forEach((x) => {
+        const row = el("brief-i", ""); if (x.t) row.append(el("brief-t", x.t));
+        const what = el("brief-w", x.text || ""); what.title = String(x.text || ""); row.append(what); mid.append(row);
+      });
+      if (items.length > BRIEF_ITEMS) mid.append(el("brief-s", `and ${items.length - BRIEF_ITEMS} more`));
+      li.append(el("brief-k", r.label || ""), mid); return li;
+    }));
+    $("brief").hidden = !cards.length; $("brief-rows").scrollTop = 0; place();
+  }
+  $("brief-x").onclick = () => { $("brief").hidden = true; place(); };
+  // the core keeps to the space the briefing leaves it, above the wave and the words
+  function place() {
+    const box = $("corewrap"), all = box.clientWidth, open = !$("brief").hidden && !asks.size;
+    box.classList.toggle("split", open);
+    core.setRoom(open ? (all - $("brief").offsetWidth) / all : 1, box.clientHeight - 104);
   }
 
   // ---------------------------------------------------------------- state + captions
   function setState(s, detail) {
     state = s; document.body.dataset.state = s;
     const [label, hint] = STATE_TEXT[s] || [s, ""];
-    const shown = s === "waiting_permission" ? "thinking" : s;
-    document.querySelectorAll("#states span").forEach((x) => x.classList.toggle("on", x.dataset.s === shown));
     $("state").textContent = label;
     $("detail").textContent = s === "waiting_permission" ? "" : (detail || hint);
-    core.setState(s);
+    cores.forEach((c) => c.setState(s));
   }
   function caption(text, who) {
     if (who === "user") return;
@@ -164,6 +182,7 @@
   function showAsk() {
     const first = asks.values().next().value;
     $("ask").hidden = !first;
+    document.body.classList.toggle("asking", !!first); JarvisSuggest.ask(!!first); place();     // the question goes first: the briefing steps aside
     if (first) {
       $("ask-t").textContent = first.summary;
       const d = $("ask-d"), more = first.detail || "";           // the whole command or message being approved
@@ -254,41 +273,65 @@
     const b = $("listen"); b.setAttribute("aria-pressed", String(!paused)); $("listen-t").textContent = paused ? "Mic paused" : "Mic on";
   }
   $("listen").onclick = () => send({ type: "listening", paused: $("listen").getAttribute("aria-pressed") === "true" });
-  const hist = { cpu: [], mem: [], bat: [], disk: [] };
-  function meter(k, pct, text, hot) {
-    const m = document.querySelector(`.meter[data-k="${k}"]`); if (!m) return;
-    const h = hist[k]; h.push(Math.max(0, Math.min(100, pct || 0))); while (h.length > 30) h.shift();
-    const pts = h.length < 2 ? [h[0] || 0, h[0] || 0] : h;
-    m.querySelector("polyline").setAttribute("points", pts.map((v, i) => `${(i / (pts.length - 1) * 100).toFixed(1)},${(20 - v / 100 * 19).toFixed(1)}`).join(" "));
-    m.querySelector("b").textContent = text; m.classList.toggle("hot", !!hot);
+  const hist = { cpu: [], mem: [] };
+  let hotCpu = 0;                                             // readings in a row: a short burst is not worth a word
+  // word: said only when it needs him. Memory and CPU move, so they show a trend; battery and disk show how full.
+  function meter(k, pct, word) {
+    const m = document.querySelector(`.meter[data-k="${k}"]`), v = Math.max(0, Math.min(100, pct || 0));
+    if (hist[k]) {
+      const h = hist[k]; h.push(v); while (h.length > 30) h.shift();
+      const pts = h.length < 2 ? [v, v] : h;
+      m.querySelector("polyline").setAttribute("points", pts.map((x, i) => `${(i / (pts.length - 1) * 100).toFixed(1)},${(20 - x / 100 * 19).toFixed(1)}`).join(" "));
+    } else m.querySelector(".level i").style.width = `${v}%`;
+    m.querySelector("b").textContent = `${Math.round(v)}%`; m.querySelector(".meter-w").textContent = word || "";
+    m.classList.toggle("hot", !!word); return word ? 1 : 0;
   }
   function setStats(s) {
-    meter("cpu", s.cpu_percent, `${Math.round(s.cpu_percent || 0)}%`, s.cpu_percent > 85);
-    meter("mem", s.memory_percent, `${Math.round(s.memory_percent || 0)}%`, s.memory_percent > 88);
-    if (s.battery_percent == null) meter("bat", 0, "n/a");
-    else meter("bat", s.battery_percent, `${Math.round(s.battery_percent)}%`, s.battery_percent < 20 && !s.battery_charging);
-    meter("disk", s.disk_percent, `${Math.round(s.disk_percent || 0)}%`, s.disk_percent > 90);
+    hotCpu = s.cpu_percent > 85 ? hotCpu + 1 : 0;
+    const bat = s.battery_percent, low = bat != null && bat < 20 && !s.battery_charging;
+    document.querySelector('.meter[data-k="bat"]').hidden = bat == null;                  // a desktop Mac has none
+    const n = meter("cpu", s.cpu_percent, hotCpu > 2 && "very busy") + meter("mem", s.memory_percent, s.memory_percent > 88 && "tight") +
+      meter("bat", bat, low && (bat < 10 ? "almost empty" : "low, plug in")) + meter("disk", s.disk_percent, s.disk_percent > 90 && "nearly full");
+    $("sysword").textContent = n ? `${n} to look at` : "all fine"; $("sysword").classList.toggle("hot", n > 0);
     const bits = [];
     if (s.memory_used_gb != null) bits.push(`${s.memory_used_gb.toFixed(1)} of ${Math.round(s.memory_total_gb)} GB memory`);
     if (s.disk_free_gb != null) bits.push(`${Math.round(s.disk_free_gb)} GB free`);
     if (s.battery_charging) bits.push("charging");
     $("statnote").textContent = bits.join(" · ");
   }
+  // When it is due, in words: the badge reads the same without its colour.
+  function dueBadge(due, done) {
+    const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(due || ""); if (!m) return { text: due ? String(due) : "", cls: "", full: "" };
+    const d = new Date(+m[1], m[2] - 1, +m[3]), t = new Date(), days = Math.round((d - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+    const date = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === t.getFullYear() ? {} : { year: "numeric" }) });
+    const full = `Due ${d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}`;
+    if (done) return { text: date, cls: "", full };
+    if (days < 0) return { text: days === -1 ? "Overdue 1 day" : days > -31 ? `Overdue ${-days} days` : `Overdue, ${date}`, cls: "late", full };
+    if (days < 2) return { text: days ? "Tomorrow" : "Today", cls: days ? "soon" : "today", full };
+    return { text: days < 7 ? d.toLocaleDateString("en-GB", { weekday: "long" }) : date, cls: "", full };
+  }
+  let knownTasks = null, tasksDay = "";
   function setTasks(list) {
-    tasks = list; const ul = $("tasks"); ul.innerHTML = "";
-    const _d = new Date(), today = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, "0")}-${String(_d.getDate()).padStart(2, "0")}`;
+    const ul = $("tasks"), held = ul.contains(document.activeElement) ? document.activeElement.dataset : null;
+    tasks = list; ul.innerHTML = ""; tasksDay = new Date().toDateString();
     const open = list.filter((t) => !t.done).length;
     $("taskcount").textContent = open ? open : "";
-    if (!list.length) { ul.innerHTML = '<li class="empty" style="display:block">No tasks. Say "Jarvis, add task ..."</li>'; return; }
+    if (!list.length) ul.innerHTML = '<li class="empty" style="display:block">No tasks. Say "Jarvis, add task ..."</li>';
     [...list].sort((a, b) => (a.done - b.done) || String(a.due || "9").localeCompare(String(b.due || "9"))).forEach((t) => {
-      const li = document.createElement("li"); if (t.done) li.className = "done";
-      const cls = !t.due || t.done ? "" : t.due < today ? " late" : t.due === today ? " today" : "";
-      li.innerHTML = `<button class="box" aria-label="Done"></button><span class="title">${esc(t.title)}</span>
-        <span class="due${cls}">${t.due ? (t.due === today ? "TODAY" : t.due.slice(5)) : ""}</span><button class="x" aria-label="Delete">×</button>`;
-      li.querySelector(".box").onclick = () => send({ type: "task_done", id: t.id, done: !t.done });
-      li.querySelector(".x").onclick = () => send({ type: "task_delete", id: t.id });
+      const li = document.createElement("li"), due = dueBadge(t.due, t.done);
+      li.className = `${t.done ? "done" : ""}${knownTasks && !knownTasks.has(t.id) ? " fresh" : ""}`;     // just added: lit for a moment
+      li.innerHTML = `<button class="box" type="button" role="checkbox" aria-checked="${!!t.done}"></button><span class="title">${esc(t.title)}</span>
+        ${due.text ? `<span class="due ${due.cls}">${esc(due.text)}</span>` : "<span></span>"}<button class="x" type="button">×</button>`;
+      if (due.full) li.querySelector(".due").title = due.full;
+      const box = li.querySelector(".box"), x = li.querySelector(".x");
+      box.setAttribute("aria-label", `Done: ${t.title}`); x.setAttribute("aria-label", `Delete: ${t.title}`);
+      box.dataset.t = x.dataset.t = t.id; x.dataset.x = "1";
+      box.onclick = () => send({ type: "task_done", id: t.id, done: !t.done });
+      x.onclick = () => send({ type: "task_delete", id: t.id });
       ul.appendChild(li);
+      if (held && held.t === String(t.id)) (held.x ? x : box).focus();         // the list was redrawn under the keyboard
     });
+    knownTasks = new Set(list.map((t) => t.id));
   }
   $("addtask").onsubmit = (e) => {
     e.preventDefault(); const v = $("tasktitle").value.trim(); if (!v) return;
@@ -320,6 +363,8 @@
     ["Switch brain to cloud", "Setting", () => send({ type: "provider", mode: "cloud" })],
     ["Switch brain to local", "Setting", () => send({ type: "provider", mode: "local" })],
     ["Pause or resume the mic", "Setting", () => $("listen").click()],
+    ["Turn suggestions on or off", "Setting", () => JarvisSuggest.toggle()],
+    ["Bring back stopped suggestions", "Setting", async () => { if ($("set").hidden) await window.toggleSettings(); $("set-proactive").scrollIntoView({ block: "center" }); $("set-proactive").focus(); }],
     ["Settings", "Panel", () => window.toggleSettings()],
     ["Diagnostics", "Panel", () => window.toggleDiag()],
     ["What to say", "Panel", () => { $("help").hidden = false; }],
@@ -357,7 +402,7 @@
   };
   $("toast-undo").onclick = () => { if (toastUndo) toastUndo(); clearTimeout(toastTimer); $("toast").hidden = true; toastUndo = null; };
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
+    document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("on", x === t); x.setAttribute("aria-selected", String(x === t)); });
     $("pane-chat").hidden = t.dataset.tab !== "chat"; $("pane-tasks").hidden = t.dataset.tab !== "tasks";
     $("pane-memory").hidden = t.dataset.tab !== "memory";
     $("pane-jobs").hidden = t.dataset.tab !== "jobs";
@@ -381,11 +426,16 @@
   window.addEventListener("blur", () => ptt(false));
   document.addEventListener("visibilitychange", () => { if (document.hidden) ptt(false); });
   const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  // Space talks, except on a button reached with Tab: there it presses it. A button only clicked does not count.
+  let tabAt = 0, onButton = false;
+  window.addEventListener("keydown", (e) => { if (e.key === "Tab") tabAt = performance.now(); }, true);
+  window.addEventListener("focusin", (e) => { onButton = /BUTTON|SUMMARY/.test(e.target.tagName) && performance.now() - tabAt < 200; });
+  window.addEventListener("focusout", () => { onButton = false; });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { send({ type: "stop" }); $("text").blur(); }
     else if (e.key === "/" && !typing()) { e.preventDefault(); document.querySelector('.tab[data-tab="chat"]').click(); $("text").focus(); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("palette").hidden ? openPalette() : closePalette(); }
-    else if (e.code === "Space" && !typing() && !e.repeat) { e.preventDefault(); ptt(true); }
+    else if (e.code === "Space" && !typing() && !onButton && !e.repeat) { e.preventDefault(); ptt(true); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "d") { e.preventDefault(); toggleDiag(); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); toggleSettings(); }
     else if (!typing() && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "h") { e.preventDefault(); $("help").hidden = !$("help").hidden; }
@@ -397,10 +447,12 @@
     const d = new Date();
     $("clock").textContent = d.toTimeString().slice(0, 8);
     $("date").textContent = d.toLocaleDateString(undefined, { weekday: "short", day: "2-digit", month: "short" }).toUpperCase();
+    if (tasksDay && tasksDay !== d.toDateString()) setTasks(tasks);        // past midnight: "tomorrow" is today
   }, 500);
 
   // ---------------------------------------------------------------- the core (canvas): core.js
-  const core = window.JarvisCore3D($("core"));
+  const core = window.JarvisCore3D($("core")), cores = [core, window.JarvisWave($("wave"))];
+  new ResizeObserver(place).observe($("corewrap"));
 
   connect();
 })();
