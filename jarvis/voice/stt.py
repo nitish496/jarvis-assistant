@@ -25,8 +25,10 @@ import re as _re
 
 # Whisper hears the name Claude as "cloud". Fixed only where "cloud" cannot be meant.
 _CLAUDE = [(_re.compile(r"\bcloud(?=[ -]?(?:code|desktop|app|ai|\.ai|chat|session|sonnet|opus)\b)", _re.I), "Claude"),
-           (_re.compile(r"\b(ask|tell|open|switch to|go to|in|to) cloud\b(?! (?:storage|drive|backup|sync))", _re.I),
-            lambda m: f"{m.group(1)} Claude"),
+           (_re.compile(r"\b(ask|tell|open|switch to|go to) cloud\b(?! (?:storage|drive|backup|sync|computing|"
+                        r"infrastructure|services?|hosting|providers?|servers?))", _re.I), lambda m: f"{m.group(1)} Claude"),
+           # "in cloud", "to cloud": the name only when nothing follows ("jobs in cloud computing" is the other one)
+           (_re.compile(r"\b(in|to) cloud(?=\s*(?:[.,!?;:]|$))", _re.I), lambda m: f"{m.group(1)} Claude"),
            (_re.compile(r"\bcloud's\b", _re.I), "Claude's"),
            (_re.compile(r"\bchart(?= (?:called|named|titled|on Claude|in Claude)\b)", _re.I), "chat")]
 

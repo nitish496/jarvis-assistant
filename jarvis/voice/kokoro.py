@@ -100,22 +100,22 @@ class KokoroSpeaker(CharonSpeaker):
                         if gen == self._gen and not self._open_out():
                             raise RuntimeError("no sound output")
                     if charon.other_script(sent):
-                        charon.speak_indic(sent, push, cloud_render)         # streams in: the first sound is there at about 1.3 s
+                        charon.speak_indic(sent, push, cloud_render, lambda: gen != self._gen)         # streams in: the first sound is there at about 1.3 s
                     else:
                         push(render(sent))
                     ok = True
                 # Play out only when nothing else is waiting: the next sentence is made while this one sounds.
-                n = 0
-                while self._buffered() > 0 and gen == self._gen and self._q.empty():
-                    time.sleep(0.02)
-                    n += 1
-                    if n % 10 == 0 and self.use_hub and self.hub.state == "idle":
-                        self._to_speaking()
+                self._play_out(gen, until_next=True)
             except Exception as e:  # noqa: BLE001
                 print(f"[voice] kokoro failed: {e!r}")
             if not ok and gen == self._gen:
                 self.fallbacks += 1
                 print("[voice] Kokoro voice not available for this sentence - using the Mac voice")
+                if self._out is not None:
+                    self._play_out(gen)                  # the sentence before it is still sounding: let it finish
+                else:
+                    with self._buf_lock:
+                        self._buf.clear()                # nothing plays this: it must not wait there for ever
                 self._say_fallback(gen, text)
             drained = False
             with self._lock:
@@ -124,8 +124,7 @@ class KokoroSpeaker(CharonSpeaker):
                     if self._pending == 0:
                         drained = True
             if drained:
-                while self._buffered() > 0 and gen == self._gen:     # let the last words finish
-                    time.sleep(0.02)
+                self._play_out(gen)                      # let the last words finish
                 with self._lock:
                     if gen == self._gen and self._pending == 0:
                         self._idle.set()

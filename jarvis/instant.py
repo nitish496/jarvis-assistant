@@ -21,6 +21,9 @@ _NUM = r"(\d{1,3}|" + "|".join(sorted(WORDS, key=len, reverse=True)) + r")"
 # words that point at something other than a whole app: never handled here
 NOT_AN_APP = re.compile(r"\b(tab|tabs|window|windows|this|that|it|one|page|everything|all|the app|current|front)\b")
 
+# a name with one of these is more than one app, or none ("chrome and spotify", "my eyes"): the model sorts it out
+NOT_ONE_APP = re.compile(r"\b(and|or|but|not|except|then|also|my|your)\b|[,&+]")
+
 
 @dataclass
 class Instant:
@@ -38,6 +41,9 @@ def _num(token: str) -> Optional[int]:
 
 
 def _sum(text: str) -> Optional[Instant]:
+    # "9/11" and "24/7" are names, not sums: a tight / is a division only when he says to calculate it
+    if not re.match(r"calculate|compute", text) and re.search(r"\S/|/\S", text):
+        return None
     m = re.fullmatch(r"(?:what is|what's|whats|calculate|compute) " + _NUM + r" ?(times|x|\*|multiplied by|plus|\+|minus|-|divided by|over|/) ?" + _NUM + r"\??", text)
     if not m:
         return None
@@ -64,7 +70,8 @@ def route(text: str) -> Optional[Instant]:
     if not t:
         return None
     t = re.sub(r"\bwi fi\b", "wifi", t)                   # "wi-fi" comes out of clean() as "wi fi"
-    s = _sum(textnorm.clean(text, "'+*/-").replace("'", "").strip())   # keep the sum signs for sums only
+    # keep the sum signs for sums only; with a per cent sign it is not a plain sum
+    s = None if "%" in text else _sum(textnorm.clean(text, "'+*/-").replace("'", "").strip())
     if s:
         return s
     m = re.fullmatch(r"(?:set |turn |put )?(?:the )?volume (?:to )?" + _NUM + r"(?: percent| per cent)?", t)
@@ -99,8 +106,9 @@ def route(text: str) -> Optional[Instant]:
         return Instant(tool="status_item", args={"name": "Wi-Fi", "action": "on"}, kind="wifi")
     if t in ("turn off wifi", "turn off wi-fi", "wifi off", "wi-fi off"):
         return Instant(tool="status_item", args={"name": "Wi-Fi", "action": "off"}, kind="wifi")   # the tool asks first
-    m = re.fullmatch(r"(?:close|quit) (?:the )?(.+)", t)
-    if m:
+    m = re.fullmatch(r"(?:close|quit) (?:the )?(.+?)(?: please)?", t)
+    # the commas are gone from t: look for them in his own words ("close Chrome, Spotify"; not "close Chrome, please")
+    if m and not NOT_ONE_APP.search(re.sub(r"[\s,]*\bplease\b[\s.!]*$", "", text.lower())):
         name = m.group(1).strip()
         if name and not NOT_AN_APP.search(name) and len(name.split()) <= 3:
             return Instant(tool="quit_app", args={"name": name}, kind="close")   # quit_app asks first

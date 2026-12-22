@@ -19,7 +19,7 @@ import numpy as np
 
 from jarvis import config
 from jarvis.voice import livesession as ls
-from jarvis.voice.audio import MicStream, RATE
+from jarvis.voice.audio import MicStream, RATE, close_output, open_output
 
 PERSONA = ("You are Jarvis, a calm, dry-witted butler on the user's Mac. Speak in one to three short sentences, "
            "plain words, no lists or markdown, because you are heard out loud. Use a tool when you need one, and "
@@ -31,8 +31,9 @@ class Speaker:
     replies keep coming down). cut() drops what is still queued, for when the user talks over Jarvis."""
     PIECE = ls.SPEAK_RATE * 2 // 50                 # 20 ms of 16-bit mono
 
-    def __init__(self, out) -> None:
+    def __init__(self, out, reopen=None) -> None:
         self.out = out
+        self.reopen = reopen                        # makes a new output when this one fails (its device went away)
         self.q: queue.Queue = queue.Queue()
         self.gen = 0
         self.last_sound = 0.0
@@ -63,8 +64,22 @@ class Speaker:
             for i in range(0, len(pcm), self.PIECE):
                 if gen != self.gen:
                     break                               # cut in: drop the rest of this reply
-                self.out.write(pcm[i:i + self.PIECE])
+                try:
+                    self.out.write(pcm[i:i + self.PIECE])
+                except Exception as e:  # noqa: BLE001 - this thread must go on: without it the mic stays muted
+                    print(f"[live] sound output failed: {e!r}", flush=True)
+                    self._new_out()
+                    break
                 self.last_sound = time.monotonic()
+
+    def _new_out(self) -> None:
+        if self.reopen is None:
+            return
+        close_output(self.out, now=True)
+        try:
+            self.out = self.reopen()
+        except Exception as e:  # noqa: BLE001 - tried again with the next piece of sound
+            print(f"[live] no sound output: {e!r}", flush=True)
 
     def close(self, wait: float = 1.0) -> None:
         """Stop playing and wait for the playback thread, so the output stream is never closed under a write."""
@@ -74,10 +89,7 @@ class Speaker:
 
 
 def _speaker():
-    import sounddevice as sd
-    out = sd.RawOutputStream(samplerate=ls.SPEAK_RATE, channels=1, dtype="int16")
-    out.start()
-    return out
+    return open_output(samplerate=ls.SPEAK_RATE, channels=1, dtype="int16")
 
 
 # On the Mac's own speakers the mic hears Jarvis and Gemini takes it for the user cutting in. So unless the user
@@ -118,8 +130,7 @@ async def main() -> None:
 
     tools = ls.tool_declarations(registry.tool_params())
     cfg = ls.live_config(PERSONA, tools, config.CHARON_VOICE)
-    out = _speaker()
-    spk = Speaker(out)
+    spk = Speaker(_speaker(), _speaker)
     mic = MicStream()
     mic.start()
 
@@ -141,8 +152,7 @@ async def main() -> None:
     finally:
         mic.stop()
         spk.close()
-        out.stop()
-        out.close()
+        close_output(spk.out)
 
 
 if __name__ == "__main__":

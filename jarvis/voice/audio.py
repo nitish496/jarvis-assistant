@@ -13,6 +13,51 @@ RATE = 16000
 FRAME = 1280          # 80 ms
 STALL_SECONDS = 2.5
 
+# PortAudio is shared by the whole process. Re-initialising it (the only way it notices a new device) closes every
+# open stream, the speaker's too. So the open outputs are kept here, and it is re-initialised only when there are none.
+_pa_lock = threading.Lock()
+_outputs: list = []
+
+
+def open_output(**kw):
+    """A started sound output (sounddevice.RawOutputStream) that opening the microphone will not kill."""
+    import sounddevice as sd
+    with _pa_lock:
+        out = sd.RawOutputStream(**kw)
+        try:
+            out.start()
+        except Exception:
+            out.close()
+            raise
+        _outputs.append(out)
+    return out
+
+
+def close_output(out, now: bool = False) -> None:
+    """Give an output back. now=True drops what it still holds (a dead device would never finish playing it)."""
+    try:
+        out.abort() if now else out.stop()
+        out.close()
+    except Exception:
+        pass
+    finally:
+        with _pa_lock:
+            if out in _outputs:
+                _outputs.remove(out)
+
+
+def _refresh_devices(sd) -> bool:
+    """Let PortAudio see the devices there are now. False when it had to wait because something is playing."""
+    with _pa_lock:
+        if _outputs:
+            return False
+        try:
+            sd._terminate()
+            sd._initialize()
+        except Exception:
+            pass
+    return True
+
 
 class MicStream:
     def __init__(self, log=print):
@@ -21,7 +66,9 @@ class MicStream:
         self._stream = None
         self._last_cb = time.time()
         self._buf = np.zeros(0, dtype=np.int16)
-        self._stop = threading.Event()
+        self._stop = threading.Event()         # one per start(): an old watcher never outlives its own stop()
+        self._open_lock = threading.Lock()     # opening and closing the stream
+        self._refresh_due = False              # the devices changed while Jarvis was talking: look again after it
         self._thread: threading.Thread | None = None
         self._defaults = None
         self.mic_name = "?"
@@ -72,21 +119,27 @@ class MicStream:
                     pass
         self._buf = buf
 
-    def _open(self, reason: str):
+    def _open(self, reason: str, stop: threading.Event | None = None):
         import sounddevice as sd
-        self._close()
-        try:
-            sd._terminate()
-            sd._initialize()
-        except Exception:
-            pass
-        idx, name = self._pick_device(sd)
-        self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16", device=idx,
-                                      blocksize=FRAME, callback=self._cb)
-        self._stream.start()
+        stop = stop or self._stop
+        with self._open_lock:
+            if stop.is_set():                  # the microphone was switched off while the devices were being checked
+                return
+            self._close()
+            fresh = _refresh_devices(sd)
+            self._refresh_due = not fresh and (self._refresh_due or reason == "audio devices changed")
+            idx, name = self._pick_device(sd)
+            self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16", device=idx,
+                                          blocksize=FRAME, callback=self._cb)
+            self._stream.start()
+            if stop.is_set():                  # switched off while it opened
+                self._close()
+                return
         self.mic_name = name
         self._last_cb = time.time()
         self._defaults = self._sys_defaults() if reason != "start" else self._defaults
+        if stop.is_set():
+            return
         self.available = True
         self.log(f"[voice] mic {'started' if reason == 'start' else 'restarted (' + reason + ')'}: {name}")
 
@@ -100,20 +153,23 @@ class MicStream:
 
     # ------------------------------------------------------------ lifecycle
     def start(self):
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, daemon=True, name="mic-watch")
+        self._stop.set()                       # a watcher still waiting for a slow device check must not come back
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(self._stop,), daemon=True, name="mic-watch")
         self._thread.start()
 
-    def _run(self):
+    def _run(self, stop: threading.Event):
         last_dev_check = time.time()
-        self._defaults = self._sys_defaults()
+        before, self._defaults = self._defaults, self._sys_defaults()
+        if None not in (before, self._defaults) and before != self._defaults:
+            self._refresh_due = True           # changed while the microphone was off
         try:
-            self._open("start")
+            self._open("start", stop)
         except Exception as e:
             self.available = False
             self._next_try = time.time() + 3.0
             self.log(f"[voice] microphone unavailable ({e}); will keep retrying")
-        while not self._stop.wait(0.5):
+        while not stop.wait(0.5):
             try:
                 reason = None
                 now = time.time()
@@ -122,6 +178,8 @@ class MicStream:
                         reason = "no microphone"
                 elif now - self._last_cb > STALL_SECONDS:
                     reason = "no audio for 2.5 s"
+                elif self._refresh_due and not _outputs:
+                    reason = "audio devices changed"
                 elif now - last_dev_check > 10:
                     last_dev_check = time.time()
                     d = self._sys_defaults()
@@ -131,7 +189,7 @@ class MicStream:
                 if reason:
                     self.restarts += 1
                     try:
-                        self._open(reason)
+                        self._open(reason, stop)
                     except Exception as e:
                         self.available = False
                         self._next_try = time.time() + 3.0   # back off between tries
@@ -144,9 +202,14 @@ class MicStream:
         self._stop.set()
         t = self._thread
         if t is not None and t is not threading.current_thread():
-            t.join(timeout=2.0)                   # the old watcher must be gone before a new start()
+            t.join(timeout=2.0)                   # normally gone at once; a slow device check may outlast this
         self._thread = None
-        self._close()
+        got = self._open_lock.acquire(timeout=3.0)   # not got: it is opening right now, and closes it again itself
+        try:
+            self._close()
+        finally:
+            if got:
+                self._open_lock.release()
 
     def read(self, timeout: float = 0.2):
         try:
