@@ -74,6 +74,7 @@
     const shown = [...needs.children].map((el) => el.dataset.key);
     const place = (r) => (shown.includes(r.key) ? shown.indexOf(r.key) : shown.length);
     patch(needs, rows.sort((x, y) => place(x) - place(y)));
+    if (window.JarvisSuggest) window.JarvisSuggest.refresh();                 // suggestions make room for what needs a yes
   }
 
   function renderPrepared(items) { lastPrepared = items || []; drawNeeds(); }

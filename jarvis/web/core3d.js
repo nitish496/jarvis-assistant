@@ -3,12 +3,17 @@
    - setState("idle" | "listening" | "thinking" | "speaking" | "waiting_permission")
    - push(level)       the voice level, 0 to 1, moves the sphere while Jarvis speaks
    - setCaps(groups)   a permission that is off shows its planet dark
+   - setAccent(rgb)    the owner's colour: the whole core when idle; the outer ring and inner orbit always
+   - setRoom(part, h)  the core keeps to the left part of the canvas (1 = all of it) and its top h pixels
+   The state colours are JarvisTones in core.js.
    Drawn on a 2D canvas, no libraries. Under reduced motion it moves at a fifth of the speed. */
 window.JarvisCore3D = function (cv) {
   "use strict";
   const ctx = cv.getContext("2d");
   const reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  let state = "idle", level = 0, caps = {};
+  let state = "idle", level = 0, caps = {}, acc = [87, 207, 255], room = 1, roomNow = 1, roomH = 0;
+  const tone = [87, 207, 255];                              // the colour now, eased towards the state's colour
+  const mix = (c, w) => c.map((x) => Math.round(x + (255 - x) * w)).join(",");      // w: how much white
   const NAME = { system: "System", tasks: "Tasks", music: "Music", apps: "Apps", web: "Web", screen: "Screen", files: "Files", mail: "Mail", personal: "Personal" };
 
   // ---- the scene
@@ -23,7 +28,7 @@ window.JarvisCore3D = function (cv) {
   for (let i = 0; i < 460; i++) dust.push({ a: rnd() * 6.2832, r: 3.08 + (rnd() - 0.5) * 0.3, y: (rnd() - 0.5) * 0.1, sp: 0.07 + rnd() * 0.05, s: 0.4 + rnd() * 0.7 });
   // inner orbit = everyday, middle = apps and web, outer = things that ask first
   const orbits = [
-    { r: 1.95, sp: 0.62, inc: 0.0, node: 0.0, hue: ["#e6e1ff", "#7a6ee0"], ids: ["system", "tasks", "music"] },
+    { r: 1.95, sp: 0.62, inc: 0.0, node: 0.0, hue: ["#e4eef6", "#5f86a8"], ids: ["system", "tasks", "music"] },
     { r: 2.7, sp: 0.38, inc: 0.2, node: 0.7, hue: ["#d0e4ff", "#3f6fc4"], ids: ["apps", "web", "screen"] },
     { r: 3.45, sp: 0.24, inc: -0.15, node: -0.5, hue: ["#ffe9c4", "#c98a2e"], ids: ["files", "mail", "personal"] },
   ];
@@ -64,8 +69,12 @@ window.JarvisCore3D = function (cv) {
     const synth = Math.max(0, Math.min(1, 0.55 + 0.45 * Math.sin(t * 6.1) * Math.sin(t * 2.3 + 1.2) + 0.15 * Math.sin(t * 13)));
     const env = speaking ? Math.max(0, Math.min(1, 0.45 * synth + 0.9 * level)) : synth;
 
-    const R = Math.min(cw * 0.46 / 3.7, ch * 0.30);
-    const cx = cw / 2, cy = ch * 0.36;                     // the sphere sits high, its rings reach behind the chat
+    const want = window.JarvisTones[state] || acc;
+    for (let i = 0; i < 3; i++) tone[i] += (want[i] - tone[i]) * (1 - Math.exp(-dt * (reduce ? 40 : 6)));
+    roomNow += (room - roomNow) * (reduce ? 1 : 1 - Math.exp(-dt * 6));
+    const C = (w, al) => "rgba(" + mix(tone, w) + "," + al + ")", A = (w, al) => "rgba(" + mix(acc, w) + "," + al + ")";
+    const R = Math.min(cw * 0.46 / 3.7 * Math.sqrt(roomNow), (roomH || ch * 0.6) / 4.1);
+    const cx = cw * roomNow / 2, cy = (roomH || ch * 0.6) * 0.47;
     const E = 0.5, ce = Math.cos(E), se = Math.sin(E), F = 900;
     const proj = (x, y, z) => { const y1 = y * ce - z * se, z1 = y * se + z * ce, f = F / (F - z1 * R * 0.9); return { x: cx + x * R * f, y: cy - y1 * R * f, z: z1, f }; };
     const opoint = (o, a, rr) => {
@@ -80,13 +89,13 @@ window.JarvisCore3D = function (cv) {
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.03);
     const hud = new Path2D();
     for (let i = 0; i < 120; i++) { const a = i / 120 * 6.2832, l = i % 5 === 0 ? 9 : 4; hud.moveTo(Math.cos(a) * hr, Math.sin(a) * hr); hud.lineTo(Math.cos(a) * (hr - l), Math.sin(a) * (hr - l)); }
-    ctx.strokeStyle = "rgba(163,148,245,0.20)"; ctx.lineWidth = 1; ctx.stroke(hud);
-    ctx.beginPath(); ctx.arc(0, 0, hr - 14, 0, 6.2832); ctx.strokeStyle = "rgba(163,148,245,0.07)"; ctx.stroke();
+    ctx.strokeStyle = A(0, 0.22); ctx.lineWidth = 1; ctx.stroke(hud);
+    ctx.beginPath(); ctx.arc(0, 0, hr - 14, 0, 6.2832); ctx.strokeStyle = A(0, 0.08); ctx.stroke();
     ctx.restore();
 
     ctx.globalCompositeOperation = "lighter";
     let g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 4);
-    g.addColorStop(0, "rgba(112,94,232," + (0.20 * k.glow) + ")"); g.addColorStop(1, "rgba(112,94,232,0)");
+    g.addColorStop(0, C(0, 0.16 * k.glow)); g.addColorStop(1, C(0, 0));
     ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch);
 
     // orbit paths
@@ -97,9 +106,9 @@ window.JarvisCore3D = function (cv) {
         if (prev) { const tgt = (p.z + prev.z) > 0 ? pf : pb; tgt.moveTo(prev.x, prev.y); tgt.lineTo(p.x, p.y); }
         prev = p;
       }
-      const col = oi === 2 ? "201,138,46" : (oi === 1 ? "95,140,230" : "163,148,245");
-      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(" + col + ",0.10)"; ctx.stroke(pb);
-      ctx.strokeStyle = "rgba(" + col + ",0.30)"; ctx.stroke(pf);
+      const col = oi === 2 ? "150,128,96" : (oi === 1 ? "96,128,168" : mix(acc, 0));
+      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(" + col + ",0.08)"; ctx.stroke(pb);
+      ctx.strokeStyle = "rgba(" + col + ",0.24)"; ctx.stroke(pf);
     });
 
     // the dust belt
@@ -109,7 +118,7 @@ window.JarvisCore3D = function (cv) {
       dB[p.z > 0 ? 1 : 0].push(p.x, p.y, d.s * p.f);
     }
     [0, 1].forEach((j) => {
-      ctx.fillStyle = j ? "rgba(206,198,255,0.55)" : "rgba(150,138,235,0.28)"; ctx.beginPath();
+      ctx.fillStyle = j ? C(0.55, 0.42) : C(0.1, 0.2); ctx.beginPath();
       const a = dB[j]; for (let i = 0; i < a.length; i += 3) { ctx.moveTo(a[i] + a[i + 2], a[i + 1]); ctx.arc(a[i], a[i + 1], a[i + 2], 0, 6.2832); }
       ctx.fill();
     });
@@ -176,7 +185,7 @@ window.JarvisCore3D = function (cv) {
       }
       ctx.font = '500 11px "JetBrains Mono", ui-monospace, monospace'; ctx.textAlign = "center";
       ctx.fillStyle = it.on ? "rgba(200,203,220," + (0.45 + 0.5 * (p.z + 1) / 2) + ")" : "rgba(110,114,132,0.6)";
-      ctx.fillText(it.pl.name, p.x, p.y + rad + 13);
+      if (p.x > 70 && p.x < cw * roomNow - (roomNow < 0.99 ? 40 : 70)) ctx.fillText(it.pl.name, p.x, p.y + rad + 13);        // a name cut by the edge says nothing
       ctx.globalCompositeOperation = "lighter";
     };
     P.filter((it) => it.p.z < 0).sort((a, b) => a.p.z - b.p.z).forEach(drawPlanet);
@@ -191,31 +200,33 @@ window.JarvisCore3D = function (cv) {
       const q = proj(x, y, z), b = q.z < -0.5 ? 0 : q.z < 0 ? 1 : q.z < 0.5 ? 2 : 3;
       B[b].push(q.x, q.y, (0.5 + 0.55 * (q.z + 1) / 2) * q.f * (R / 100) * 1.1);
     }
-    const bc = ["rgba(104,90,214,0.30)", "rgba(140,124,240,0.5)", "rgba(190,178,255,0.78)", "rgba(244,240,255,0.95)"];
+    const bc = [C(0, 0.22), C(0, 0.4), C(0.15, 0.62), C(0.5, 0.8)];
     for (let j = 0; j < 4; j++) {
       ctx.fillStyle = bc[j]; ctx.beginPath(); const a = B[j];
       for (let i = 0; i < a.length; i += 3) { ctx.moveTo(a[i] + a[i + 2], a[i + 1]); ctx.arc(a[i], a[i + 1], a[i + 2], 0, 6.2832); }
       ctx.fill();
     }
 
-    // the core glow
-    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * (1.25 + 0.2 * env * (speaking ? 1 : 0)));
-    g.addColorStop(0, "rgba(255,255,255," + (0.5 * k.glow) + ")"); g.addColorStop(0.25, "rgba(206,194,255," + (0.35 * k.glow) + ")"); g.addColorStop(1, "rgba(120,100,240,0)");
+    // the core itself: a bright disc that swells with the voice, in a halo of the state's colour
+    const swell = 1 + 0.16 * level + 0.03 * Math.sin(t * 1.6), rc = R * 0.4 * swell;
+    g = ctx.createRadialGradient(cx, cy, rc * 0.5, cx, cy, R * 1.5);
+    g.addColorStop(0, C(0.1, 0.5 + 0.3 * k.glow)); g.addColorStop(0.35, C(0, 0.18 + 0.14 * k.glow)); g.addColorStop(1, C(0, 0));
     ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch);
+    ctx.globalCompositeOperation = "source-over";
+    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rc);
+    g.addColorStop(0, C(0.94, 1)); g.addColorStop(0.86, C(0.8, 1)); g.addColorStop(1, C(0.6, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, rc, 0, 6.2832); ctx.fill();
+    ctx.globalCompositeOperation = "lighter";
 
-    // wireframe rings round the sphere
-    for (let j = 0; j < 3; j++) {
-      const pf = new Path2D(), pb = new Path2D(); let prev = null; const tilt = 0.5 + j * 0.9, sp = ang * (1.4 + j * 0.3) + j * 2;
-      for (let i = 0; i <= 96; i++) {
-        const u = i / 96 * 6.2832; const x = Math.cos(u) * 1.24, y = 0, z = Math.sin(u) * 1.24;
-        const y1 = y * Math.cos(tilt) - z * Math.sin(tilt), z1 = y * Math.sin(tilt) + z * Math.cos(tilt);
-        const x2 = x * Math.cos(sp) + z1 * Math.sin(sp), z2 = -x * Math.sin(sp) + z1 * Math.cos(sp);
-        const p = proj(x2, y1, z2);
-        if (prev) { const tg = (p.z + prev.z) > 0 ? pf : pb; tg.moveTo(prev.x, prev.y); tg.lineTo(p.x, p.y); }
-        prev = p;
+    // two broken rings round it, turning against each other
+    [[0.62, 6, 0.45, -0.6, 1.4], [1.16, 4, 0.5, 0.45, 2]].forEach(([r, n, gap, sp, w]) => {
+      ctx.lineWidth = w; ctx.strokeStyle = C(0.15, 0.75); ctx.beginPath();
+      for (let j = 0; j < n; j++) {
+        const a0 = ang * sp + j * 6.2832 / n, a1 = a0 + 6.2832 / n - gap;
+        ctx.moveTo(cx + Math.cos(a0) * r * R, cy + Math.sin(a0) * r * R); ctx.arc(cx, cy, r * R, a0, a1);
       }
-      ctx.lineWidth = 0.8; ctx.strokeStyle = "rgba(176,162,255,0.10)"; ctx.stroke(pb); ctx.strokeStyle = "rgba(200,190,255,0.28)"; ctx.stroke(pf);
-    }
+      ctx.stroke();
+    });
 
     // the voice halo: a ring whose edge moves with the voice
     const ha = Math.max(0, Math.min(1, k.amp / 0.12));
@@ -228,8 +239,8 @@ window.JarvisCore3D = function (cv) {
         if (prev) { const tg = (p.z + prev.z) > 0 ? pf : pb; tg.moveTo(prev.x, prev.y); tg.lineTo(p.x, p.y); }
         prev = p;
       }
-      ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(206,196,255," + (0.25 * ha) + ")"; ctx.stroke(pb);
-      ctx.strokeStyle = "rgba(232,226,255," + (0.85 * ha) + ")"; ctx.stroke(pf);
+      ctx.lineWidth = 1.5; ctx.strokeStyle = C(0.2, 0.2 * ha); ctx.stroke(pb);
+      ctx.strokeStyle = C(0.4, 0.7 * ha); ctx.stroke(pf);
     }
 
     // ripples on the equator plane
@@ -237,7 +248,7 @@ window.JarvisCore3D = function (cv) {
     rip = rip.filter((r) => (r.age += dt) < 3);
     rip.forEach((r) => {
       const u = r.age / 3, rr = r.inward ? 3.6 - u * 2.5 : 1.1 + u * 2.6, al = (r.inward ? u : 1 - u) * 0.4 * (r.inward ? (1 - u) * 2 : 1);
-      ctx.strokeStyle = "rgba(200,188,255," + Math.max(0, al) + ")"; ctx.lineWidth = 1.2;
+      ctx.strokeStyle = C(0.2, Math.max(0, al)); ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.ellipse(cx, cy, rr * R, rr * R * se, 0, 0, 6.2832); ctx.stroke();
     });
 
@@ -246,7 +257,7 @@ window.JarvisCore3D = function (cv) {
       ctx.lineWidth = 2; ctx.lineCap = "round";
       for (let j = 0; j < 3; j++) {
         const a0 = ot * 2.4 * (j % 2 ? -1 : 1) + j * 2.09;
-        ctx.strokeStyle = "rgba(216,210,255," + (0.7 * k.swirl) + ")"; ctx.beginPath(); ctx.arc(cx, cy, R * (1.5 + j * 0.12), a0, a0 + 0.9); ctx.stroke();
+        ctx.strokeStyle = C(0.2, 0.8 * k.swirl); ctx.beginPath(); ctx.arc(cx, cy, R * (1.5 + j * 0.12), a0, a0 + 0.9); ctx.stroke();
       }
       ctx.lineCap = "butt";
     }
@@ -268,7 +279,8 @@ window.JarvisCore3D = function (cv) {
     push(v) { level = Math.max(level, Math.max(0, Math.min(1, +v || 0))); },
     // groups: {Music: true, Files: false, ...}; anything not listed is on
     setCaps(groups) { const c = {}; Object.keys(groups || {}).forEach((g) => { c[g.toLowerCase()] = groups[g] !== false; }); caps = c; },
-    setAccent() { /* the core keeps the design's own colours */ },
+    setAccent(rgb) { acc = rgb; },
+    setRoom(part, h) { room = Math.max(0.3, Math.min(1, +part || 1)); roomH = Math.max(120, +h || 0); },
     stop() { running = false; },
   };
 };

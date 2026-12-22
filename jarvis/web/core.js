@@ -1,10 +1,14 @@
 /* The Jarvis core animation, shared by the dashboard and the notch. JarvisCore(canvas) -> {setState, push}. */
+// What he is doing has its own colour: green listening, blue speaking, amber working or waiting. The same values are
+// in style.css and notch.html as --state. Idle has none: it is the owner's accent, which also keeps the outer rings.
+window.JarvisTones = { listening: [79, 214, 160], speaking: [86, 180, 255], thinking: [242, 180, 84], waiting_permission: [242, 180, 84] };
 window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the notch); setPaused(true) stops drawing
     const g = cv.getContext("2d");
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const BARS = 96, bars = new Float32Array(BARS), seed = Array.from({ length: BARS }, (_, i) => Math.sin(i * 12.9898) * 43758.5453 % 1);
     let W = 0, H = 0, dpr = 1, st = "idle", level = 0, target = 0, lastLevel = 0, spin = 0, t0 = performance.now(), energy = 0;
     const col = [87, 207, 255];                               // colour now, eased towards the state's colour
+    let acc = [87, 207, 255];                                 // the owner's colour: idle, and the outer rings always
     const HIST = 180, hist = new Float32Array(HIST); let hi = 0;   // rolling loudness, drawn as a wave ring
     const waves = [];                                          // shock rings: one on every state change and loud beat
     const motes = Array.from({ length: 70 }, (_, i) => ({     // dust orbiting the core
@@ -14,10 +18,10 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
     let beat = 0, sweep = 0;
     const P = {   // per state: accent rgb, ring speed, how lively the bars are when no loudness arrives
       idle: { c: [87, 207, 255], speed: .12, base: .04 },
-      listening: { c: [120, 235, 255], speed: .3, base: .1 },
-      thinking: { c: [200, 240, 255], speed: 1.5, base: .14 },
-      speaking: { c: [87, 207, 255], speed: .45, base: .0 },
-      waiting_permission: { c: [255, 178, 74], speed: .08, base: .05 },
+      listening: { c: window.JarvisTones.listening, speed: .3, base: .1 },
+      thinking: { c: window.JarvisTones.thinking, speed: 1.5, base: .14 },
+      speaking: { c: window.JarvisTones.speaking, speed: .45, base: .0 },
+      waiting_permission: { c: window.JarvisTones.waiting_permission, speed: .08, base: .05 },
     };
     function size() {
       const r = cv.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -93,7 +97,7 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
         if (Math.random() < dt * (.5 + energy * 9 + (st === "thinking" ? 4 : 0))) blips[i] = 1;
         blips[i] = Math.max(0, blips[i] - dt * 2.2);
         const a = (i / blips.length) * Math.PI * 2 - spin * .18;
-        arc(R * 1.36, a + .02, a + (Math.PI * 2) / blips.length - .02, 3, rgba(c, .06 + blips[i] * .7));
+        arc(R * 1.36, a + .02, a + (Math.PI * 2) / blips.length - .02, 3, rgba(acc, .08 + blips[i] * .7));
       }
 
       // outer scale: 120 ticks, every fifth longer, drifting slowly
@@ -101,10 +105,10 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
       for (let i = 0; i < 120; i++) {
         const a = (i / 120) * Math.PI * 2, long = i % 5 === 0, r1 = R * 1.22, r2 = r1 + (long ? R * .05 : R * .022);
         g.beginPath(); g.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); g.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
-        g.lineWidth = 1; g.strokeStyle = rgba(c, long ? .55 : .22); g.stroke();
+        g.lineWidth = 1; g.strokeStyle = rgba(acc, long ? .55 : .22); g.stroke();
       }
       g.restore();
-      arc(R * 1.3, 0, 7, 1, rgba(c, .12));
+      arc(R * 1.3, 0, 7, 1, rgba(acc, .16));
 
       // segmented rings turning against each other
       ring(R * 1.12, 3, .5, spin * .9, 2, rgba(c, .75));
@@ -174,20 +178,68 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
       setPaused(p) { paused = !!p; if (!paused && !running) { running = true; requestAnimationFrame(frame); } },
       setState(s) { if (s !== st) waves.push({ t: performance.now(), k: .9 }); st = s; if (s !== "speaking" && s !== "listening") target = 0; },
       push(v) { target = Math.max(0, Math.min(1, v)); lastLevel = performance.now(); },
-      setAccent(rgb) {                                          // the user's colour: idle, speaking, listening and thinking follow it
-        const lift = (k) => rgb.map((x) => Math.round(x + (255 - x) * k));
-        P.idle.c = rgb; P.speaking.c = rgb; P.listening.c = lift(.25); P.thinking.c = lift(.6);
-      },
+      setAccent(rgb) { acc = rgb; P.idle.c = rgb; },            // the owner's colour: the idle core and the outer rings
     };
+};
+// The voice as a line of bars. Loudness enters in the middle and travels outwards, so a word is seen leaving. Only real
+// readings move it (the "level" events); with none it is a row of dots, and while he works a light passes along them.
+window.JarvisWave = (cv) => {
+  "use strict";
+  const g = cv.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const HALF = 30, STEP = 5, hist = new Array(HALF).fill(0);
+  const shape = Array.from({ length: HALF }, (_, i) => (.55 + .45 * Math.abs(Math.sin(i * 1.7 + .9))) * (1 - .75 * i / HALF));
+  let st = "idle", acc = [87, 207, 255], level = 0, last = 0, shifted = 0, busy = false;
+  function draw(now) {
+    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (!w || !h) return;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    g.fillStyle = `rgb(${(window.JarvisTones[st] || acc).join(",")})`;
+    const n = Math.min(HALF, Math.floor(w / 2 / STEP));
+    // working, or speaking with a voice that gives no readings (the Mac's own): alive, without inventing a loudness
+    const pass = !still && (st === "thinking" || st === "speaking" && now - last > 600) ? (now / 1400 % 1) * (2 * n + 16) - n - 8 : null;
+    for (let i = -n + 1; i < n; i++) {
+      const k = Math.abs(i), v = hist[k] * shape[k], bh = Math.max(2, v * h);
+      const near = pass === null ? 0 : Math.max(0, 1 - Math.abs(i - pass) / 7);
+      g.globalAlpha = (v > .03 ? .95 : .3 + .7 * near) * (1 - .55 * k / n);
+      g.fillRect(w / 2 + i * STEP - 1.25, (h - bh) / 2, 2.5, bh);
+    }
+    g.globalAlpha = 1;
+  }
+  function tick(now) {
+    if (now - last > 250) level = 0;                          // readings stopped: the line settles
+    const steps = Math.min(HALF, Math.floor((now - shifted) / (still ? 200 : 38)));
+    if (steps > 0) {
+      shifted = now;
+      if (still) hist.fill(level); else for (let i = 0; i < steps; i++) { hist.pop(); hist.unshift(hist[0] + (level - hist[0]) * .7); }
+      draw(now);
+    }
+    busy = !still && (st === "thinking" || st === "speaking") || level > 0 || hist.some((v) => v > .01);
+    if (busy) requestAnimationFrame(tick); else { hist.fill(0); draw(now); }   // nothing moving: nothing drawn
+  }
+  const wake = () => { if (!busy) { busy = true; requestAnimationFrame(tick); } };
+  new ResizeObserver(() => draw(performance.now())).observe(cv);
+  return {
+    setState(s) { st = s; wake(); },
+    push(v) { level = Math.max(0, Math.min(1, +v || 0)); last = performance.now(); wake(); },
+    setAccent(rgb) { acc = rgb; draw(performance.now()); },
+  };
 };
 // the accent colour for the page and every core on it (#rrggbb)
 window.JarvisAccent = {
+  // how far two colours are apart, as WCAG counts it (4.5 is the least for small text)
+  contrast(a, b) {
+    const lum = (c) => c.map((x) => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((t, x, i) => t + x * [.2126, .7152, .0722][i], 0);
+    const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + .05) / (y + .05);
+  },
   apply(hex, cores) {
     const m = /^#([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return;
     const n = parseInt(m[1], 16), rgb = [n >> 16, (n >> 8) & 255, n & 255];
-    const hot = rgb.map((x) => Math.round(x + (255 - x) * .85)).join(",");
+    const lift = (k) => rgb.map((x) => Math.round(x + (255 - x) * k));
+    let k = 0; while (k < 1 && this.contrast(lift(k), [18, 24, 34]) < 4.5) k += .1;     // a dark colour, light enough to read as text
     const r = document.documentElement.style;
-    r.setProperty("--acc", hex); r.setProperty("--acc-hot", `rgb(${hot})`); r.setProperty("--line", `rgba(${rgb.join(",")}, .2)`);
+    r.setProperty("--acc", hex); r.setProperty("--acc-ink", `rgb(${lift(k).join(",")})`); r.setProperty("--acc-hot", `rgb(${lift(.85).join(",")})`);
+    r.setProperty("--on-acc", this.contrast(rgb, [6, 10, 16]) >= 4.5 ? "#060a10" : "#fff"); r.setProperty("--line", `rgba(${rgb.join(",")}, .2)`);
     (cores || []).forEach((c) => c.setAccent && c.setAccent(rgb));
   },
 };

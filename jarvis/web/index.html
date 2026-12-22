@@ -6,10 +6,10 @@
 <title>Jarvis</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&amp;family=Inter+Tight:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body data-state="idle">
-<div class="space" aria-hidden="true"><div class="st1"></div><div class="st2"></div><div class="st3"></div><div class="shoot"><i></i></div></div>
+<div class="space" aria-hidden="true"></div>
 <div class="frame">
 
   <header class="bar">
@@ -33,11 +33,11 @@
 
   <aside class="col left">
     <section class="panel" aria-labelledby="sys-h">
-      <div class="panel-h"><h2 id="sys-h">This Mac</h2><span class="note" style="margin:0">last minute</span></div>
-      <div class="meter" data-k="cpu"><label>CPU</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
-      <div class="meter" data-k="mem"><label>Memory</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
-      <div class="meter" data-k="bat"><label>Battery</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
-      <div class="meter" data-k="disk"><label>Disk</label><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg><b>--</b></div>
+      <div class="panel-h"><h2 id="sys-h">This Mac</h2><span class="note" style="margin:0" id="sysword"></span></div>
+      <div class="meter" data-k="cpu"><span class="meter-n">CPU</span><span class="meter-w"></span><b>--</b><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="meter" data-k="mem"><span class="meter-n">Memory</span><span class="meter-w"></span><b>--</b><svg viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="meter" data-k="bat"><span class="meter-n">Battery</span><span class="meter-w"></span><b>--</b><span class="level" aria-hidden="true"><i></i></span></div>
+      <div class="meter" data-k="disk"><span class="meter-n">Disk</span><span class="meter-w"></span><b>--</b><span class="level" aria-hidden="true"><i></i></span></div>
       <p class="note" id="statnote"></p>
     </section>
     <section class="panel perms-panel" aria-labelledby="cap-h" style="flex:1;display:flex;flex-direction:column;padding-bottom:6px">
@@ -48,15 +48,19 @@
 
   <main class="stage">
     <canvas id="core" aria-hidden="true"></canvas>
-    <div class="core-wrap">
+    <div class="core-wrap" id="corewrap">
       <div class="readout">
-        <div class="state" id="state">Idle</div>
+        <canvas id="wave" aria-hidden="true"></canvas>
+        <div class="state"><i aria-hidden="true"></i><span id="state">Idle</span></div>
         <div class="detail" id="detail">Say "Jarvis", or hold Option+Space</div>
       </div>
+      <section class="brief" id="brief" hidden aria-labelledby="brief-h">
+        <div class="brief-h"><h2 id="brief-h">Morning briefing</h2><button class="brief-x" id="brief-x" type="button" aria-label="Close the briefing" title="Close">×</button></div>
+        <ul id="brief-rows" tabindex="0" aria-labelledby="brief-h"></ul>
+      </section>
     </div>
-    <div class="states" id="states" role="group" aria-label="Assistant state"><span data-s="idle">Idle</span><span data-s="listening">Listening</span><span data-s="thinking">Thinking</span><span data-s="speaking">Speaking</span></div>
     <div class="talk">
-      <p class="said" aria-live="polite"><span class="lbl">Jarvis said</span><span id="caption"></span></p>
+      <p class="said" aria-live="polite"><span class="sr">Jarvis said: </span><span id="caption"></span></p>
       <div class="chips" id="chips"></div>
       <form id="say" class="entry" autocomplete="off">
         <button class="btn plus" type="button" id="attach" title="Attach files, folders, photos, videos, documents (or drop them here)" aria-label="Attach">+</button>
@@ -77,10 +81,6 @@
         <div class="seg" id="actfilter" role="group" aria-label="Filter activity"><button type="button" data-v="all" aria-pressed="true">All</button><button type="button" data-v="issues" aria-pressed="false">Issues</button></div></div>
       <div class="panel feedbox"><ol id="feed" class="feed" data-filter="all"></ol></div>
     </section>
-    <div class="brief" id="brief" hidden>
-      <div class="brief-h">Morning briefing</div>
-      <div id="brief-rows"></div>
-    </div>
     <div class="ask" id="ask" hidden role="alertdialog" aria-label="Permission required">
       <div class="ask-h">Permission required</div>
       <div class="ask-t" id="ask-t"></div>
@@ -95,6 +95,11 @@
       <ul id="preparedlist" class="joblist"></ul>
       <p class="empty" id="needsempty">All clear. Anything that needs a yes from you lands here first.</p>
     </section>
+    <section class="panel noticed" id="noticed" aria-labelledby="noticed-h" hidden>
+      <div class="panel-h"><h2 id="noticed-h">Jarvis noticed</h2><span class="note" style="margin:0" id="noticed-n"></span></div>
+      <ul id="noticed-list"></ul>
+    </section>
+    <p class="sr" role="status" id="noticed-say"></p>
     <section class="panel tabpanel">
       <nav class="tabs" role="tablist" aria-label="Panels">
         <button class="tab on" data-tab="chat" role="tab">Chat</button>
@@ -176,6 +181,10 @@
     <li>Copy a script, then "how long is this script"</li>
     <li>"upload checklist for the bridge video"</li>
   </ul>
+  <h3>What Jarvis noticed</h3>
+  <ul>
+    <li>A suggestion waits on the right: do it, Later (back in 3 hours), No, or stop that kind. Press S to turn them off.</li>
+  </ul>
   <h3>Look and voice</h3>
   <ul>
     <li>"use the Charon voice" · "make the glow green"</li>
@@ -199,6 +208,9 @@
   <label class="check"><input type="checkbox" id="set-convo"> Keep listening for a few seconds after Jarvis answers, so I can reply without saying "Jarvis" again</label>
   <h3>Quiet hours</h3>
   <label class="check">No spoken mail or battery news during: <select id="set-quiet"><option value="off">never</option><option value="22-7">22:00 to 07:00</option><option value="23-7">23:00 to 07:00</option><option value="0-8">00:00 to 08:00</option></select></label>
+  <h3>Suggestions</h3>
+  <label class="check"><input type="checkbox" id="set-proactive" checked> Point out deadlines, clashes and replies I owe. Jarvis only looks; nothing happens until I say yes</label>
+  <div id="set-muted" hidden></div>
   <h3>Colour</h3>
   <div id="set-accent" class="chips"></div>
   <h3>Voice</h3>
@@ -217,6 +229,7 @@
 </div>
 <script src="core.js"></script>
 <script src="core3d.js"></script>
+<script src="suggest.js"></script>
 <script src="app.js"></script>
 <script src="memory.js"></script>
 <script src="jobs.js"></script>
