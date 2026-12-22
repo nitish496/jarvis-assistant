@@ -322,6 +322,8 @@ class JarvisApp:
         from jarvis import winddown
         self._winddown = asyncio.create_task(winddown.run(
             hub, lambda t: self.voice.speaker.speak(t) if self.voice else None))
+        from jarvis import suggestions
+        self._suggestions = asyncio.create_task(suggestions.run(hub))   # a few useful offers, found without a model
         await self._stop_async.wait()
         await self._shutdown()
 

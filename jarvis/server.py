@@ -232,13 +232,13 @@ def _make_app() -> web.Application:
         ws = web.WebSocketResponse(heartbeat=20)
         await ws.prepare(request)
         loop = asyncio.get_running_loop()
-        from jarvis import theme
+        from jarvis import suggestions, theme
         stats = st.last_stats or await loop.run_in_executor(None, _get_stats)
         # The snapshot is taken only now, and from this moment every event is kept for this page and sent after it:
         # nothing (a permission question) can fall between the two.
         early = st.joining[ws] = []
         snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "prepared": _list_prepared(), "status": _status(), "accent": theme.current(),
-                "stats": stats}
+                "stats": stats, "suggestions": suggestions.open_items(), "proactive": suggestions.proactive()}
         try:
             await _send(ws, snap)
         finally:
@@ -523,6 +523,16 @@ def _handle(d: dict) -> None:
         else:
             prepared.dismiss(item)
         return
+    if t == "suggestion_answer":
+        keep(asyncio.ensure_future(_answer_suggestion(str(d.get("id", "")), str(d.get("answer", "")))))
+        return
+    if t in ("proactive", "proactive_unmute"):
+        from jarvis import suggestions
+        if t == "proactive":
+            suggestions.set_on(bool(d.get("on")))
+        else:
+            suggestions.unmute(str(d.get("kind", "")))
+        return
     if t == "job_stop":
         from jarvis import agents
         agents.stop(str(d.get("job", "")))
@@ -563,6 +573,14 @@ async def _approve_draft(item_id: str) -> None:
     """The dashboard's Send on a drafted reply: send it and say how it went (approve() itself says nothing)."""
     from jarvis import prepared
     hub.say("jarvis", await prepared.approve(item_id))
+
+
+async def _answer_suggestion(item_id: str, answer: str) -> None:
+    """A click on a suggestion. Only a yes has something to tell; the card itself shows the rest."""
+    from jarvis import suggestions
+    line = await suggestions.answer(item_id, answer)
+    if answer == "yes":
+        hub.say("jarvis", line)
 
 
 _switch_clicks = 0

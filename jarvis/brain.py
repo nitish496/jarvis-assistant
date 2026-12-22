@@ -775,6 +775,11 @@ class Brain:
                     return True
                 await self._reply_short(_JOB_ALLOWED if said else _JOB_REFUSED)
                 return True
+        from jarvis import suggestions                 # after the permission and job questions: those always come first
+        about = None if getattr(self, "quiet", False) else await suggestions.reply_to(text)
+        if about is not None:
+            await self._reply_short(about)
+            return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
                         r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
         if mjob and re.match(r"^(?:please )?create (?:a |an |one )?task\b", text.strip(), re.I):
@@ -1010,7 +1015,8 @@ class Brain:
             await self._chat("Good morning.")
             return
         try:
-            hub.emit("briefing", rows=briefing_rows(data))     # the on-screen card, same numbers as the voice
+            from . import suggestions
+            hub.emit("briefing", **await suggestions.briefing(briefing_rows(data), data))   # the on-screen card, same numbers as the voice
         except Exception as e:  # noqa: BLE001
             print(f"[brain] briefing card: {e!r}")
         await self._tell(MORNING_ASK.format(data=morning_pages(data)))
