@@ -180,7 +180,18 @@ CODE_APPS = {"code", "code - insiders", "visual studio code", "vscodium", "elect
 # Return here opens or runs whatever is chosen, or presses the main button of a macOS permission window.
 LAUNCHERS = {"spotlight", "raycast", "alfred", "shortcuts", "usernotificationcenter", "securityagent",
              "coreservicesuiagent", "universalaccessauthwarn"}
+SEARCH_PANELS = {"spotlight", "raycast", "alfred"}
 WEB_BROWSERS = ("safari", "chrome", "brave", "arc", "edge", "firefox", "opera", "vivaldi")
+# Pages where Return sends a message or a mail, or presses the Send button that Tab went to.
+CHAT_PAGES = re.compile(
+    r"^https?://(?:[\w-]+\.)*(?:(?:web\.whatsapp|messenger|web\.telegram|slack|web\.snapchat|chat\.reddit)\.(?:com|org)|"
+    r"(?:mail|chat|messages)\.google\.com|teams\.(?:microsoft\.com|live\.com|cloud\.microsoft)|"
+    r"outlook\.(?:live\.com|office\.com|office365\.com|cloud\.microsoft)|mail\.(?:yahoo|proton|zoho)\.\w+|"
+    r"discord\.com/channels|instagram\.com/direct|facebook\.com/messages|(?:x|twitter)\.com/(?:messages|i/chat)|"
+    r"linkedin\.com/messaging|icloud\.com/mail|reddit\.com/chat)(?=[/:?#]|$)", re.I)
+# For a browser that does not tell its address (Firefox): the same pages by the title of the window.
+CHAT_TITLES = re.compile(r"\b(?:whatsapp|messenger|telegram|slack|discord|microsoft teams|gmail|outlook)\b"
+                         r"|\binstagram\b.*\bmessages\b|\b(?:messages|chats)\b.*\binstagram\b", re.I)
 TRASH_APPS = ("finder", "mail", "outlook", "photos", "notes", "messages", "calendar", "reminders")
 NO_ACCESS = ("macOS is not letting me type. Allow Jarvis in System Settings, Privacy and Security, "
              "Accessibility, then try again.")
@@ -201,12 +212,31 @@ SELF_APPS = ("python", "jarvis")           # the dashboard window is a Python (p
 def _front_url(app: str) -> str:
     """The address of the tab in front, when the front app is a browser."""
     script = {"safari": 'tell application "Safari" to get URL of current tab of front window'}.get(app)
-    if app in ("google chrome", "brave browser", "microsoft edge", "arc", "vivaldi"):
+    if app in ("google chrome", "brave browser", "microsoft edge", "arc", "vivaldi", "opera"):
         script = f'tell application {aq(app)} to get URL of active tab of front window'
     if not script:
         return ""
     code, out = registry._sh_sync(["osascript", "-e", script], 3, None)
     return out.strip() if code == 0 else ""
+
+
+def _chat_page(app: str) -> bool:
+    """Is the page in front a chat or a mail site?"""
+    if not any(b in app for b in WEB_BROWSERS):
+        return False
+    url = _front_url(app)
+    if url:
+        return bool(CHAT_PAGES.match(url))
+    code, out = registry._sh_sync(["osascript", "-e", f'tell application "System Events" to tell process {aq(app)} to get '
+                                   'name of front window'], 3, None)
+    return code == 0 and bool(CHAT_TITLES.search(out))
+
+
+def _in_search() -> bool:
+    """Is the keyboard in a search box or the address bar? Return there searches."""
+    from jarvis.tools import ax
+    _, role, words = ax.keyboard_focus()
+    return role == "AXSearchField" or bool(re.search(r"^(?:smart )?search\b|address and search bar|search text field$", words))
 
 
 def is_self(app: str, url: str = "") -> bool:
@@ -267,7 +297,14 @@ def _typing_runs(app: str, text: str) -> bool:
     break is a Return in an editor's terminal, so there it asks too, and when the app is not known."""
     if is_shell(app):
         return True
-    return "\n" in _lines(text) and (not app or app in LAUNCHERS or (app in CODE_APPS and not _in_editor()))
+    return "\n" in _lines(text) and (not app or app in LAUNCHERS or (app in CODE_APPS and not _in_editor())) or (
+        bool(text) and not text.strip() and _space_sends(app))
+
+
+def _space_sends(app: str) -> bool:
+    """Space presses the button that Tab went to. On a chat or mail page that can be Send, unless a box has the keyboard."""
+    from jarvis.tools import ax
+    return ax.keyboard_focus()[1] not in (*ax.EDITABLE_ROLES, "AXSearchField") and _chat_page(app)
 
 
 def _keys_risky(app: str, keys: str) -> bool:
@@ -282,7 +319,10 @@ def _keys_risky(app: str, keys: str) -> bool:
     if key in ("return", "enter") or combo in ("ctrl+m", "ctrl+j"):       # Ctrl-M and Ctrl-J are Return as well
         return (not app or sends or app in LAUNCHERS or (app in CODE_APPS and not _in_editor())
                 or (("cmd" in combo or "ctrl" in combo) and key in ("return", "enter")
-                    and any(b in app for b in WEB_BROWSERS)))             # Gmail and comment boxes send with it
+                    and any(b in app for b in WEB_BROWSERS))              # Gmail and comment boxes send with it
+                or ("shift" not in combo and "opt" not in combo and _chat_page(app) and not _in_search()))
+    if combo == "space":
+        return _space_sends(app)
     if key == "v" and "cmd" in combo:                                     # what is copied may end in a line break
         return not app or (app in CODE_APPS and not _in_editor())
     if combo in SENDING_KEYS:
@@ -303,17 +343,34 @@ def _note_front() -> str:
     return app
 
 
+def _page(url: str) -> str:
+    """Which page this is, without what changes on it by itself (Gmail rewrites the end of its address)."""
+    return re.split(r"[?#]", url)[0]
+
+
+def _note_page(app: str) -> None:
+    """In a browser the yes is for the page he saw, not for whatever page is in front when he answers."""
+    registry.gate()["page"] = _page(_front_url(app))
+
+
+def _asks(risky, inp: dict) -> bool:
+    app = _note_front()
+    yes = bool(risky(app, inp))
+    if yes:
+        _note_page(app)
+    return yes
+
+
 def _keys_send(inp: dict) -> bool:
-    return _keys_risky(_note_front(), str(inp.get("keys", "")))
+    return _asks(lambda app, i: _keys_risky(app, str(i.get("keys", ""))), inp)
 
 
 def _text_asks(inp: dict) -> bool:
-    return _typing_runs(_note_front(), str(inp.get("text", "")))
+    return _asks(lambda app, i: _typing_runs(app, str(i.get("text", ""))), inp)
 
 
 def _box_asks(inp: dict) -> bool:
-    app = _note_front()
-    return bool(inp.get("send")) or _typing_runs(app, str(inp.get("text", "")).rstrip("\r\n"))
+    return _asks(lambda app, i: i.get("send") or _typing_runs(app, str(i.get("text", "")).rstrip("\r\n")), inp)
 
 
 async def _asked_front() -> str:
@@ -322,6 +379,9 @@ async def _asked_front() -> str:
     g = registry.gate()
     asked = g.get("app", "") if g.get("approved") else ""
     if asked and await asyncio.to_thread(_front_app) != asked:
+        if asked in SEARCH_PANELS:                       # it closes when anything else is clicked, and Allow is a click
+            raise ToolError(f"{asked.title()} closed when he answered, so I pressed nothing. Do not try it that way again: "
+                            "open_app opens an app, find_files finds a file.")
         await registry.osa(f'tell application "System Events" to set frontmost of (first process whose name is '
                            f'{aq(asked)}) to true', timeout=5)
         await asyncio.sleep(0.3)
@@ -329,6 +389,9 @@ async def _asked_front() -> str:
         if now != asked:
             raise NotDone(f"He said yes for {asked.title()}, but {now.title() or 'another app'} is in front now, so I did "
                           "nothing. Open the right app and try once more.")
+    if asked and g.get("page") and _page(await asyncio.to_thread(_front_url, asked)) != g["page"]:
+        raise NotDone(f"He said yes for the page {g['page'][:80]}, but another page is in front in {asked.title()} now, so I "
+                      "did nothing. Bring that page back and try once more.")
     return asked
 
 
@@ -497,12 +560,14 @@ def _short(text: str, n: int) -> str:
 
 
 def _keys_more(i: dict) -> str:
-    """For the question before a key: what was just typed there, because that is what a Return sends or runs."""
+    """For the question before a key: the page in front, and what was just typed there, because that is what a Return
+    sends or runs."""
     import time
-    app = registry.gate().get("app", "")
-    if not app or _TYPED["app"] != app or time.time() - _TYPED["at"] > 120 or not _TYPED["text"]:
-        return ""
-    return f"typed there just before: {_TYPED['text']}"
+    app, page = registry.gate().get("app", ""), registry.gate().get("page", "")
+    said = [f"page: {page}"] if page else []
+    if app and _TYPED["app"] == app and time.time() - _TYPED["at"] <= 120 and _TYPED["text"]:
+        said.append(f"typed there just before: {_TYPED['text']}")
+    return "\n".join(said)
 
 
 register(Tool("type_text", "Type text with the keyboard into whatever app is in front (open or focus the app "
@@ -516,7 +581,8 @@ register(Tool("type_into_box", "Type into a text box inside the app in front: a 
               lambda i: f"{'Type and send' if i.get('send') else 'Typing'} in {i.get('box') or 'the box'}{_asked_app(', ')}",
               ask=_box_asks))
 register(Tool("press_keys", "Press one key or shortcut in the app in front, e.g. 'return', 'cmd+t', 'cmd+shift+n', "
-              "'tab', 'escape', 'down'. Keys that send, delete or run something (Return in a chat, mail or terminal app) ask "
+              "'tab', 'escape', 'down'. To open an app use open_app, not Spotlight. Keys that send, delete or run something "
+              "(Return in a chat, mail or terminal app, or on such a web page) ask "
               "the user first.",
               schema({"keys": {"type": "string"}}, ["keys"]), "Apps", 3, press_keys,
               lambda i: f"Press {i.get('keys', '')}{_asked_app(' in ')}", ask=_keys_send, more=_keys_more))

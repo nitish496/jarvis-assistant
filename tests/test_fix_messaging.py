@@ -138,12 +138,12 @@ class WhatsAppScreen:
             self.box = ""
         return 0, ""
 
-    async def find(self, text, region=None, last=False, below=0.0):
+    async def find(self, text, region=None, last=False, below=0.0, fits=None):
         self.regions.append((text, region))
         if region and region[3] == 75:
             return (400, 30, self.chat) if text.lower() in self.chat.lower() else None
         hits = [h for h in self.lines + [(700, 770 - 16 * i, ln) for i, ln in enumerate(reversed(self.box.split("\n")))]
-                if text.lower() in h[2].lower() and h[1] >= below
+                if text.lower() in h[2].lower() and h[1] >= below and (fits is None or fits(h[2]))
                 and (not region or region[0] <= h[0] <= region[0] + region[2])]
         return (max(hits, key=lambda h: h[1]) if last else hits[0]) if hits else None
 
@@ -251,9 +251,9 @@ def test_instagram_question_names_the_chat_and_pins_it(monkeypatch):
     log = _ig(monkeypatch, [{"thread_id": "7", "thread_title": "Sam Reddy", "users": [{"username": "sreddy"}]}])
     t = REGISTRY["instagram_send"]
     inp = run(t.resolve({"to": "sam", "text": "hi"}))
-    assert t.describe(inp) == "Send on Instagram to Sam Reddy: hi" and inp["thread"] == "7"
+    assert t.describe(inp) == "Send on Instagram to Sam Reddy (@sreddy): hi" and inp["thread"] == "7"
     log["urls"].clear()
-    assert run(t.handler(**inp)) == "Sent to Sam Reddy on Instagram."
+    assert run(t.handler(**inp)) == "Sent to Sam Reddy (@sreddy) on Instagram."
     assert log["urls"] == ["https://www.instagram.com/direct/t/7/"]              # not looked up a second time
     assert "/direct/t/7" in log["osa"][0] and "frontmost" in log["osa"][0]
 

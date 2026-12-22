@@ -15,6 +15,7 @@ import time
 
 from . import config, names
 from .core import hub as _hub, keep
+from .tools import registry
 from .tools.registry import Tool, ToolError, register, schema
 
 DIR = config.DATA_DIR
@@ -239,8 +240,6 @@ def drafts_text(d: dict | None = None) -> str:
 async def set_away(away: bool) -> str:
     d = _load()
     d["away"] = bool(away)
-    if away and not _held(d):
-        d["next"] = 1                    # nothing is waiting: a new list, numbered from 1
     d["since"] = time.time() if away else d.get("since")
     _save(d)
     if away:
@@ -254,11 +253,14 @@ async def list_drafts() -> str:
     return drafts_text()
 
 
-def _pick(n: int) -> tuple[dict, dict]:
+def _pick(n: int, key: str = "") -> tuple[dict, dict]:
+    """The held reply with this number. key: the one he was asked about, which it must still be."""
     d = _load()
     x = next((x for x in _held(d) if x["num"] == n), None)
     if x is None:
         raise ToolError(f"There is no reply number {n}. {drafts_text(d)}")
+    if key and _send_key(x) != key:
+        raise ToolError(f"Number {n} is another reply now, not the one he was asked about, so nothing was sent. {drafts_text(d)}")
     return d, x
 
 
@@ -269,8 +271,17 @@ def _send_key(x: dict) -> str:
     return str(x.get("key") or (x.get("source"), x.get("who"), x.get("draft")))
 
 
-async def send_draft(number: int, text: str = "") -> str:
-    d, x = _pick(int(number))
+async def resolve_draft(inp: dict) -> dict:
+    """Before the question: which held reply, its whole text and where it goes. The yes is for exactly that."""
+    x = _pick(int(inp.get("number", 0)))[1]
+    if x["source"] == "mail":
+        from jarvis.tools import mail
+        registry.gate()["reply_to"] = await mail.answers_to(x.get("address") or x["who"], x.get("subject", ""), x.get("id", ""))
+    return {**inp, "text": str(inp.get("text") or "").strip() or x["draft"], "key": _send_key(x)}
+
+
+async def send_draft(number: int, text: str = "", key: str = "") -> str:
+    d, x = _pick(int(number), key)
     k = _send_key(x)
     if k in _SENDING:
         raise ToolError(f"The reply to {x['who']} is being sent right now; it goes once.")
@@ -342,15 +353,27 @@ async def drop_draft(number: int) -> str:
     return f"Dropped the reply to {x['who']}."
 
 
+def _recipient(x: dict) -> str:
+    """Who a held reply really goes to."""
+    who = x["who"]
+    if x["source"] == "whatsapp" and x.get("thread"):
+        from jarvis.tools.whatsapp import recipient
+        return recipient(who, x["thread"])             # with the end of the number when two people have this name
+    if x["source"] == "instagram":
+        from jarvis.tools.inbox import with_handle
+        return with_handle(who, x.get("handle", ""))
+    if x["source"] == "mail":
+        from jarvis.tools.mail import goes_to
+        return (f"{who} <{x['address']}>" if x.get("address") and who != x["address"] else who) + goes_to()
+    return who
+
+
 def _send_summary(i: dict) -> str:
     try:
         x = _pick(int(i.get("number", 0)))[1]
-        who = x["who"]
-        if x["source"] == "whatsapp" and x.get("thread"):
-            from jarvis.tools.whatsapp import recipient
-            who = recipient(who, x["thread"])          # with the end of the number when two people have this name
-        elif x["source"] == "mail" and x.get("address"):
-            who = f"{who} <{x['address']}>, about {names.short(x.get('subject', ''))}," if who != x["address"] else who
+        who = _recipient(x)
+        if x["source"] == "mail" and x.get("subject"):
+            who += f", about {names.short(x['subject'])},"
         return f"Send to {who} on {x['source']}: {names.short(i.get('text') or x['draft'], 120)}"
     except Exception:
         return f"Send held reply {i.get('number')}"
@@ -366,7 +389,8 @@ register(Tool("list_drafts", "List the messages that came in while he was away a
 register(Tool("send_draft", "Send one held reply, optionally with changed text. number: the one list_drafts shows "
               "for it; it stays right after others were sent or dropped ('send 1 and 2' is number 1, then number 2). Asks first.",
               schema({"number": {"type": "integer"}, "text": {"type": "string"}}, ["number"]), "Personal", 3,
-              send_draft, _send_summary))
+              send_draft, _send_summary, resolve=resolve_draft,
+              more=lambda i: f"to: {_recipient(_pick(int(i.get('number', 0)))[1])}"))
 register(Tool("drop_draft", "Drop one held reply without sending. number: the one list_drafts shows for it; it stays "
               "right after others were sent or dropped ('drop 1 and 2' is number 1, then number 2).",
               schema({"number": {"type": "integer"}}, ["number"]), "Personal", 1, drop_draft,

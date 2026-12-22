@@ -12,14 +12,13 @@ import uuid
 from jarvis import config
 from jarvis.tools import registry
 from jarvis.tools.registry import NotDone, Tool, ToolError, register, schema
+from jarvis.tools.riskwords import Risk, click_acts, new, request
 
 S = {"type": "string"}
 NO_SCREEN = ("macOS is not letting me see the screen. Allow Jarvis in System Settings, Privacy and Security, "
              "Screen Recording, then restart me.")
 # Clicking something that sends, pays, deletes or gives permission asks first.
-_RISKY_TARGET = re.compile(r"\b(send|pay|payment|buy|purchase|order|checkout|check out|delete|remove|trash|discard|confirm|"
-                           r"submit|post|publish|sign out|log out|unsubscribe|subscribe|transfer|install|erase|empty|"
-                           r"allow|approve|authori[sz]e|grant)\b", re.I)
+RISK = Risk("sign out|log out|install|empty")
 # In a terminal or a code editor these run something too ("Terminal > Run Selected Text", "Edit > Paste").
 _RUNS_TARGET = re.compile(r"\b(run|execute|debug|debugging|build|paste)\b", re.I)
 BROWSERS = ("Safari", "Brave Browser", "Google Chrome", "Arc", "Microsoft Edge")
@@ -207,9 +206,10 @@ def _ocr_hits(path: str, text: str) -> list[tuple[float, float, str]]:
 
 
 async def find_text(text: str, region: tuple[float, float, float, float] | None = None,
-                    last: bool = False, below: float = 0.0) -> tuple[float, float, str] | None:
+                    last: bool = False, below: float = 0.0, fits=None) -> tuple[float, float, str] | None:
     """Exact screen position (in points) of some visible words. region = (x, y, w, h) in points
-    limits the search to one window. last=True takes the lowest match instead of the best one."""
+    limits the search to one window. last=True takes the lowest match instead of the best one.
+    fits(line): only a match whose whole line passes this counts."""
     path = os.path.join(tempfile.gettempdir(), f"jarvis_ocr_{os.getpid()}_{uuid.uuid4().hex}.png")
     cmd = ["screencapture", "-x", "-t", "png"]
     if region:
@@ -228,34 +228,48 @@ async def find_text(text: str, region: tuple[float, float, float, float] | None 
         w, h = _screen_size()
     pts = [(x0 + nx * w, y0 + ny * h, line) for nx, ny, line in hits]
     pts = [p for p in pts if p[1] >= below]                 # below = ignore matches above this height
+    pts = [p for p in pts if fits is None or fits(p[2])]
     if not pts:
         return None
     return max(pts, key=lambda p: p[1]) if last else pts[0]
 
 
-def _asks_words(words: str) -> bool:
-    """Does clicking something with these words ask first? Some words only count where they can run a command."""
+def _asks_words(words: str, risky: bool) -> bool:
+    """Does clicking something with these words ask first? risky: they send, pay or delete. Some other words only count
+    where they can run a command."""
     from jarvis.tools import apps
-    risky = bool(_RISKY_TARGET.search(words))
     if not risky and not _RUNS_TARGET.search(words):
         return False
     front = apps._note_front()
-    return risky or apps.runs_code(front)
+    asks = risky or apps.runs_code(front)
+    if asks:
+        apps._note_page(front)
+    return asks
 
 
-def _check_label(label: str, asked: str, front: str) -> None:
+def _asks_click(i: dict) -> bool:
+    target, exact = str(i.get("target", "")), str(i.get("exact_text", "") or "")
+    return _asks_words(f"{target} {exact}", bool(click_acts(RISK, target, exact)))
+
+
+def _asks_menu(i: dict) -> bool:
+    path = str(i.get("path", ""))
+    return _asks_words(path, bool(RISK.found(path)))         # a menu item always does something: no titles there
+
+
+def _check_label(label: str, asked: str, front: str, menu: bool = False) -> None:
     """Raises when the thing found sends, pays, deletes or runs something that the request did not say, because then
-    he was not asked about it ("Continue" that turns out to be "Continue to payment"). A long text is a row in a list
-    (a mail whose subject has "order" in it), not a button, unless it begins with such a word."""
+    he was not asked about it ("Continue" that turns out to be "Continue to payment"). The title of a video or a mail with
+    such a word in it is not a button (see riskwords)."""
     from jarvis.tools import apps
     words = " ".join(asked.lower().split())
-    new = [w for w in _RISKY_TARGET.findall(label) if not re.search(rf"\b{re.escape(w.lower())}\b", words)]
-    if len(label.split()) > 9 and not _RISKY_TARGET.match(label.strip()):
-        new = []
+    said_yes = registry.gate().get("approved")
+    extra = new(RISK.found(label) if menu else RISK.acts(label, request(asked)[2]), words if said_yes or menu else "")
+    if not label.strip() and not said_yes:               # it could not be read, and the request has such a word
+        extra, label = RISK.found(asked), "a thing whose name I could not read"
     if apps.runs_code(front):
-        new += [w for w in _RUNS_TARGET.findall(label)
-                if not registry.gate().get("approved") or not re.search(rf"\b{re.escape(w.lower())}\b", words)]
-    if new:
+        extra += new([w.lower() for w in _RUNS_TARGET.findall(label)], words if said_yes else "")
+    if extra:
         raise ToolError(f"What I found is '{' '.join(label.split())[:80]}', and he was not asked about that, so I did not "
                         "click it. If it is the right one, use that exact name so he is asked first.")
 
@@ -372,7 +386,7 @@ async def click_menu(path: str) -> str:
     if el is None:
         raise ToolError(f"I could not find the menu item {path} in the app in front.")
     title = " ".join((await asyncio.to_thread(ax.label, el)).split())
-    _check_label(f"{path} {title}", path, front)
+    _check_label(f"{path} {title}", path, front, menu=True)
     if not await asyncio.to_thread(ax.press, el):
         pos = await asyncio.to_thread(ax.center, el)
         if pos is None:
@@ -465,7 +479,7 @@ register(Tool("look_at_screen", "Look at the user's screen and answer a question
 register(Tool("click_menu", "Click a menu item in the app in front by its path, e.g. 'File > Save As...' or "
               "'Edit > Select All'. One step, no screenshot. Items that send, delete or run something ask the user first.",
               schema({"path": S}, ["path"]), "Screen", 2, click_menu,
-              lambda i: f"Clicking menu {i.get('path', '')}", ask=lambda i: _asks_words(str(i.get("path", "")))))
+              lambda i: f"Clicking menu {i.get('path', '')}", ask=_asks_menu))
 register(Tool("click_on_screen", "Click something visible on the screen, described in words (a button, link, "
               "tab, field, menu item, account name). Look first if unsure it is there. Clicking something that "
               "sends, pays or deletes asks the user first.",
@@ -473,6 +487,6 @@ register(Tool("click_on_screen", "Click something visible on the screen, describ
                       "exact_text": {"type": "string", "description": "If the thing has a visible label, its exact text (e.g. Send, File, Sign in). Makes the click exact."}}, ["target"]), "Screen", 3,
               click_on_screen,
               lambda i: f"Click {i.get('target', '')}" + (f" (\"{i['exact_text']}\")" if i.get("exact_text") else ""),
-              ask=lambda i: _asks_words(f"{i.get('target', '')} {i.get('exact_text', '')}")))
+              ask=_asks_click))
 register(Tool("current_page", "The address and title of the web page open in the browser.", schema(), "Screen", 1,
               current_page, lambda i: "Checked the open page"))

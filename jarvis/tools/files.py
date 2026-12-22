@@ -8,6 +8,7 @@ import shutil
 import unicodedata
 from pathlib import Path
 
+from jarvis import names
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema
 
@@ -298,5 +299,5 @@ register(Tool("move_or_rename", "Move or rename a file or folder. Never overwrit
 register(Tool("run_command", "Run a shell command (zsh, 60 second limit). Harmless commands just run; ones "
               "that delete, install, send or change things ask the user first. Dangerous commands are blocked.",
               schema({"command": P}, ["command"]), "System", 3, run_command,
-              lambda i: f"Run the command: {i.get('command', '')[:120]}",
+              lambda i: f"Run the command: {names.short(i.get('command', ''), 120)}",
               ask=lambda i: is_risky_command(i.get("command", ""))))

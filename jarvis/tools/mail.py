@@ -649,14 +649,59 @@ register(Tool("mail_attention", "Which unread mail needs him: university mail, d
 
 # ---------------------------------------------------------------- reply and trash
 
+_ANSWERS = '''
+on answers(m)
+    try
+        tell application "Mail" to return (reply to of m) as string
+    end try
+    return ""
+end answers
+'''
+
+
+def _address(who: str) -> str:
+    """The address in "Sam Rao <sam@example.com>", in small letters; empty when there is none."""
+    from email.utils import parseaddr
+    addr = parseaddr(who)[1].strip().lower()
+    return addr if "@" in addr else ""
+
+
+def _elsewhere(reply_to: str, sender: str) -> str:
+    """The address(es) an answer goes to, when that is not simply the sender: a mail can ask for its answers to be sent
+    to anybody (Reply-To), and Mail does so. Empty when it is the sender."""
+    from email.utils import getaddresses
+    to = [a.strip() for _, a in getaddresses([" ".join(str(reply_to or "").split())]) if "@" in a]
+    return ", ".join(to) if any(a.lower() != _address(sender) for a in to) else ""
+
+
+async def answers_to(sender: str, subject: str, message_id: str) -> str:
+    """For a question about a reply that was written earlier: where the answer to that mail goes, if not to the sender."""
+    if not usable_id(message_id):
+        return (await _find_mail(sender, subject))["reply_to"]
+    code, out = await registry.osa(_ANSWERS + f'''
+tell application "Mail"
+    set hits to (messages of inbox whose {_by_id(message_id, sender)})
+    if (count of hits) is 0 then return ""
+    return "TO " & my answers(item 1 of hits)
+end tell''', timeout=30)
+    return _elsewhere(out[3:], sender) if code == 0 and out.startswith("TO ") else ""
+
+
+def _by_id(message_id: str, sender: str) -> str:
+    """The very mail, for a script. An id is only text the sender chose, and somebody can copy the id of another mail he
+    got; so the sender must be right as well."""
+    addr = _address(sender)
+    return f"message id is {aq(message_id)}" + (f" and sender contains {aq(addr)}" if addr else "")
+
+
 async def _find_mail(sender: str, subject: str) -> dict:
-    """The one inbox mail meant by who it is from and words in its subject: {sender, subject, id}. The newest when that
+    """The one inbox mail meant by who it is from and words in its subject: {sender, subject, id, reply_to}. The newest when that
     person wrote several. Two people who fit (Sam and Sam Reddy) are a question, and Samsung is never taken for Sam."""
     sender, subject = sender.strip(), subject.strip()
     cond = ([f"sender contains {aq(sender)}"] if sender else []) + ([f"subject contains {aq(subject)}"] if subject else [])
     if not cond:
         raise ToolError("Tell me who the mail is from or what it is about.")
-    code, out = await registry.osa(f'''
+    code, out = await registry.osa(_ANSWERS + f'''
 tell application "Mail"
     set hits to (messages of inbox whose {" and ".join(cond)})
     if (count of hits) is 0 then return "NONE"
@@ -665,7 +710,7 @@ tell application "Mail"
     repeat with m in hits
         set n to n + 1
         if n > 40 then exit repeat
-        set out to out & (subject of m) & "{MARK}" & (sender of m) & "{MARK}" & (message id of m) & (ASCII character 30)
+        set out to out & (subject of m) & "{MARK}" & (sender of m) & "{MARK}" & (message id of m) & "{MARK}" & my answers(m) & (ASCII character 30)
     end repeat
     return out
 end tell''', timeout=40)
@@ -677,10 +722,10 @@ end tell''', timeout=40)
     rows = []
     for r in out.split("\x1e"):
         if MARK in r:
-            subj, who, mid = (r.strip("\r\n").split(MARK) + ["", ""])[:3]
+            subj, who, mid, back = (r.strip("\r\n").split(MARK) + ["", "", ""])[:4]
             name, addr = parseaddr(who)
             rows.append({"subject": subj.strip(), "sender": who.strip(), "id": mid.strip(), "name": name,
-                         "address": (addr or who).strip().lower()})
+                         "address": (addr or who).strip().lower(), "reply_to": _elsewhere(back, who)})
     fits = [r for r in rows if not sender or names.within(sender, r["sender"])]
     if sender and len({r["address"] for r in fits}) > 1:             # his full name or address over a longer one
         fits = [r for r in fits if names.same(sender, r["name"]) or sender.lower() == r["address"]] or fits
@@ -702,11 +747,10 @@ async def _reply(sender: str, subject: str, body: str, send: bool, message_id: s
     if not usable_id(mid):
         hit = await _find_mail(sender, subject)
         mid, sender, subject = hit["id"], hit["sender"], hit["subject"]
-    cond = [f"message id is {aq(mid)}"] if usable_id(mid) else \
-        [f"sender contains {aq(sender)}", f"subject contains {aq(subject)}"]
+    cond = _by_id(mid, sender) if usable_id(mid) else f"sender contains {aq(sender)} and subject contains {aq(subject)}"
     script = f'''
 tell application "Mail"
-    set hits to (messages of inbox whose {" and ".join(cond)})
+    set hits to (messages of inbox whose {cond})
     if (count of hits) is 0 then return "NONE"
     set m to item 1 of hits
     set r to reply m opening window {"false" if send else "true"}
@@ -722,7 +766,7 @@ end tell'''
             raise _fail(out)
         if out.strip() == "NONE":
             raise ToolError("That mail is no longer in the inbox.")
-    subj, _, who = out.strip().partition(MARK)
+    subj, _, who = out.partition(MARK)
     if send:
         return f"Reply sent to {who.strip() or 'them'}, about: {subj.strip()}."
     return f"A reply to {who.strip() or 'them'} about {subj.strip()} is open in Mail. It has NOT been sent."
@@ -742,11 +786,10 @@ async def trash_mail(sender: str = "", subject: str = "", message_id: str = "") 
     if not usable_id(mid):
         hit = await _find_mail(sender, subject)
         mid, sender, subject = hit["id"], hit["sender"], hit["subject"]
-    cond = [f"message id is {aq(mid)}"] if usable_id(mid) else \
-        [f"sender contains {aq(sender)}", f"subject contains {aq(subject)}"]
+    cond = _by_id(mid, sender) if usable_id(mid) else f"sender contains {aq(sender)} and subject contains {aq(subject)}"
     script = f'''
 tell application "Mail"
-    set hits to (messages of inbox whose {" and ".join(cond)})
+    set hits to (messages of inbox whose {cond})
     if (count of hits) is 0 then return "NONE"
     set m to item 1 of hits
     set s to subject of m
@@ -759,7 +802,7 @@ end tell'''
         raise _fail(out)
     if out.strip() == "NONE":
         raise ToolError("I cannot find that mail in the inbox.")
-    subj, _, who = out.strip().partition(MARK)
+    subj, _, who = out.partition(MARK)
     return f"Moved to Trash: {subj.strip()}, from {who.strip()}. It can still be restored from Trash."
 
 
@@ -769,6 +812,7 @@ async def resolve_mail(inp: dict) -> dict:
     if usable_id(str(inp.get("message_id") or "")):
         return inp
     hit = await _find_mail(str(inp.get("sender") or ""), str(inp.get("subject") or ""))
+    registry.gate()["reply_to"] = hit["reply_to"]
     return {**inp, "sender": hit["sender"], "subject": hit["subject"], "message_id": hit["id"]}
 
 
@@ -777,12 +821,18 @@ def _which(i: dict) -> str:
     return f"{who}, about: {what}" if who and what else who or what
 
 
+def goes_to() -> str:
+    """For the question about a reply: ", but the answer goes to X" when that is not the sender."""
+    to = registry.gate().get("reply_to", "")
+    return f" (the answer goes to another address: {to})" if to else ""
+
+
 register(Tool("draft_reply", "Open a reply to a mail in the Mail app, filled in but NOT sent. Find the mail by who it "
               "is from and/or words in its subject.", schema({"sender": S, "subject": S, "body": S}, ["body"]),
               "Mail", 2, draft_reply, lambda i: f"Drafting a reply to {i.get('sender', '') or i.get('subject', '')}"))
 register(Tool("send_reply", "Send a reply to a mail now. Asks the user first. Find the mail by sender and/or subject.",
               schema({"sender": S, "subject": S, "body": S}, ["body"]), "Mail", 3, send_reply,
-              lambda i: f"Send a reply to {_which(i)}: {names.short(i.get('body', ''))}")).resolve = resolve_mail
+              lambda i: f"Send a reply to {_which(i)}{goes_to()}: {names.short(i.get('body', ''))}")).resolve = resolve_mail
 register(Tool("trash_mail", "Move a mail to the Trash (restorable). Asks the user first. Find it by sender and/or subject.",
               schema({"sender": S, "subject": S}, []), "Mail", 3, trash_mail,
               lambda i: f"Move to Trash: {_which(i)}")).resolve = resolve_mail

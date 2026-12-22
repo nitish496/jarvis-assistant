@@ -28,10 +28,21 @@ async def complete_task(task: str) -> str:
     return f"Marked {t['title']} as done."
 
 
-async def delete_task(task: str) -> str:
+def _to_delete(task: str) -> dict:
     t = tasks.find_task(task, open_only=False)
     if not t:
         raise ToolError(f"No task matches {task}.")
+    return t
+
+
+async def resolve_task(inp: dict) -> dict:
+    """Before the question: which task, so it shows the whole title and the yes is for that one."""
+    t = _to_delete(str(inp.get("task", "")))
+    return {**inp, "task": t["title"], "task_id": t["id"]}
+
+
+async def delete_task(task: str, task_id: str = "") -> str:
+    t = _to_delete(task_id or task)
     tasks.delete_task(t["id"])
     return f"Deleted {t['title']}."
 
@@ -47,4 +58,4 @@ register(Tool("complete_task", "Mark a task done. task is its id or part of its 
               lambda i: f"Completed task {i.get('task', '')}"))
 register(Tool("delete_task", "Delete a task. task is its id or part of its title.",
               schema({"task": S}, ["task"]), "Tasks", 2, delete_task,
-              lambda i: f"Deleted task {i.get('task', '')}"))
+              lambda i: f"Deleted task {i.get('task', '')}", resolve=resolve_task))

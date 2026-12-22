@@ -15,7 +15,9 @@ import shlex
 import shutil
 import xml.etree.ElementTree as ET
 
+from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, register, schema
+from jarvis.tools.riskwords import BIN, RIDES
 
 S = {"type": "string"}
 ADB = shutil.which("adb") or "/opt/homebrew/bin/adb"
@@ -88,8 +90,8 @@ async def phone_screen_text() -> str:
     return " | ".join(texts[:80]) or "The screen shows no readable text."
 
 
-async def phone_tap(text: str) -> str:
-    dev = await _device()
+async def _tap_target(dev: str, text: str) -> tuple[str, tuple[int, int]]:
+    """What a tap on these words lands on: (its whole label, its place)."""
     want = text.strip().lower()
     if not want:
         raise ToolError("Say what to tap.")
@@ -102,6 +104,24 @@ async def phone_tap(text: str) -> str:
     if not hits:
         raise ToolError(f"I cannot see {text} on the phone screen.")
     _, label, c = min(hits, key=lambda h: h[0])
+    return label, c
+
+
+async def resolve_tap(inp: dict) -> dict:
+    """Before the question about a tap that pays, sends or deletes: read the button, so the question shows all of its
+    words ("Pay ₹4,999 to Shop", not "pay"). Other taps are not asked about, so they do not wait for this."""
+    text = str(inp.get("text", ""))
+    if not PAY_WORDS.search(text):
+        return inp
+    return {**inp, "text": (await _tap_target(await _device(), text))[0]}
+
+
+async def phone_tap(text: str) -> str:
+    dev = await _device()
+    label, c = await _tap_target(dev, text)
+    if registry.gate().get("approved") and label.lower() != text.strip().lower():
+        raise ToolError(f"The phone screen changed: '{text[:60]}' is not on it any more, only '{label[:60]}', and he was not "
+                        "asked about that. I tapped nothing.")
     # The question is decided by the words asked for; the tap lands on the whole label. "Proceed" must not
     # tap "Proceed to pay" without asking.
     if PAY_WORDS.search(label) and not PAY_WORDS.search(text):
@@ -113,6 +133,10 @@ async def phone_tap(text: str) -> str:
 
 async def phone_type(text: str) -> str:
     dev = await _device()
+    # A line break or a tab would be the Enter or Tab key on the phone, and Enter sends.
+    text = re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]+", " ", text).strip()
+    if not text:
+        raise ToolError("There is nothing to type.")
     # adb hands the words to the phone's shell, so the text is quoted for it: "&", ";", "$" or "(" in a
     # message are typed, never run. `input text` itself reads %s as a space.
     await _adb("-s", dev, "shell", "input", "text", shlex.quote(text.replace(" ", "%s")))
@@ -221,14 +245,15 @@ register(Tool("phone_open_app", "Open an app on the Android phone by its name (e
 # Words on a button that pays, orders, sends or deletes. A bare "Order" counts at the start of a label ("Order now",
 # "Order for ₹250"), not in "Track order" or "Order history", which only show something.
 PAY_WORDS = re.compile(
-    r"\b(place (?:an? |the |your |my )?order|pay|payment|check ?out|confirm|buy|purchase|book now|transfer|subscribe|send|"
-    r"delete|remove|erase|uninstall|clear (?:all )?(?:data|storage|history)|factory reset|"
-    r"(?:move to|empty) (?:the )?(?:trash|bin))\b"
+    r"\b(place (?:an? |the |your |my )?order|pay|payment|check ?out|confirm|buy|purchase|transfer|subscribe|send|donate|"
+    r"delete|remove|erase|uninstall|clear (?:all )?(?:data|storage|history)|factory reset|(?:move to|empty) (?:the )?trash|"
+    rf"{BIN}|{RIDES})\b"
+    r"|^\s*(?:submit|post|book)(?: now)?\s*$"
     r"|^\s*order\b(?!\s+(?:history|details?|summary|status|tracking|id|number)\b)", re.I)
 register(Tool("phone_tap", "Tap something on the Android phone screen by its visible text (a button, a chat name, a tab). "
               "Tapping anything that pays, orders, sends or deletes always asks him first.",
               schema({"text": S}, ["text"]), "Personal", 3, phone_tap, lambda i: f"Tapping {i.get('text', '')} on the phone",
-              ask=lambda i: bool(PAY_WORDS.search(str(i.get("text", ""))))))
+              ask=lambda i: bool(PAY_WORDS.search(str(i.get("text", "")))), resolve=resolve_tap))
 register(Tool("phone_type", "Type text into the field that is open on the Android phone. Does not send.",
               schema({"text": S}, ["text"]), "Personal", 2, phone_type, lambda i: f"Typing on the phone: {str(i.get('text', ''))[:60]}"))
 register(Tool("phone_key", "Press back, home or enter on the Android phone. Enter/send asks the user first.",
