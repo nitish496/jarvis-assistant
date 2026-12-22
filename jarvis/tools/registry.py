@@ -6,6 +6,8 @@ import contextvars
 import inspect
 import json
 import re
+import os
+import signal
 import subprocess
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
@@ -375,17 +377,32 @@ async def run(name: str, inp: dict | None = None) -> str:
 # ---------------------------------------------------------------- subprocess layer
 # Every tool shells out through these two functions, so tests can monkeypatch them.
 def _sh_sync(args: list[str], timeout: float, shell_cmd: Optional[str]) -> tuple[int, str]:
+    shell = shell_cmd is not None
+    if shell:
+        args = ["/bin/zsh", "-lc", shell_cmd]
     try:
-        if shell_cmd is not None:
-            p = subprocess.run(["/bin/zsh", "-lc", shell_cmd], capture_output=True, text=True,
-                               timeout=timeout)
-        else:
-            p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        return p.returncode, (p.stdout.strip() or p.stderr.strip())
+        # errors="replace": output that is not UTF-8 (an old text file, a binary) must not turn a command that
+        # worked into a failure. A shell gets a process group of its own, so what it started can be stopped with it.
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                             start_new_session=shell)
+    except Exception as e:  # noqa: BLE001
+        return 1, str(e)
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return p.returncode, (out.strip() or err.strip())
     except subprocess.TimeoutExpired:
         return 124, "timed out"
     except Exception as e:  # noqa: BLE001
         return 1, str(e)
+    finally:
+        if p.returncode is None:                 # it did not finish: stop it, and for a shell everything it started
+            try:
+                os.killpg(p.pid, signal.SIGKILL) if shell else p.kill()
+            except OSError:
+                pass
+            p.wait()
+        for pipe in (p.stdout, p.stderr):
+            pipe.close()
 
 
 async def sh(args: list[str], timeout: float = 10.0) -> tuple[int, str]:
