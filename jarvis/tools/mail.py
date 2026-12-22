@@ -377,10 +377,16 @@ def judge(sender: str, address: str, subject: str, to_uni: bool = False) -> tupl
     return score, why
 
 
-async def mailapp_rows(scan: int = SCAN) -> list[dict]:
-    """Every unread message in the newest part of the Mail app inbox, as plain fields.
+async def mailapp_rows(scan: int = SCAN, everything: bool = False) -> list[dict]:
+    """Every unread message in the newest part of the Mail app inbox, as plain fields. everything: the read ones too, each
+    with "at" (when it came, epoch seconds) and "replied" (Mail's own mark that he answered it).
     Asked for in bulk: one question per field for the whole range, not one per message."""
     from email.utils import parseaddr
+    more = ("""set reps to was replied to of messages 1 thru total of inbox
+    set secs to {}
+    repeat with d in dts
+        set end of secs to (nowD - (contents of d)) as integer
+    end repeat""", " & RS & (reps as string) & RS & (secs as string)") if everything else ("", "")
     script = f'''
 tell application "Mail"
     set US to (ASCII character 31)
@@ -405,8 +411,9 @@ tell application "Mail"
         set end of ages to ((nowD - (contents of d)) div 86400)
         set end of shown to ((contents of d) as string)
     end repeat
+    {more[0]}
     set AppleScript's text item delimiters to US
-    set out to (acc as string) & RS & (rs_ as string) & RS & (ids as string) & RS & (subs as string) & RS & (snd as string) & RS & (shown as string) & RS & (accs as string) & RS & (ages as string)
+    set out to (acc as string) & RS & (rs_ as string) & RS & (ids as string) & RS & (subs as string) & RS & (snd as string) & RS & (shown as string) & RS & (accs as string) & RS & (ages as string){more[1]}
     set AppleScript's text item delimiters to ""
     return out
 end tell'''
@@ -417,10 +424,11 @@ end tell'''
     if len(parts) < 8:
         return []
     head, read, ids, subs, snd, shown, accs, ages = parts[:8]
+    reps, secs = parts[8:10] if everything and len(parts) >= 10 else ([], [])
     uni_accounts = {a.split("=")[0] for a in head if any(d in a.lower() for d in uni_domains())}
     rows = []
     for k in range(min(len(read), len(ids), len(subs), len(snd), len(shown), len(accs), len(ages))):
-        if read[k].strip().lower() != "false":
+        if read[k].strip().lower() != "false" and not everything:
             continue
         name, address = parseaddr(" ".join(snd[k].split()))
         subject = " ".join(subs[k].split())
@@ -431,6 +439,11 @@ end tell'''
         rows.append({"n": str(k + 1), "id": ids[k], "source": "mailapp", "sender": name or address, "address": address, "subject": subject,
                      "date": shown[k], "account": accs[k], "uni": accs[k] in uni_accounts or "university" in why,
                      "score": score, "why": why})
+        if everything:
+            try:
+                rows[-1].update(at=time.time() - float(secs[k]), replied=reps[k].strip().lower() == "true")
+            except (IndexError, ValueError):
+                pass                                 # not known: no "at", so nothing is claimed about it
     return rows
 
 
@@ -460,9 +473,9 @@ def parse_feed(xml: str, now=None) -> tuple[int, list[dict]]:
         when = tag(e, "issued") or tag(e, "modified")
         try:
             t = dt.datetime.fromisoformat(when.replace("Z", "+00:00"))
-            days, shown = (now - t).days, t.astimezone().strftime("%A, %d %B %Y at %H:%M")
+            days, shown, at = (now - t).days, t.astimezone().strftime("%A, %d %B %Y at %H:%M"), t.timestamp()
         except Exception:
-            days, shown = 0, when
+            days, shown, at = 0, when, None
         subject, sender, address = tag(e, "title"), tag(e, "name"), tag(e, "email")
         # In the university inbox, only mail FROM the university counts by itself. The rest of what
         # lands there (job sites, contests, shops) has to earn its place like any other mail.
@@ -472,7 +485,7 @@ def parse_feed(xml: str, now=None) -> tuple[int, list[dict]]:
         rows.append({"n": f"U{k}", "id": tag(e, "id") or f"{address}|{subject}|{when}", "sender": sender or address,
                      "address": address, "subject": subject or "(no subject)", "date": shown,
                      "account": "University", "uni": True, "score": score, "why": why or "university",
-                     "summary": tag(e, "summary")[:400]})
+                     "summary": tag(e, "summary")[:400], "at": at})
     return (int(total.group(1)) if total else len(rows)), rows
 
 

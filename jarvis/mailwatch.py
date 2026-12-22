@@ -45,6 +45,7 @@ def line_for(new: list[dict]) -> str:
     return f"{head}: from {first['sender']}, {first['subject'].rstrip('.')}."
 
 
+last_rows: list[dict] = []     # what the last check read, so the suggestions need not open a Safari tab of their own
 needing = 0          # last count of mail that needs him (for the notch glance line)
 
 
@@ -59,6 +60,7 @@ async def check(hub=None, rows: list[dict] | None = None) -> list[dict]:
             return []
         from .tools.mail import unread_rows
         rows = await unread_rows(quiet=True)         # never starts Mail or Safari by itself
+        last_rows[:] = rows
     need = [r for r in rows if r["score"] >= 2]
     global needing
     needing = len(need)                              # shown on the notch: how many mails need him
