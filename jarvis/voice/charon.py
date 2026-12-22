@@ -19,6 +19,7 @@ import threading
 import time
 
 from .. import config, voices
+from . import audio
 from .tts import Speaker
 
 RATE = 24000                        # the live model sends 24 kHz mono 16-bit audio
@@ -37,6 +38,8 @@ READER = ("You are a text-to-speech engine. The user sends text. Read it aloud E
           "speakers say them. Hindi gets the same treatment: everyday spoken Hindi.")
 SEED = 7                            # the same seed for every session
 TEMPERATURE = None                  # left alone: a low value made it repeat words and trail off (measured)
+OUT_STALL = 3.0                     # sound is waiting and the output took none of it for this long: the output is dead
+STREAM_STALL = 12.0                 # nothing left to play and the stream neither sends nor ends (its end comes 4-5 s late)
 RETRY_AUDIO_TIMEOUT = 5.0           # second try, on a fresh session, before the Mac voice is used at all
 
 
@@ -76,11 +79,11 @@ def mac_pcm(text: str, voice: str = "") -> bytes:
             return w.readframes(w.getnframes())
 
 
-def speak_indic(text: str, push, cloud_stream) -> None:
+def speak_indic(text: str, push, cloud_stream, stopped=lambda: False) -> None:
     """Sound for one sentence in a script Kokoro cannot read, handed to `push(bytes)` as it comes. The Gemini voice streams in
     (`cloud_stream(text, on_chunk)`): the first sound is there in about 1.3 s and the rest arrives faster than it plays.
     If Gemini fails, or sends nothing within CLOUD_LIMIT seconds, the Mac voice reads just this sentence. If he chose "quick",
-    the Mac voice is used at once."""
+    the Mac voice is used at once. `stopped()` true means he cut the reply off: leave at once, the next one is waiting."""
     if indic_quick():
         try:
             push(mac_pcm(text))
@@ -96,7 +99,11 @@ def speak_indic(text: str, push, cloud_stream) -> None:
             push(b)
     ex = cf.ThreadPoolExecutor(1)
     try:
-        ex.submit(cloud_stream, text, on_chunk).result(timeout=CLOUD_LIMIT)
+        fut, end = ex.submit(cloud_stream, text, on_chunk), time.monotonic() + CLOUD_LIMIT
+        while not cf.wait([fut], timeout=0.05).done and time.monotonic() < end:
+            if stopped():
+                return
+        fut.result(timeout=0)
         return
     except Exception as e:  # noqa: BLE001
         print(f"[voice] Gemini voice stopped on this sentence ({type(e).__name__}); "
@@ -104,7 +111,7 @@ def speak_indic(text: str, push, cloud_stream) -> None:
     finally:
         alive[0] = False                     # a late chunk from a request we gave up on must not play
         ex.shutdown(wait=False)
-    if not got:
+    if not got and not stopped():
         push(mac_pcm(text))
 
 
@@ -264,24 +271,57 @@ class CharonSpeaker(Speaker):
         if self._out is not None:
             return True
         try:
-            import sounddevice as sd
-            self._out = sd.RawOutputStream(samplerate=RATE, channels=1, dtype="int16",
-                                           blocksize=480, callback=self._cb)
-            self._out.start()
+            self._out = audio.open_output(samplerate=RATE, channels=1, dtype="int16", blocksize=480, callback=self._cb)
             return True
         except Exception as e:  # noqa: BLE001
             print(f"[voice] speaker open failed: {e}")
             self._out = None
             return False
 
-    def _close_out(self) -> None:
+    def _close_out(self, now: bool = False) -> None:
         out, self._out = self._out, None
         if out is not None:
-            try:
-                out.stop()
-                out.close()
-            except Exception:
-                pass
+            audio.close_output(out, now)
+
+    def _play_out(self, gen: int, fut=None, until_next: bool = False) -> bool:
+        """Wait until the sound (and `fut`, the stream bringing it) is finished, he stops it, or, with until_next, the
+        next sentence is waiting. Never for ever: a dead output (its device went away) is opened once more, and if that
+        does not play either, or the stream sends nothing more, the rest is dropped and False comes back."""
+        left, moved, reopened, n = -1, time.monotonic(), False, 0
+        while gen == self._gen:
+            now_left = self._buffered()
+            if now_left == 0 and (fut is None or fut.done()):
+                return True
+            if until_next and not self._q.empty():
+                return True
+            if now_left != left:
+                left, moved = now_left, time.monotonic()
+            elif time.monotonic() - moved > (OUT_STALL if left else STREAM_STALL):
+                self._close_out(now=True)
+                if left and not reopened and self._open_out():
+                    print("[voice] the sound output stopped; opened it again")
+                    reopened, moved = True, time.monotonic()
+                    continue
+                print("[voice] the sound output does not play" if left else "[voice] the voice stream stopped sending")
+                with self._buf_lock:
+                    if gen == self._gen:
+                        self._buf.clear()
+                return False
+            time.sleep(0.02)
+            n += 1
+            # The brain marks itself idle when the TEXT is finished; the voice is often
+            # still talking. Keep the dashboard on "speaking" until the sound ends.
+            if n % 10 == 0 and self.use_hub and self.hub.state == "idle":
+                self._to_speaking()
+        return True
+
+    def _first_sound(self, got: threading.Event, gen: int, limit: float) -> bool:
+        """Wait for the first sound of a sentence, but no longer than he wants to hear it."""
+        end = time.monotonic() + limit
+        while gen == self._gen and time.monotonic() < end:
+            if got.wait(0.05):
+                return True
+        return got.is_set()
 
     def _buffered(self) -> int:
         with self._buf_lock:
@@ -329,6 +369,8 @@ class CharonSpeaker(Speaker):
                 if g2 == gen:
                     text += " " + t2
                     extra += 1
+                else:                       # he stopped this one and a new reply is here already: read that
+                    gen, text, extra = g2, t2, 0
             if extra:
                 with self._lock:
                     if gen == self._gen:
@@ -341,17 +383,13 @@ class CharonSpeaker(Speaker):
                 if mac_only:
                     raise _MacVoice()
                 fut = self._submit(self._synth(gen, text, got))
-                if got.wait(FIRST_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
+                if self._first_sound(got, gen, FIRST_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
                     ok = True
-                    n = 0
-                    while (not fut.done() or self._buffered() > 0) and gen == self._gen:
-                        time.sleep(0.02)                    # stream in, then let the tail play out
-                        n += 1
-                        # The brain marks itself idle when the TEXT is finished; the voice is often
-                        # still talking. Keep the dashboard on "speaking" until the sound ends.
-                        if n % 10 == 0 and self.use_hub and self.hub.state == "idle":
-                            self._to_speaking()
-                    if fut.done() and fut.exception() is not None and gen == self._gen:
+                    self._play_out(gen, fut)                # stream in, then let the tail play out
+                    if not fut.done() and gen == self._gen:
+                        fut.cancel()
+                        self._submit(self._reset_session())
+                    elif fut.done() and fut.exception() is not None and gen == self._gen:
                         print(f"[voice] charon stream error: {fut.exception()!r}")
                         self._submit(self._reset_session())
                 elif gen == self._gen:
@@ -364,10 +402,12 @@ class CharonSpeaker(Speaker):
                         pass
                     got = threading.Event()
                     fut = self._submit(self._synth(gen, text, got))
-                    if got.wait(RETRY_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
+                    if self._first_sound(got, gen, RETRY_AUDIO_TIMEOUT) and gen == self._gen and self._open_out():
                         ok = True
-                        while (not fut.done() or self._buffered() > 0) and gen == self._gen:
-                            time.sleep(0.02)
+                        self._play_out(gen, fut)
+                        if not fut.done() and gen == self._gen:
+                            fut.cancel()
+                            self._submit(self._reset_session())
                     elif gen == self._gen:
                         fut.cancel()
                         self._submit(self._reset_session())

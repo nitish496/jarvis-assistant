@@ -9,6 +9,7 @@ import time
 from jarvis import config
 
 FILE = config.DATA_DIR / "timings.jsonl"
+STALE = 120.0            # seconds: a first word later than this is no answer to what was heard (a reminder, say)
 _t_heard: float | None = None
 _marks: dict = {}
 _lock = threading.Lock()
@@ -33,7 +34,7 @@ def spoken() -> None:
     with _lock:
         t0, _t_heard = _t_heard, None
         marks = dict(_marks)
-    if t0 is None:
+    if t0 is None or time.time() - t0 > STALE:
         return
     row = {"ts": time.time(), "to_first_word_s": round(time.time() - t0, 2), **marks}
     try:

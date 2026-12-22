@@ -51,6 +51,7 @@ LONG_UTT_FRAMES = 30        # ~2.4 s of talk counts as a longer instruction
 MAX_FRAMES = 375            # 30 s
 SILENCE_FRAMES_QUICK = 8    # 640 ms: speech not aimed at Jarvis (background talk, cutting in over him)
 MAX_FRAMES_QUICK = 150      # 12 s: same; short pieces keep a later "Jarvis" at the start of one
+PTT_TAIL = 5                # frames (0.4 s) still taken after push-to-talk is released, whatever else can be heard
 PREROLL = 8                 # frames kept from before speech onset
 FIRST_WINDOW = 19           # ~1.5 s
 FOLLOWUP_SECONDS = 6.0
@@ -90,6 +91,22 @@ END_CONVO = re.compile(r"^(?:ok(?:ay)?[ ,.]*)?(?:thanks?(?: you| a lot)?|thank y
                        r"stop listening|bye|goodbye|good night|that'?ll do|ధన్యవాదాలు|థాంక్స్|థ్యాంక్స్|సరే చాలు|అంతే|धन्यवाद|शुक्रिया|बस इतना ही|शुभ रात्रि)[ ,.!]*(?:jarvis|sir)?[ ,.!]*$", re.I)
 CONVO_ONE_WORD = {"yes", "no", "stop", "pause", "play", "next", "previous", "continue", "repeat", "louder", "quieter", "mute"}
 CONVO_CMD = re.compile(r"\b(?:conversation|continuous|hands[- ]?free) mode\b", re.I)
+_CONVO_ON = re.compile(r"\b(?:on|start|enable|resume)\b", re.I)
+_CONVO_OFF = re.compile(r"\b(?:off|stop|disable|end|exit|leave)\b", re.I)
+_NOT_A_COMMAND = re.compile(r"^\W*(?:what|whats|is|are|was|how|why|when|which|who|does|do|did|should)\b|"
+                            r"\b(?:don'?t|not|never)\b", re.I)
+
+
+def convo_switch(text: str) -> Optional[bool]:
+    """True or False when he says to turn conversation mode on or off. None for anything else, a question about it
+    ("is conversation mode on?") above all: the model answers that."""
+    text = text.replace("\u2019", "'")
+    if not CONVO_CMD.search(text) or len(text.split()) > 8 or _NOT_A_COMMAND.search(text):
+        return None
+    if text.rstrip().endswith("?") and not re.match(r"\W*(?:(?:can|could|will|would) you|please)\b", text, re.I):
+        return None
+    on, off = bool(_CONVO_ON.search(text)), bool(_CONVO_OFF.search(text))
+    return on if on != off else None
 
 
 def conversation_on() -> bool:
@@ -194,6 +211,7 @@ class Utterance:
     t_end: float
     barge: bool = False         # cut in while Jarvis was talking: wake word may be mid-transcript
     cut: bool = False           # a natural cut-in (no name needed): answer it as a correction or new request
+    his: bool = False           # taken for him talking to Jarvis while it was captured (see _tell_speaking)
 
 
 class VoiceController:
@@ -218,6 +236,11 @@ class VoiceController:
         self.done = threading.Event()               # frame source exhausted AND every utterance handled
         self._ptt_down = False
         self._ptt_active = False                    # held, or latched until its utterance ends
+        self._ptt_edge = False                      # just pressed: the frame loop starts a fresh utterance
+        self._talk_lock = threading.Lock()          # the three below: is he talking to Jarvis right now?
+        self._hearing = False                       # his words are being captured
+        self._unjudged = 0                          # ... or wait to be transcribed
+        self._told_speaking = False                 # what the hub was told last
         self._followup_t = 0.0                      # stream time at which a bare "Jarvis" was heard
         self._followup_any = False
         self.mic_sleeping = False
@@ -270,6 +293,13 @@ class VoiceController:
                 continue
             if self._ptt_active or self._ptt_down:      # push-to-talk in progress: never close the mic under it
                 continue
+            if self.mic_sleeping or not getattr(self.mic, "available", True):
+                # No frames come, so the stream clock stands still and no window would ever run out by itself: he is
+                # not being listened to, and what he says after the microphone is back needs the name again.
+                self._end_talk()
+                self._tell_speaking(hearing=False)
+                if self.hub.state == "listening":
+                    self._idle_if_listening()
             try:
                 limit = config.MIC_SLEEP_MIN * 60
                 # Paused by him (MIC OFF) always closes the microphone: the orange dot must go out.
@@ -317,16 +347,55 @@ class VoiceController:
             except Exception as e:                       # logged, not swallowed: a reminder must not vanish silently
                 self.log(f"[voice] could not say the announcement: {e!r}")
             return
+        if ev.get("type") == "stop":                     # the Stop button or Esc ends the talk, as a spoken stop does
+            self._end_talk()
         if ev.get("type") == "ptt":
             self.ptt_down() if ev.get("down") else self.ptt_up()
         if ev.get("type") == "state":                    # a voice turn just finished: open the conversation window
             st = ev.get("state")
-            if st == "idle" and self._followup_t > 0 and self._clock - self._followup_t <= FOLLOWUP_SECONDS + ACK_EXTRA:
+            if st == "idle" and self._followup_open() and not self.paused:
                 self._set_listening()                    # he woke me and is waiting for the request: stay in listening
             if st == "idle" and self._convo_turn and self._prev_state in ("thinking", "speaking"):
                 self._convo_turn = False
                 self._convo_end = self._clock + CONVO_COOLDOWN
             self._prev_state = st
+
+    def _followup_open(self) -> bool:
+        return self._followup_t > 0 and self._clock - self._followup_t <= FOLLOWUP_SECONDS + ACK_EXTRA
+
+    def _end_talk(self) -> None:
+        """Close every window in which he may speak without the name."""
+        self._convo_turn = False
+        self._convo_end = self._followup_t = 0.0
+
+    def _rest_when_done(self) -> None:
+        """Back from "listening" to idle once no window for his words is open any more. Reminders and alerts wait for a
+        quiet moment, and after a voice turn the state would otherwise stay "listening" until the next sound."""
+        if self.hub.state != "listening" or self._ptt_active or self._ptt_down or self._hearing or self._unjudged:
+            return
+        if not self.paused:
+            if self._followup_open():
+                return
+            if (self._convo_turn or (self._convo_end > 0 and self._clock - self._convo_end <= CONVO_SECONDS)) \
+                    and conversation_on():
+                return
+        self._idle_if_listening()
+
+    def _tell_speaking(self, hearing: Optional[bool] = None, judged: int = 0) -> None:
+        """Keep hub.user_speaking right: he is talking to Jarvis (or his words are still being transcribed), so a
+        reminder must not talk over him. Background sound does not count, or a TV would hold reminders back."""
+        with self._talk_lock:
+            if hearing is not None:
+                self._hearing = hearing
+            self._unjudged = max(0, self._unjudged + judged)
+            on = self._ptt_down or self._hearing or self._unjudged > 0
+            if on == self._told_speaking:
+                return
+            self._told_speaking = on
+            try:                                 # through the loop, so it comes after a request handed over before it
+                self.hub.loop.call_soon_threadsafe(setattr, self.hub, "user_speaking", on)
+            except (AttributeError, RuntimeError):   # no loop (tests), or it is closed
+                self.hub.user_speaking = on
 
     def _reopen_conversation(self) -> None:
         """ROOT FIX for "I have to say Jarvis again": the conversation window used to reopen only when the state went
@@ -426,6 +495,8 @@ class VoiceController:
         if self.hotkey:
             self.hotkey.stop()
         self.speaker.stop()
+        self._ptt_down = self._ptt_active = False
+        self._tell_speaking(hearing=False)
         for t in self._threads:
             t.join(3)
         self._threads = []
@@ -435,11 +506,18 @@ class VoiceController:
         return self.done.wait(timeout)
 
     # ------------------------------------------------------------ push-to-talk
+    def _cut_off(self) -> None:
+        """He speaks over Jarvis to say something (not a Stop): quiet, and drop the running request. But while a
+        question waits for his OK only the voice stops: what he is about to say may be the answer, and interrupting
+        would refuse it. (Anything that is not an answer still cancels it, in hub.submit.)"""
+        self.speaker.stop()
+        if not self.hub.has_pending_permission:
+            self.hub.interrupt_threadsafe(False)
+
     def _hotkey_down(self) -> None:
         # Option+Space while Jarvis talks or works: cut it off, then listen.
         if self.speaker.is_speaking or self.hub.busy or self.hub.state in ("speaking", "thinking"):
-            self.hub.interrupt_threadsafe(False)    # a cut-in to give a command, not a Stop
-            self.speaker.stop()
+            self._cut_off()
         self.ptt_down()
 
     def _hotkey_up(self) -> None:
@@ -450,8 +528,10 @@ class VoiceController:
         self._wake_mic()                        # push-to-talk opens the microphone even when it was asleep
         if self.speaker.is_speaking:
             self.speaker.stop()                 # its own voice must not become the command
+        self._ptt_edge = True
         self._ptt_down = True
         self._ptt_active = True
+        self._tell_speaking()
         self._set_listening()
 
     def _wake_mic(self) -> None:
@@ -464,6 +544,7 @@ class VoiceController:
 
     def ptt_up(self) -> None:
         self._ptt_down = False                  # _ptt_active stays latched until the utterance ends
+        self._tell_speaking()
 
     # ------------------------------------------------------------ frame loop (segmenter)
     def _frames(self):
@@ -495,22 +576,42 @@ class VoiceController:
         probe_n = 0
         silence = speech_frames = loud_run = gap = hot_run = 0
         echo_ref = 0.0                      # level of Jarvis's own voice as the mic hears it
-        cut_run = 0
+        cut_run = tick = 0
         utt_cut = False
-        busy = speaking = utt_ptt = False
+        busy = speaking = utt_ptt = spk = False
+        released = 0                        # frames since push-to-talk was let go
         t_start = 0.0
         for fr in self._frames():
             if self._stop.is_set():
                 break
             self._clock += FRAME_SECONDS
             self._reopen_conversation()
+            tick += 1
+            if tick % 6 == 0:                   # twice a second is enough
+                self._rest_when_done()
             fr = np.asarray(fr, dtype=np.int16)
             deaf = HALF_DUPLEX and not self._ptt_active and heard_while_he_spoke(
                 False, self.speaker.is_speaking, self.speaker.speaking_until, time.time())
             if (self.paused and not self._ptt_active) or deaf:
                 preroll.clear()
                 cur, scores, in_utt = [], [], False
+                self._tell_speaking(hearing=False)
                 continue
+            if self._ptt_edge:                  # push-to-talk was just pressed: his command starts here
+                self._ptt_edge = False
+                if not (in_utt and utt_ptt):    # (pressed again within the tail of the last one: it goes on)
+                    # What was heard before is not part of it: Jarvis's own voice, a TV. Only a moment of it is kept
+                    # when Jarvis was quiet, because people start talking as they press.
+                    if spk or speaking and in_utt:
+                        preroll.clear()
+                    elif in_utt:
+                        preroll.clear()
+                        preroll.extend(list(zip(cur, scores))[-PREROLL:])
+                    cur, scores, in_utt = [], [], False
+                    utt_barge = utt_cut = False
+                    self._barge = None
+                    probe.clear()
+                    probe_n = 0
             rms = float(np.sqrt(np.mean(fr.astype(np.float32) ** 2)))
             # Mic loudness for the dashboard core while it is listening (every other frame, ~6 Hz).
             self._lvl_n = getattr(self, "_lvl_n", 0) + 1
@@ -569,8 +670,7 @@ class VoiceController:
                 cut_run = cut_run + 1 if voice_over else 0
                 if cut_run >= CUT_FRAMES:
                     cut_run = 0
-                    self.speaker.stop()
-                    self.hub.interrupt_threadsafe(False)
+                    self._cut_off()
                     self._set_listening()
                     self.log("[voice] cut-in: he spoke over Jarvis")
                     utt_barge = utt_cut = True
@@ -627,8 +727,10 @@ class VoiceController:
                     speech_frames = 1 if loud else 0
                     busy, speaking = spk or med, spk
                     utt_ptt = self._ptt_active
+                    released = 0
                     t_start = self._clock - len(cur) * FRAME_SECONDS
                     preroll.clear()
+                self._tell_speaking(hearing=False)
                 continue
             cur.append(fr)
             scores.append(sc)
@@ -637,6 +739,7 @@ class VoiceController:
             speaking = speaking or spk
             utt_ptt = utt_ptt or self._ptt_active
             silence = 0 if (sustain or self._ptt_down) else silence + 1
+            released = released + 1 if (utt_ptt and not self._ptt_down) else 0
             # Continuous noise (music / Jarvis's own voice): when the wake model fires deep inside the
             # utterance, keep only the last ~1.1 s so the wake word is at its start for the transcript.
             if (spk or med) and not utt_ptt and not anchored and len(cur) > FIRST_WINDOW \
@@ -646,17 +749,30 @@ class VoiceController:
             # Speech aimed at Jarvis (wake word at its start, push-to-talk, or a follow-up) may pause
             # mid-sentence like people do; anything else is cut short as before.
             fu = self._followup_t > 0 and 0 <= t_start - self._followup_t <= FOLLOWUP_SECONDS + ACK_EXTRA
-            addressed = not utt_barge and not speaking and (
-                utt_ptt or fu or max(scores[:FIRST_WINDOW] or [0.0]) >= PREFILTER)
+            named = max(scores[:FIRST_WINDOW] or [0.0]) >= PREFILTER
+            addressed = utt_ptt or (not utt_barge and not speaking and (fu or named))
+            # The same for a reminder that wants to speak: is this him, talking to Jarvis?
+            his = utt_ptt or utt_barge or (not busy and (fu or named or (
+                self._convo_end > 0 and t_start - self._convo_end <= CONVO_SECONDS)))
+            self._tell_speaking(hearing=his)
             if addressed:
                 need = SILENCE_FRAMES_LONG if len(cur) >= LONG_UTT_FRAMES else SILENCE_FRAMES
                 most = MAX_FRAMES
             else:
                 need, most = SILENCE_FRAMES_QUICK, MAX_FRAMES_QUICK
-            if silence >= need or len(cur) >= most:
+            if utt_ptt and self._ptt_down and len(cur) >= most:
+                # Held for half a minute, or the release never came (the page went away with the button down): the
+                # microphone must not stay open for ever. What was said is handed over; to go on he presses again.
+                self.log("[voice] push-to-talk ended after 30 seconds")
+                self.hub.activity_threadsafe("Hold to talk ended after 30 seconds. Press again to say more.")
+                self._ptt_down = False
+            # After the release the command ends at once, however loud the room is: he let go.
+            if silence >= need or len(cur) >= most or released >= PTT_TAIL:
                 if speech_frames >= MIN_SPEECH_FRAMES:
+                    self._tell_speaking(judged=1 if his else 0)
                     self._uq.put(Utterance(cur, scores, utt_ptt, busy, speaking, t_start, self._clock,
-                                           utt_barge, utt_cut))
+                                           utt_barge, utt_cut, his))
+                self._tell_speaking(hearing=False)
                 in_utt, cur, scores = False, [], []
                 utt_barge = utt_cut = False
                 if utt_ptt and not self._ptt_down:
@@ -685,6 +801,8 @@ class VoiceController:
                 self.log(f"[voice] utterance error: {e!r}")
             finally:
                 self._idle_if_listening()
+                if getattr(u, "his", False):
+                    self._tell_speaking(judged=-1)
         self.done.set()
 
     def _is_own_echo(self, text: str, u) -> bool:
@@ -728,8 +846,7 @@ class VoiceController:
                     self.log(f"[voice] probe ignored, Jarvis's own voice: {text!r}")
                 return
             if text and wake_anywhere(text)[0]:
-                self.speaker.stop()
-                self.hub.interrupt_threadsafe(False)    # also cancels the reply still being written
+                self._cut_off()                         # also cancels the reply still being written
                 self._barge = (frames, clock)
                 self._set_listening()
                 self.log(f"[voice] barge-in: heard {text!r} over speech - stopped talking")
@@ -763,8 +880,6 @@ class VoiceController:
             quick = self.stt.transcribe_fast(audio)
             if not quick or not strip_wake(quick)[0] and not wake_anywhere(quick)[0]:
                 self.stats["transcribed"] += 1
-                from jarvis import timing
-                timing.heard()
                 self.log(f"[voice] quick check: {quick!r} (no wake word, not transcribed in full)")
                 self._decide("ignored-nowakeword", quick)
                 return
@@ -777,8 +892,6 @@ class VoiceController:
         else:
             text = self.stt.transcribe(audio)
         self.stats["transcribed"] += 1
-        from jarvis import timing
-        timing.heard()
         self.log(f"[voice] heard: {text!r} (wake peak {first_peak:.3f}, whisper {time.time() - t0:.2f}s"
                  f"{', busy' if u.busy else ''}{', speaking' if u.speaking else ''})")
         if not text:
@@ -802,6 +915,9 @@ class VoiceController:
             self._say_line("Typing mode off, sir.")
             return
         if self.dictating and not wake_anywhere(text)[0] and not u.ptt:
+            if u.speaking:                               # Jarvis's own voice must not end up in his document
+                self._decide("ignored-own-voice", text)
+                return
             self._type_phrase(text)
             return
         # Playback-aware: while media plays or Jarvis speaks, only the exact word counts
@@ -827,8 +943,7 @@ class VoiceController:
             self._followup_t = 0.0
             if u.speaking or self.speaker.is_speaking or time.time() < self.speaker.speaking_until + ECHO_TAIL:
                 # He is talking and you said his name: stop him at once and listen, like a person would.
-                self.speaker.stop()
-                self.hub.interrupt_threadsafe(False)
+                self._cut_off()
                 self._decide("wake-interrupt", text)
             if not rest.strip(" .,!?"):
                 self._followup_t = u.t_end
@@ -880,6 +995,7 @@ class VoiceController:
             self._say_line("I could not type that, sir.")
 
     def _say_line(self, text: str) -> None:
+        self._said_words = (time.time(), set(_words(text)))      # it is not in the transcript: known as his own here
         try:
             self.speaker.speak(text)
         except Exception:
@@ -900,7 +1016,8 @@ class VoiceController:
         if is_ack_echo(text):                                # "Go ahead, sir.": his own acknowledgement, not a request
             self._decide("ignored-own-voice", text)
             return True
-        if len(words) < 2 and _norm_word(text) not in CONVO_ONE_WORD:
+        from jarvis.core import answer_of
+        if len(words) < 2 and _norm_word(text) not in CONVO_ONE_WORD and answer_of(text) is None and not is_stop(text):
             self._decide("ignored-short", text)
             return True
         try:                                                 # Jarvis's own last line, heard back
@@ -924,10 +1041,9 @@ class VoiceController:
         text = drop_trailing_wake(text)
         text = text.strip()
         hub = self.hub
-        m = CONVO_CMD.search(text)
-        if m and len(text.split()) <= 8:
+        on = convo_switch(text)
+        if on is not None:
             from .. import settings
-            on = bool(re.search(r"\b(on|start|enable|resume)\b", text, re.I)) and not re.search(r"\b(off|stop|disable)\b", text, re.I)
             settings.put("conversation", "on" if on else "off")
             self._convo_end = 0.0
             self._decide("convo-setting", text)
@@ -970,6 +1086,8 @@ class VoiceController:
             return
         self.stats["submitted"] += 1
         self._decide("submit", text)
+        from jarvis import timing
+        timing.heard()                                  # only what is acted on: background talk must not start the clock
         hub.submit_threadsafe(text, "hotkey" if via == "ptt" else "voice")
 
     @staticmethod

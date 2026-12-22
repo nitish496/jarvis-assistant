@@ -10,7 +10,7 @@ import asyncio
 import json
 import time
 
-from jarvis import config
+from jarvis import config, glow_control
 from jarvis.tools import registry, screen
 from jarvis.tools.registry import Tool, ToolError, register, schema
 
@@ -21,6 +21,7 @@ SHOW_SECONDS = 5.0
 
 def _write(x: float, y: float, label: str, seconds: float = SHOW_SECONDS) -> None:
     POINTER.write_text(json.dumps({"x": x, "y": y, "label": label, "until": time.time() + seconds}))
+    glow_control.warm(clear=False)      # the glow process draws the ring, and it leaves after an hour without work
 
 
 async def point_at(target: str) -> str:

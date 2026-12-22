@@ -92,7 +92,7 @@ def _run() -> None:
             if self.level <= 0 and self.shown:
                 self.w.orderOut_(None)
                 self.shown = False
-            if FLAG.exists():
+            if want or FLAG.exists():
                 self.idle_since = now
             elif now - self.idle_since > 3600:
                 try:

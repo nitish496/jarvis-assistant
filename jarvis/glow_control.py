@@ -25,10 +25,16 @@ _beat: threading.Event | None = None
 
 def _alive() -> bool:
     try:
-        os.kill(int(PID.read_text()), 0)
-        return True
+        pid = int(PID.read_text())
+        os.kill(pid, 0)
     except (OSError, ValueError):
         return False
+    # After a crash or a reboot the number may belong to another program by now: check that it is really the glow.
+    try:
+        return "jarvis.glow" in subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True,
+                                               text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True                       # cannot tell: do not start a second one
 
 
 def warm(clear: bool = True) -> None:
