@@ -2,13 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from typing import Optional
 
+from jarvis import names
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema
 
 S = {"type": "string"}
 SCAN = 80            # how far back in the inbox to look
+MARK = "\x1f"        # between the fields of one message
+_listed: dict[str, tuple[str, float]] = {}   # number -> (Message-ID, when listed): new mail must not shift what "3" means
+LISTED_FOR = 3600    # seconds a listed number means that message; later, it is again the place in the inbox
+_extra: list[dict] = []           # the mails of the extra accounts last listed to him (X1, X2...)
 _HELPERS = '''
 on clean(t)
     set AppleScript's text item delimiters to {return, linefeed, tab}
@@ -43,12 +50,13 @@ tell application "Mail"
         set subs to subject of messages 1 thru total of inbox
         set dts to date received of messages 1 thru total of inbox
         set accs to name of account of mailbox of messages 1 thru total of inbox
+        set ids to message id of messages 1 thru total of inbox
     end if
     repeat with i from 1 to total
         set acc to item i of accs
         if ({'true' if not unread_only else '(item i of rds) is false'}) and ({aq(account)} is "" or acc contains {aq(account)}) then
             set n to n + 1
-            set out to out & i & ". " & my clean(extract name from (item i of snd)) & " | " & my clean(item i of subs) & " | " & ((item i of dts) as string) & " | " & acc & linefeed
+            set out to out & i & ". " & my clean(extract name from (item i of snd)) & " | " & my clean(item i of subs) & " | " & ((item i of dts) as string) & " | " & acc & "{MARK}" & (item i of ids) & linefeed
             if n ≥ {limit} then exit repeat
         end if
     end repeat
@@ -58,7 +66,12 @@ end tell'''
     if code != 0:
         raise _fail(out)
     head, _, rows = out.partition("\n")
-    rows = rows.strip()
+    shown = []
+    for line in rows.strip().splitlines():
+        line, _, mid = line.partition(MARK)
+        _remember(line.partition(".")[0], mid)
+        shown.append(line)
+    rows = "\n".join(shown).strip()
     kind = "unread " if unread_only else ""
     if not rows:
         return f"No {kind}mail found in the newest {SCAN} messages. Unread count: {head.replace('UNREAD ', '')}."
@@ -66,19 +79,56 @@ end tell'''
             f"(number. sender | subject | date | account):\n{rows}")
 
 
+def _remember(number: str, message_id: str) -> None:
+    number = number.strip()
+    if number.isdigit():
+        if usable_id(message_id):
+            _listed[number] = (message_id.strip(), time.time())
+        else:
+            _listed.pop(number, None)
+
+
+def _extra_read(ref: str) -> str:
+    row = next((r for r in _extra if r["n"] == ref), None)
+    if row is None:
+        raise ToolError(f"There is no {ref} in the list. Ask me to check the mail again.")
+    return (f"From: {row.get('sender', '')}\nSubject: {row.get('subject', '')}\nDate: {row.get('date', '')}\n"
+            f"(account {row.get('account', '')})\n\nOnly the sender, subject and date can be read in this account. "
+            "The message itself is in his mail app or on the web.")
+
+
 async def read_mail(number=None, search: str = "") -> str:
-    import re
-    ref = str(number).strip() if number is not None else ""
-    if re.fullmatch(r"[Uu]\s*\d+", ref):                       # "U6": a university mail from mail_attention
+    ref = re.sub(r"\s+", "", str(number)).strip("#.").upper() if number is not None else ""     # "3.", "#3", "u 6"
+    if re.fullmatch(r"X\d+", ref):                             # an extra account's mail from mail_attention
+        return _extra_read(ref)
+    if ref and not search and not re.fullmatch(r"U?\d+", ref):
+        raise ToolError(f"I do not know which mail {number} is. Give its number as listed (3, U6 or X2), or words from "
+                        "the subject or sender.")
+    if re.fullmatch(r"U\d+", ref):                       # "U6": a university mail from mail_attention
         row = await uni_pick(ref)
         if row is None:
-            raise ToolError(f"There is no {ref.upper()} in the university list. Ask me to check the university mail again.")
+            raise ToolError(f"There is no {ref} in the university list. Ask me to check the university mail again.")
         return await uni_read(row)
     number = int(ref) if ref.isdigit() else None
     if number is None and not search:
         number = 1
-    if number is not None:
-        pick = f"set m to message {max(1, int(number))} of inbox"
+    known, at = _listed.get(ref, ("", 0.0))                      # (no number at all: the newest, whatever was listed)
+    if time.time() - at > LISTED_FOR:
+        known = ""
+    if known:
+        # The number he heard is one certain message. Mail that came since has moved it down the inbox.
+        pick = f'''set m to missing value
+    try
+        set m to message {number} of inbox
+        if message id of m is not {aq(known)} then set m to missing value
+    end try
+    if m is missing value then
+        set hits to (messages of inbox whose message id is {aq(known)})
+        if (count of hits) is 0 then return "GONE"
+        set m to item 1 of hits
+    end if'''
+    elif number is not None:
+        pick = f"set m to message {max(1, number)} of inbox"
     else:
         pick = f'''set m to missing value
     set total to count of messages of inbox
@@ -102,6 +152,8 @@ tell application "Mail"
 end tell'''
     code, out = await registry.osa(script, timeout=30)
     mail_problem = out if code != 0 else ""                      # the Mail app was slow or refused: still try the university inbox
+    if code == 0 and out.strip() == "GONE":
+        raise ToolError(f"Mail {number} is no longer in the inbox. Ask me to check the mail again.")
     if code == 0 and out.strip() != "NOTFOUND":
         return out
     if search:
@@ -134,11 +186,24 @@ end tell'''
     return out.strip() if code == 0 else ""
 
 
+_ADDRESS = re.compile(r'(?:"[^"]*"\s*|[^,;<>"@]*)<\s*([^<>\s@]+@[^<>\s@]+)\s*>|([^\s<>,;"@]+@[^\s<>,;"@]+)')
+
+
+def addresses(to: str) -> list[str]:
+    """Each address in "a@x.com, Bob <b@y.com> and c@b.com". Empty when a part of it is not an address: a mail must
+    not go to only some of the people he named."""
+    found = [(a or b).strip(".") for a, b in _ADDRESS.findall(str(to))]
+    rest = re.sub(r"\band\b|[\s,;&.]+", "", _ADDRESS.sub(" ", str(to)), flags=re.I)
+    return list(dict.fromkeys(found)) if not rest else []
+
+
 def _compose(to: str, subject: str, body: str, send: bool) -> str:
+    people = "\n    ".join(f"tell msg to make new to recipient at end of to recipients with properties {{address:{aq(a)}}}"
+                           for a in addresses(to) or [to])        # one recipient each: Mail does not split a list
     return f'''
 tell application "Mail"
     set msg to make new outgoing message with properties {{subject:{aq(subject)}, content:{_aqml(body)}, visible:{'false' if send else 'true'}}}
-    tell msg to make new to recipient at end of to recipients with properties {{address:{aq(to)}}}
+    {people}
     {'send msg' if send else 'activate'}
 end tell'''
 
@@ -154,6 +219,23 @@ def _body(text: str) -> str:
     return str(text).replace("\r\n", "\n").replace("\r", "\n")
 
 
+async def _send_script(script: str, timeout: float) -> str:
+    """Run a script that sends. Stop cannot call it back once it runs (see names.no_way_back)."""
+    async def go() -> str:
+        code, out = await registry.osa(script, timeout=timeout)
+        if code == 124:
+            raise ToolError("Mail was too slow to answer, so I do not know if it was sent. Look in the Sent folder "
+                            "before sending it again.")
+        if code != 0:
+            raise _fail(out)
+        if out.strip() == "NONE":
+            raise ToolError("The mail to answer is no longer in the inbox, so nothing was sent.")
+        return out
+    sending = asyncio.ensure_future(go())
+    with names.no_way_back(sending):
+        return await asyncio.shield(sending)
+
+
 async def draft_mail(to: str, subject: str, body: str) -> str:
     code, out = await registry.osa(_compose(to, subject, _body(body), False), timeout=20)
     if code != 0:
@@ -162,36 +244,35 @@ async def draft_mail(to: str, subject: str, body: str) -> str:
 
 
 async def send_mail(to: str, subject: str, body: str) -> str:
-    if "@" not in to:
-        raise ToolError("I need a full email address to send to.")
-    code, out = await registry.osa(_compose(to, subject, _body(body), True), timeout=30)
-    if code != 0:
-        raise _fail(out)
-    return f"Sent to {to}."
+    people = addresses(to)
+    if not people:
+        raise ToolError("I need a full email address for each person to send to. Nothing was sent.")
+    await _send_script(_compose(to, subject, _body(body), True), 30)
+    return f"Sent to {', '.join(people)}."
 
 
 register(Tool("check_mail", "List the newest messages in the Mail app inbox (unread ones by default). account is "
               "optional: part of an account name such as 'Google' or 'iCloud'.",
               schema({"unread_only": {"type": "boolean"}, "limit": {"type": "integer"}, "account": S}),
               "Mail", 1, check_mail, lambda i: "Checked the mail"))
-register(Tool("read_mail", "Read one message in full. number: its number from check_mail (3), or from mail_attention for the "
-              "university inbox (U6: gives sender, subject, date and Gmail's preview line; open_uni_mail opens the whole message). "
-              "Or search: words from the subject or sender (the Mail app first, then the university inbox). Never use the "
+register(Tool("read_mail", "Read one message in full. number: its number exactly as check_mail or mail_attention listed it: "
+              "3, X2 (an extra account: sender, subject and date only) or, for the "
+              "university inbox, U6 ( gives sender, subject, date and Gmail's preview line; open_uni_mail opens the whole message). "
+              "Neither: the newest. Or search: words from the subject or sender (the Mail app first, then the university inbox). Never use the "
               "browser to read mail, and never open Gmail's print page.",
               schema({"number": S, "search": S}), "Mail", 1, read_mail,
               lambda i: f"Read mail {i.get('search') or i.get('number') or 1}"))
 register(Tool("draft_mail", "Open a new mail draft in the Mail app, filled in but NOT sent. Use this unless the "
               "user clearly said to send.", schema({"to": S, "subject": S, "body": S}, ["to", "subject", "body"]),
               "Mail", 2, draft_mail, lambda i: f"Drafting mail to {i.get('to', '')}"))
-register(Tool("send_mail", "Send an email now from the Mail app. Asks the user first.",
+register(Tool("send_mail", "Send an email now from the Mail app. to: a full address, or several separated by commas. "
+              "Asks the user first.",
               schema({"to": S, "subject": S, "body": S}, ["to", "subject", "body"]), "Mail", 3, send_mail,
-              lambda i: f"Send mail to {i.get('to', '')}: {i.get('subject', '')}"))
+              lambda i: f"Send mail to {i.get('to', '')}: {i.get('subject', '')}. It says: {names.short(i.get('body', ''))}"))
 
 
 async def open_gmail(account: str = "") -> str:
     """Gmail on the web, in the browser, on the Google account he names."""
-    import re
-
     from jarvis import memory
     from jarvis.tools import screen
     account = str(account or "").strip()
@@ -203,7 +284,7 @@ async def open_gmail(account: str = "") -> str:
         for fact in memory.facts():                # every note, not only the ones for this request
             m = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", fact)
             if m and account.lower() in fact.lower():
-                email = m.group(0)
+                email = m.group(0).rstrip(".")     # not the full stop of the note's sentence
                 break
     if email:
         from jarvis.tabs import open_page
@@ -236,7 +317,6 @@ register(Tool("open_gmail", "Open Gmail on the web in the browser, on a chosen G
 # Mail that needs him. Counted by rule, on this Mac, so it is the same on every brain and no
 # mail text has to be sent anywhere to decide it.
 FRESH, FRESH_UNI = 10, 30                       # days a message stays "needs attention"
-MARK = "\x1f"                                   # between the fields of one message
 _URGENT = ("urgent", "action required", "action needed", "immediately", "important", "deadline", "last date",
            "last day", "due ", "overdue", "reminder", "exam", "quiz", "assignment", "submission", "submit",
            "registration", "register", "fee", "fees", "payment", "result", "grade", "marks", "attendance",
@@ -444,10 +524,8 @@ register(Tool("open_uni_mail", "Open one university mail in the browser, on the 
 
 async def uni_pick(ref: str = "", search: str = "") -> dict | None:
     """The university row meant by "U6" or by words in its subject or sender; None if there is none."""
-    import re
-    global _uni_cache
     if not _uni_cache:
-        await uni_rows()
+        _uni_cache[:] = await uni_rows()
     m = re.fullmatch(r"\s*[Uu]\s*(\d+)\s*", str(ref or ""))
     if m:
         for r in _uni_cache:
@@ -506,8 +584,7 @@ end tell'''
         uni_note = f"Safari is not signed in to {config.UNI_MAIL}, so the university inbox was not read."
         return []
     uni_total, rows = parse_feed(out)
-    _uni_cache[:] = rows
-    return rows
+    return rows            # (not remembered here: the background checks read it too, and "U1" is what he was last told)
 
 
 async def unread_rows(quiet: bool = False) -> list[dict]:
@@ -553,7 +630,15 @@ def attention_text(rows: list[dict]) -> str:
 
 
 async def mail_attention() -> str:
-    return attention_text(await unread_rows())
+    rows = await unread_rows()
+    # The numbers he is told now are the ones he means next. Only this list sets them, never a background check.
+    uni = [r for r in rows if r["n"].startswith("U")]
+    if uni or not uni_note:
+        _uni_cache[:] = uni
+    _extra[:] = [r for r in rows if r["n"].startswith("X")]
+    for r in rows:
+        _remember(r["n"], r.get("id") or "")
+    return attention_text(rows)
 
 
 register(Tool("mail_attention", "Which unread mail needs him: university mail, deadlines, exams, fees, security "
@@ -564,23 +649,62 @@ register(Tool("mail_attention", "Which unread mail needs him: university mail, d
 
 # ---------------------------------------------------------------- reply and trash
 
+async def _find_mail(sender: str, subject: str) -> dict:
+    """The one inbox mail meant by who it is from and words in its subject: {sender, subject, id}. The newest when that
+    person wrote several. Two people who fit (Sam and Sam Reddy) are a question, and Samsung is never taken for Sam."""
+    sender, subject = sender.strip(), subject.strip()
+    cond = ([f"sender contains {aq(sender)}"] if sender else []) + ([f"subject contains {aq(subject)}"] if subject else [])
+    if not cond:
+        raise ToolError("Tell me who the mail is from or what it is about.")
+    code, out = await registry.osa(f'''
+tell application "Mail"
+    set hits to (messages of inbox whose {" and ".join(cond)})
+    if (count of hits) is 0 then return "NONE"
+    set out to ""
+    set n to 0
+    repeat with m in hits
+        set n to n + 1
+        if n > 40 then exit repeat
+        set out to out & (subject of m) & "{MARK}" & (sender of m) & "{MARK}" & (message id of m) & (ASCII character 30)
+    end repeat
+    return out
+end tell''', timeout=40)
+    if code != 0:
+        raise _fail(out)
+    if out.strip() == "NONE":
+        raise ToolError("I cannot find that mail in the inbox. Check the sender or the subject words.")
+    from email.utils import parseaddr
+    rows = []
+    for r in out.split("\x1e"):
+        if MARK in r:
+            subj, who, mid = (r.strip("\r\n").split(MARK) + ["", ""])[:3]
+            name, addr = parseaddr(who)
+            rows.append({"subject": subj.strip(), "sender": who.strip(), "id": mid.strip(), "name": name,
+                         "address": (addr or who).strip().lower()})
+    fits = [r for r in rows if not sender or names.within(sender, r["sender"])]
+    if sender and len({r["address"] for r in fits}) > 1:             # his full name or address over a longer one
+        fits = [r for r in fits if names.same(sender, r["name"]) or sender.lower() == r["address"]] or fits
+    people = list(dict.fromkeys(r["sender"] for r in {r["address"]: r for r in reversed(fits or rows)}.values()))
+    if not fits:
+        raise ToolError(f"No mail in the inbox is from {sender}. The closest is from {', '.join(people[:4])}. "
+                        "If he meant that one, use that full name.")
+    if len(people) > 1:
+        raise ToolError(f"More than one person fits: {', '.join(people[:5])}. Ask him which, then use the full address.")
+    return fits[0]
+
+
 async def _reply(sender: str, subject: str, body: str, send: bool, message_id: str = "") -> str:
     if not body.strip():
         raise ToolError("What should the reply say?")
-    by_name = []
-    if sender.strip():
-        by_name.append(f"sender contains {aq(sender.strip())}")
-    if subject.strip():
-        by_name.append(f"subject contains {aq(subject.strip())}")
     mid = message_id.strip()
     # The exact message when a drafted reply knows it: no guessing. If Mail no longer has it, the reply is not
     # sent to another mail with the same sender and subject. Sender and subject only when there is no id.
-    tries = [[f"message id is {aq(mid)}"]] if usable_id(mid) else [by_name] if by_name else []
-    if not tries:
-        raise ToolError("Tell me who the mail is from or what it is about.")
-    out = "NONE"
-    for cond in tries:
-        script = f'''
+    if not usable_id(mid):
+        hit = await _find_mail(sender, subject)
+        mid, sender, subject = hit["id"], hit["sender"], hit["subject"]
+    cond = [f"message id is {aq(mid)}"] if usable_id(mid) else \
+        [f"sender contains {aq(sender)}", f"subject contains {aq(subject)}"]
+    script = f'''
 tell application "Mail"
     set hits to (messages of inbox whose {" and ".join(cond)})
     if (count of hits) is 0 then return "NONE"
@@ -590,15 +714,14 @@ tell application "Mail"
     {"send r" if send else "activate"}
     return (subject of m) & "{MARK}" & (sender of m)
 end tell'''
+    if send:
+        out = await _send_script(script, 40)
+    else:
         code, out = await registry.osa(script, timeout=40)
         if code != 0:
             raise _fail(out)
-        if out.strip() != "NONE":
-            break
-    if out.strip() == "NONE":
-        if usable_id(mid):
-            raise ToolError("The mail this reply was written for is no longer in the inbox, so nothing was sent.")
-        raise ToolError("I cannot find that mail in the inbox. Check the sender or the subject words.")
+        if out.strip() == "NONE":
+            raise ToolError("That mail is no longer in the inbox.")
     subj, _, who = out.strip().partition(MARK)
     if send:
         return f"Reply sent to {who.strip() or 'them'}, about: {subj.strip()}."
@@ -613,15 +736,14 @@ async def send_reply(sender: str = "", subject: str = "", body: str = "", messag
     return await _reply(sender, subject, body, send=True, message_id=message_id)
 
 
-async def trash_mail(sender: str = "", subject: str = "") -> str:
+async def trash_mail(sender: str = "", subject: str = "", message_id: str = "") -> str:
     """Move the newest matching inbox message to the Trash. Nothing is erased: Trash keeps it."""
-    cond = []
-    if sender.strip():
-        cond.append(f"sender contains {aq(sender.strip())}")
-    if subject.strip():
-        cond.append(f"subject contains {aq(subject.strip())}")
-    if not cond:
-        raise ToolError("Tell me which mail: who it is from or what it is about.")
+    mid = message_id.strip()
+    if not usable_id(mid):
+        hit = await _find_mail(sender, subject)
+        mid, sender, subject = hit["id"], hit["sender"], hit["subject"]
+    cond = [f"message id is {aq(mid)}"] if usable_id(mid) else \
+        [f"sender contains {aq(sender)}", f"subject contains {aq(subject)}"]
     script = f'''
 tell application "Mail"
     set hits to (messages of inbox whose {" and ".join(cond)})
@@ -641,12 +763,26 @@ end tell'''
     return f"Moved to Trash: {subj.strip()}, from {who.strip()}. It can still be restored from Trash."
 
 
+async def resolve_mail(inp: dict) -> dict:
+    """Before the permission question: find the mail, so the question shows its real sender and subject and the yes is
+    for that very message."""
+    if usable_id(str(inp.get("message_id") or "")):
+        return inp
+    hit = await _find_mail(str(inp.get("sender") or ""), str(inp.get("subject") or ""))
+    return {**inp, "sender": hit["sender"], "subject": hit["subject"], "message_id": hit["id"]}
+
+
+def _which(i: dict) -> str:
+    who, what = str(i.get("sender") or ""), names.short(i.get("subject") or "", 90)
+    return f"{who}, about: {what}" if who and what else who or what
+
+
 register(Tool("draft_reply", "Open a reply to a mail in the Mail app, filled in but NOT sent. Find the mail by who it "
               "is from and/or words in its subject.", schema({"sender": S, "subject": S, "body": S}, ["body"]),
               "Mail", 2, draft_reply, lambda i: f"Drafting a reply to {i.get('sender', '') or i.get('subject', '')}"))
 register(Tool("send_reply", "Send a reply to a mail now. Asks the user first. Find the mail by sender and/or subject.",
               schema({"sender": S, "subject": S, "body": S}, ["body"]), "Mail", 3, send_reply,
-              lambda i: f"Send a reply to {i.get('sender', '') or i.get('subject', '')}: {i.get('body', '')[:80]}"))
+              lambda i: f"Send a reply to {_which(i)}: {names.short(i.get('body', ''))}")).resolve = resolve_mail
 register(Tool("trash_mail", "Move a mail to the Trash (restorable). Asks the user first. Find it by sender and/or subject.",
               schema({"sender": S, "subject": S}, []), "Mail", 3, trash_mail,
-              lambda i: f"Move to Trash: {i.get('sender', '') or i.get('subject', '')}"))
+              lambda i: f"Move to Trash: {_which(i)}")).resolve = resolve_mail

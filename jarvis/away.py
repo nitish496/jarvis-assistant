@@ -13,7 +13,7 @@ import hashlib
 import json
 import time
 
-from . import config
+from . import config, names
 from .core import hub as _hub, keep
 from .tools.registry import Tool, ToolError, register, schema
 
@@ -34,12 +34,26 @@ Their message: {text}"""
 def _load() -> dict:
     try:
         d = json.loads(STATE.read_text())
-        return d if isinstance(d, dict) else {}
+        return _number(d) if isinstance(d, dict) else {}
     except Exception:
         return {}
 
 
+def _number(d: dict) -> dict:
+    """Give each held reply a number of its own, kept until it is handled and not used again: after "drop 1", 2 is
+    still 2. (Places in the list moved up, so "drop 1 and 2" dropped 1 and 3.)"""
+    held = [x for x in d.get("drafts", []) if x.get("status") == "held"]
+    if held:
+        d["next"] = max([int(d.get("next") or 1)] + [x["num"] + 1 for x in held if x.get("num")])
+        for x in held:
+            if not x.get("num"):
+                x["num"] = d["next"]
+                d["next"] += 1
+    return d
+
+
 def _save(d: dict) -> None:
+    _number(d)
     kept = config.trim_finished(d.get("drafts", []), KEEP, lambda x: x.get("status") != "held")[-HARD_CAP:]
     gone = [x["key"] for x in d.get("drafts", []) if x not in kept and x.get("key")]
     if gone:                           # a trimmed reply is still handled: its message must not be drafted again
@@ -59,6 +73,8 @@ def key(row: dict) -> str:
         raw += f"|{row['date']}"          # no Message-ID ("missing value"): the time it came tells two mails apart
     elif row.get("id"):                   # two mails with the same sender and subject are two messages
         raw += f"|{row['id']}"
+    elif row.get("stamp"):                # a chat: "call me" again tomorrow, or a second photo, is a new message
+        raw += f"|{row['stamp']}"
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
@@ -157,6 +173,19 @@ async def check(hub=None, rows: list[dict] | None = None) -> int:
         d["key_version"] = KEY_VERSION
         _save(d)
         have |= set(moved)
+    # Once per app, after chat keys gained the time of the newest message: the chats handled under the old key are
+    # marked handled under the new one, as for mail above.
+    apps = {r["source"] for r in rows if r.get("source") != "mail" and r.get("stamp")} - set(d.get("chat_keys", []))
+    if apps:
+        d = _load()
+        have = {x["key"] for x in d.get("drafts", [])} | set(d.get("seen", []))
+        rows_ = [r for r in rows if r["source"] in apps and r.get("stamp")]
+        olds = [old_key(r) for r in rows_]
+        moved = [key(r) for r in rows_ if old_key(r) in have and olds.count(old_key(r)) == 1]
+        d["seen"] = (d.get("seen", []) + moved)[-SEEN_CAP:]
+        d["chat_keys"] = sorted(set(d.get("chat_keys", [])) | apps)
+        _save(d)
+        have |= set(moved)
     new = []
     for row in rows:
         k = key(row)
@@ -202,9 +231,9 @@ def drafts_text(d: dict | None = None) -> str:
     if not held:
         return "No replies are waiting."
     lines = [f"{len(held)} repl{'ies' if len(held) != 1 else 'y'} waiting for his OK:"]
-    for i, x in enumerate(held, 1):
+    for x in held:
         said = " / ".join(x.get("texts") or []) or "(media)"
-        lines.append(f"{i}. {x['who']} on {x['source']}: \"{said}\". Drafted reply: \"{x['draft']}\"")
+        lines.append(f"{x['num']}. {x['who']} on {x['source']}: \"{said}\". Drafted reply: \"{x['draft']}\"")
     return "\n".join(lines)
 
 
@@ -213,6 +242,8 @@ def drafts_text(d: dict | None = None) -> str:
 async def set_away(away: bool) -> str:
     d = _load()
     d["away"] = bool(away)
+    if away and not _held(d):
+        d["next"] = 1                    # nothing is waiting: a new list, numbered from 1
     d["since"] = time.time() if away else d.get("since")
     _save(d)
     if away:
@@ -228,10 +259,10 @@ async def list_drafts() -> str:
 
 def _pick(n: int) -> tuple[dict, dict]:
     d = _load()
-    held = _held(d)
-    if not 1 <= n <= len(held):
+    x = next((x for x in _held(d) if x["num"] == n), None)
+    if x is None:
         raise ToolError(f"There is no reply number {n}. {drafts_text(d)}")
-    return d, held[n - 1]
+    return d, x
 
 
 _SENDING: set = set()          # held replies being sent right now: a second send must not send one twice
@@ -248,25 +279,53 @@ async def send_draft(number: int, text: str = "") -> str:
         raise ToolError(f"The reply to {x['who']} is being sent right now; it goes once.")
     _SENDING.add(k)
     try:
-        return await _send(x, text)
+        out = await _send(x, text)
+    except asyncio.CancelledError as e:
+        step = getattr(e, "sending", None)
+        if step is None:                 # stopped before anything went out: it stays held
+            _SENDING.discard(k)
+        else:                            # Stop came while it was going out: it goes, so it must be marked as sent
+            keep(asyncio.ensure_future(_settle(step, x, text.strip() or x["draft"], k)))
+        raise
+    except BaseException:
+        _SENDING.discard(k)
+        raise
+    _SENDING.discard(k)
+    return out
+
+
+async def _settle(step, x: dict, body: str, k: str) -> None:
+    """After a Stop: wait for the send that could not be called back, and mark the reply as sent if it went."""
+    try:
+        await step
+    except Exception:  # noqa: BLE001 - it did not go: it stays held
+        pass
+    else:
+        _mark_sent(x, body)
     finally:
         _SENDING.discard(k)
 
 
 async def _send(x: dict, text: str) -> str:
     body = text.strip() or x["draft"]
+    # The very chat the message came from, by its id. Two people can have the same name.
     if x["source"] == "whatsapp":
         from jarvis.tools.whatsapp import whatsapp_send
-        out = await whatsapp_send(x["who"], body)
+        out = await whatsapp_send(x["who"], body, **({"jid": x["thread"]} if x.get("thread") else {}))
     elif x["source"] == "instagram":
         from jarvis.tools.inbox import instagram_send
-        out = await instagram_send(x["who"], body)
+        out = await instagram_send(x["who"], body, **({"thread": x["thread"]} if x.get("thread") else {}))
     elif x["source"] == "mail":
         from jarvis.tools.mail import send_reply
         out = await send_reply(sender=x.get("address") or x["who"], subject=x.get("subject", ""), body=body,
                                message_id=x.get("id", ""))   # the very mail it was drafted for
     else:
         raise ToolError("I do not know how to send that one.")
+    _mark_sent(x, body)
+    return out
+
+
+def _mark_sent(x: dict, body: str) -> None:
     # Sending takes seconds; the away check may have saved new drafts meanwhile. Mark this one on the file as it
     # is now, so those are not written over by the copy read before the send.
     d = _load()
@@ -275,11 +334,12 @@ async def _send(x: dict, text: str) -> str:
             y["status"], y["sent"] = "sent", body
             break
     _save(d)
-    return out
 
 
 async def drop_draft(number: int) -> str:
     d, x = _pick(int(number))
+    if _send_key(x) in _SENDING:
+        raise ToolError(f"The reply to {x['who']} is being sent right now, so it cannot be dropped.")
     x["status"] = "dropped"
     _save(d)
     return f"Dropped the reply to {x['who']}."
@@ -288,7 +348,13 @@ async def drop_draft(number: int) -> str:
 def _send_summary(i: dict) -> str:
     try:
         x = _pick(int(i.get("number", 0)))[1]
-        return f"Send to {x['who']} on {x['source']}: {(i.get('text') or x['draft'])[:120]}"
+        who = x["who"]
+        if x["source"] == "whatsapp" and x.get("thread"):
+            from jarvis.tools.whatsapp import recipient
+            who = recipient(who, x["thread"])          # with the end of the number when two people have this name
+        elif x["source"] == "mail" and x.get("address"):
+            who = f"{who} <{x['address']}>, about {names.short(x.get('subject', ''))}," if who != x["address"] else who
+        return f"Send to {who} on {x['source']}: {names.short(i.get('text') or x['draft'], 120)}"
     except Exception:
         return f"Send held reply {i.get('number')}"
 
@@ -297,11 +363,14 @@ register(Tool("set_away", "Turn away mode on or off. On: while he is away, new W
               "messages get a reply drafted and held (never sent). Off: he is back; tell him what is waiting.",
               schema({"away": {"type": "boolean"}}, ["away"]), "Personal", 1, set_away,
               lambda i: "Away mode on" if i.get("away") else "Away mode off"))
-register(Tool("list_drafts", "List the messages that came in while he was away and the replies drafted for them.",
+register(Tool("list_drafts", "List the messages that came in while he was away and the replies drafted for them. "
+              "Each reply keeps its number until it is sent or dropped; the others do not move up.",
               schema({}, []), "Personal", 1, list_drafts, lambda i: "Listing held replies"))
-register(Tool("send_draft", "Send one held reply (by its number), optionally with changed text. Asks first.",
+register(Tool("send_draft", "Send one held reply, optionally with changed text. number: the one list_drafts shows "
+              "for it; it stays right after others were sent or dropped ('send 1 and 2' is number 1, then number 2). Asks first.",
               schema({"number": {"type": "integer"}, "text": {"type": "string"}}, ["number"]), "Personal", 3,
               send_draft, _send_summary))
-register(Tool("drop_draft", "Drop one held reply (by its number) without sending.",
+register(Tool("drop_draft", "Drop one held reply without sending. number: the one list_drafts shows for it; it stays "
+              "right after others were sent or dropped ('drop 1 and 2' is number 1, then number 2).",
               schema({"number": {"type": "integer"}}, ["number"]), "Personal", 1, drop_draft,
               lambda i: f"Dropping held reply {i.get('number')}"))

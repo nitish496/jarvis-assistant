@@ -17,6 +17,7 @@ import os
 import sqlite3
 from pathlib import Path
 
+from jarvis import names
 from jarvis.tools import registry
 from jarvis.tools.registry import Tool, ToolError, aq, register, schema
 
@@ -62,10 +63,14 @@ def whatsapp_rows(db: Path = WA_DB, chats: int = 8, per_chat: int = 3) -> list[d
                 f"AND ZTEXT IS NOT NULL AND ZTEXT != '' ORDER BY ZMESSAGEDATE DESC LIMIT ?",
                 (pk, min(int(unread or 1), per_chat))).fetchall()
             texts = [" ".join(str(t).split())[:200] for t, _ in reversed(msgs)]
-            when = (APPLE_EPOCH + dt.timedelta(seconds=float(msgs[0][1]))).astimezone() if msgs and msgs[0][1] else None
+            # the newest message of any kind: a photo or voice note has no text but is a new message all the same
+            newest = con.execute(f"SELECT MAX(ZMESSAGEDATE) FROM ZWAMESSAGE WHERE ZCHATSESSION = ? AND {mine}",
+                                 (pk,)).fetchone()[0]
+            when = (APPLE_EPOCH + dt.timedelta(seconds=float(newest))).astimezone() if newest else None
             rows.append({"source": "whatsapp", "who": (name or "").strip() or "Unknown", "unread": int(unread or 0),
                          "texts": texts, "when": when.isoformat(timespec="minutes") if when else "",
-                         "group": str(contact or "").endswith("@g.us"), "thread": str(contact or "")})
+                         "group": str(contact or "").endswith("@g.us"), "thread": str(contact or ""),
+                         "stamp": str(newest or "")})
         return rows
     finally:
         con.close()
@@ -98,10 +103,11 @@ _IG_JS = ("(function(){try{var x=new XMLHttpRequest();"
 async def _safari_js(url: str, js: str, settle: float = 0.0, keep_open: bool = False, launch: bool = False) -> str:
     """Open url in a new Safari tab, wait for it, run js there, close the tab, return the result.
     launch: start Safari if it is not running (for a page he asked to see; never for background checks)."""
+    what = "Instagram" if "instagram.com/" in url else "that page"
     code, _ = await registry.sh(["pgrep", "-x", "Safari"], 5)
     if code != 0:
         if not launch:
-            raise ToolError("Safari is not open, so Instagram was not read.")
+            raise ToolError(f"Safari is not open, so {what} was not read.")
         await registry.sh(["open", "-a", "Safari"], 10)
         await asyncio.sleep(2.5)
     script = f'''
@@ -132,10 +138,10 @@ tell application "Safari"
 end tell'''
     code, out = await registry.osa(script, timeout=45)
     if out.startswith("NOJS") or "Allow JavaScript from Apple Events" in out:
-        raise ToolError("Safari will not let me read Instagram yet. In Safari, turn on Develop, then "
+        raise ToolError(f"Safari will not let me read {what} yet. In Safari, turn on Develop, then "
                         "Allow JavaScript from Apple Events.")
     if code != 0:
-        raise ToolError("Safari did not let me read Instagram." + (
+        raise ToolError(f"Safari did not let me read {what}." + (
             " Allow it in System Settings, Privacy and Security, Automation." if "-1743" in out else ""))
     return out
 
@@ -185,7 +191,9 @@ def parse_ig_inbox(raw: str, chats: int = 8) -> list[dict]:
                 texts.append(" ".join(str(t).split())[:200])
         who = th.get("thread_title") or ", ".join(u.get("username", "") for u in th.get("users") or []) or "Someone"
         rows.append({"source": "instagram", "who": who, "unread": _ig_unread(th, items, me),
-                     "texts": texts, "group": bool(th.get("is_group")), "thread": str(th.get("thread_id", ""))})
+                     "texts": texts, "group": bool(th.get("is_group")), "thread": str(th.get("thread_id", "")),
+                     # which message is the newest one: "call me" said again tomorrow is a new message
+                     "stamp": max((str(it.get("timestamp") or "") for it in items), key=lambda t: (len(t), t), default="")})
         if len(rows) >= chats:
             break
     return rows
@@ -201,38 +209,49 @@ async def instagram_unread() -> str:
 
 def _pick_thread(threads: list, to: str) -> dict:
     """The one existing chat meant by `to`. An exact name wins; two different chats that only partly
-    match (Sam and Samantha) is a question, not a guess, as it is for WhatsApp."""
+    match (Sam and Sam Reddy) is a question, not a guess, as it is for WhatsApp. Names match by whole words: a chat
+    that only has the letters in it (Joanna for Ann) is never taken, but is named so he can say if he meant it."""
     want = " ".join(to.lower().lstrip("@").split())
 
-    def names(t: dict) -> list[str]:
+    def is_group(t: dict) -> bool:
+        return bool(t.get("is_group")) or len(t.get("users") or []) > 1
+
+    def called(t: dict) -> list[str]:
         out = [str(t.get("thread_title") or "")]
         for u in t.get("users") or []:
             out += [str(u.get("username") or ""), str(u.get("full_name") or "")]
         return [" ".join(n.lower().split()) for n in out if n.strip()]
 
-    hits = [t for t in threads if want and any(want in n for n in names(t))]
-    exact = [t for t in hits if want in names(t)]
+    # A group is meant only by its own title. A person who is in it ("Maya, Ravi") is not the group.
+    people = [t for t in threads if is_group(t) and any(names.within(want, n) for n in called(t)[1:])
+              and not names.same(want, str(t.get("thread_title") or ""))]
+    threads = [t for t in threads if t not in people]
+    near = [t for t in threads if want and any(want in n for n in called(t))]
+    hits = [t for t in threads if want and any(names.within(want, n) for n in called(t))]
+    exact = [t for t in threads if want and any(names.same(want, n) for n in called(t))]
     if len({str(t.get("thread_id")) for t in exact}) > 1:
         solo = [t for t in exact if len(t.get("users") or []) <= 1]      # their own chat over a group they are in
         if len({str(t.get("thread_id")) for t in solo}) == 1:
             return solo[0]
-        shown = ", ".join(str(t.get("thread_title") or names(t)[0]) for t in exact[:4])
+        shown = ", ".join(str(t.get("thread_title") or called(t)[0]) for t in exact[:4])
         raise ToolError(f"More than one Instagram chat is called {to}: {shown}. Which one did you mean?")
     if exact:
         return exact[0]
     if len({str(t.get("thread_id")) for t in hits}) > 1:
-        shown = ", ".join(str(t.get("thread_title") or names(t)[0]) for t in hits[:4])
+        shown = ", ".join(str(t.get("thread_title") or called(t)[0]) for t in hits[:4])
         raise ToolError(f"More than one Instagram chat matches {to}: {shown}. Which one did you mean?")
+    if not hits and near:
+        shown = ", ".join(str(t.get("thread_title") or called(t)[0]) for t in near[:4])
+        many = len({str(t.get("thread_id")) for t in near}) > 1
+        raise ToolError(f"More than one Instagram chat matches {to}: {shown}. Which one did you mean?" if many else
+                        f"No Instagram chat is called {to}. The closest is {shown}. Is that the one?")
     if not hits:
         raise ToolError(f"I cannot find an Instagram chat with {to}. I only reply in chats that already exist.")
     return hits[0]
 
 
-async def instagram_send(to: str, text: str) -> str:
-    """Send a DM in an existing Instagram chat: the chat is opened in Safari, the text is put in
-    its message box, checked, and sent. Asks first (level 3)."""
-    if not text.strip():
-        raise ToolError("What should the message say?")
+async def _ig_thread(to: str) -> dict:
+    """The existing Instagram chat meant by `to`, looked up in his inbox."""
     raw = await _safari_js("https://www.instagram.com/direct/inbox/", _IG_JS.replace("limit=20", "limit=40"), settle=1.0)
     status, _, body = raw.partition(" ")
     if status != "200":
@@ -241,19 +260,73 @@ async def instagram_send(to: str, text: str) -> str:
         threads = (json.loads(body).get("inbox") or {}).get("threads") or []
     except json.JSONDecodeError as e:
         raise ToolError("Instagram's answer could not be read.") from e
-    hit = _pick_thread(threads, to)
+    return _pick_thread(threads, to)
+
+
+_IG_BOX = "document.querySelector('div[role=\"textbox\"][contenteditable=\"true\"]')"
+
+
+async def instagram_send(to: str, text: str, thread: str = "") -> str:
+    """Send a DM in an existing Instagram chat: the chat is opened in Safari, the text is put in
+    its message box, checked, and sent. Asks first (level 3). thread: that exact chat, when it is already known."""
+    if not text.strip():
+        raise ToolError("What should the message say?")
+    hit = {"thread_id": thread, "thread_title": to} if thread else await _ig_thread(to)
+    here = f"/direct/t/{hit['thread_id']}"
     msg = json.dumps(" ".join(text.split()))
-    fill = ("(function(){var b=document.querySelector('div[role=\"textbox\"][contenteditable=\"true\"]');"
-            "if(!b)return 'NOBOX';b.focus();document.execCommand('insertText',false," + msg + ");"
+    # A draft of his already in the box would be sent along with the message, so nothing is typed on top of one.
+    fill = (f"(function(){{var b={_IG_BOX};if(!b)return 'NOBOX';var m={msg};b.focus();"
+            "var had=(b.innerText||'').trim();if(had&&had!==m)return 'DRAFT '+had.slice(0,200);"
+            "if(!had)document.execCommand('insertText',false,m);"
             "return (b.innerText||'').trim().length?'OK':'EMPTY';})()")
-    out = await _safari_js(f"https://www.instagram.com/direct/t/{hit['thread_id']}/", fill, settle=3.0, keep_open=True)
-    if out.strip() != "OK":
+    out = (await _safari_js(f"https://www.instagram.com{here}/", fill, settle=3.0, keep_open=True)).strip()
+    if out.startswith("DRAFT "):
+        raise ToolError(f"There is an unsent draft in that Instagram chat already: {out[6:]}. I left it alone and sent "
+                        "nothing. The chat is open in Safari: send or clear the draft there, then ask me again.")
+    if out != "OK":
         raise ToolError("The message did not land in Instagram's message box, so I did not send it.")
-    code, err = await registry.osa('tell application "Safari" to activate\ndelay 0.4\n'
-                                   'tell application "System Events" to key code 36', timeout=10)
-    if code != 0:
-        raise ToolError("The text is typed in the Instagram chat in Safari but I could not press send.")
+
+    async def press() -> None:
+        # Return goes to whatever is in front, so it is pressed only with that very chat in front.
+        code, said = await registry.osa(f'''
+tell application "Safari" to activate
+delay 0.4
+tell application "System Events" to set inFront to name of first process whose frontmost is true
+tell application "Safari"
+    if inFront is not "Safari" or (URL of current tab of front window) does not contain {aq(here)} then return "NOTFRONT"
+    do JavaScript {aq(f"var b={_IG_BOX};if(b)b.focus();")} in current tab of front window
+end tell
+tell application "System Events" to key code 36
+return ""''', timeout=10)
+        if said.strip() == "NOTFRONT":
+            raise ToolError("The text is typed in the Instagram chat in Safari, but that chat was not in front, so I did "
+                            "not press send.")
+        if code == 124:
+            raise ToolError("Safari was too slow, so I do not know if the Instagram message went. Check the chat before "
+                            "sending it again.")
+        if code != 0:
+            raise ToolError("The text is typed in the Instagram chat in Safari but I could not press send.")
+    sending = asyncio.ensure_future(press())
+    with names.no_way_back(sending):
+        await asyncio.shield(sending)
+        await asyncio.sleep(0.8)
+        code, left = await registry.osa(f'''
+tell application "Safari"
+    if (URL of current tab of front window) does not contain {aq(here)} then return ""
+    return (do JavaScript {aq(f"(function(){{var b={_IG_BOX};return b&&(b.innerText||'').trim()==={msg}?'LEFT':'';}})()")} in current tab of front window)
+end tell''', timeout=8)
+    if code == 0 and left.strip() == "LEFT":
+        raise ToolError("The text is still in the Instagram message box in Safari: it was not sent.")
     return f"Sent to {hit.get('thread_title') or to} on Instagram."
+
+
+async def resolve_thread(inp: dict) -> dict:
+    """Before the permission question: find the chat, so the question names it and the message goes to that very one."""
+    if inp.get("thread") or not str(inp.get("text", "")).strip():
+        return inp
+    to = str(inp.get("to", ""))
+    hit = await _ig_thread(to)
+    return {**inp, "to": hit.get("thread_title") or to, "thread": str(hit["thread_id"])}
 
 
 register(Tool("whatsapp_unread", "List unread WhatsApp chats and their latest messages, read from the WhatsApp "
@@ -263,4 +336,4 @@ register(Tool("instagram_unread", "List unread Instagram DMs, read from instagra
               "Personal", 1, instagram_unread, lambda i: "Reading unread Instagram DMs"))
 register(Tool("instagram_send", "Reply in an existing Instagram DM chat. Asks the user first.",
               schema({"to": S, "text": S}, ["to", "text"]), "Personal", 3, instagram_send,
-              lambda i: f"Send on Instagram to {i.get('to', '')}: {i.get('text', '')[:80]}"))
+              lambda i: f"Send on Instagram to {i.get('to', '')}: {names.short(i.get('text', ''))}")).resolve = resolve_thread

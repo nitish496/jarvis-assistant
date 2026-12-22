@@ -13,7 +13,7 @@ class FakeIMAP:
     ok = True
     instances = []
 
-    def __init__(self, host, timeout=None):
+    def __init__(self, host, timeout=None, ssl_context=None):
         self.host, self.fetched, self.readonly = host, [], None
         FakeIMAP.instances.append(self)
 
