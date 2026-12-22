@@ -114,8 +114,17 @@ def test_level_assignments():
 
 def test_shell_commands_always_ask_even_harmless_ones(isolated):
     # Policy since the safety pass: any shell command asks first (registry.ALWAYS_ASK).
-    run(with_loop(lambda: registry.execute("run_command", {"command": "ls ~/Desktop | head -5"})))
+    from jarvis.core import hub
+
+    async def ask_and_refuse():
+        call = asyncio.ensure_future(registry.execute("run_command", {"command": "ls ~/Desktop | head -5"}))
+        while not hub._pending and not call.done():
+            await asyncio.sleep(0.01)
+        hub.resolve_permission(None, False)          # answered at once: no waiting out the real minute
+        return await call
+    ok, out = run(with_loop(ask_and_refuse))
     assert [e for e in isolated["events"] if e["type"] == "permission"]
+    assert not ok and out == registry.DENIED_MESSAGE
 
 
 def test_risky_command_detection():
