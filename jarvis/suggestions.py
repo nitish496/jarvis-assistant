@@ -518,7 +518,6 @@ def offer(data: dict, now: dt.datetime, seen: bool = True) -> None:
 
 # ---------------------------------------------------------------- saying one aloud
 _asked: dict | None = None                      # the one he just heard: {"id", "line", "until"}
-_watching: set[int] = set()
 
 
 def _forget_question(ev: dict) -> None:
@@ -545,8 +544,7 @@ def speak_one(hub, now: dt.datetime) -> str:
     st["spoken"] = st["spoken"][-20:] + [t]
     st["last"] = {"at": t, **{k: x[k] for k in ("kind", "why", "evidence")}}
     _save(st)                                   # first: a restart must not say it again
-    if id(hub) not in _watching:
-        _watching.add(id(hub))
+    if _forget_question not in hub._listeners:
         hub.subscribe(_forget_question)
     hub.activity(x["say"], "ask")
     hub.say("jarvis", x["say"])
