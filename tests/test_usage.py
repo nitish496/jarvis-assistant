@@ -82,7 +82,7 @@ def test_each_answer_is_counted(isolated_brain=None):
         stop_reason = "end_turn"
         model = "claude-sonnet-5-5"
         usage = NS(input_tokens=1_000_000, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0)
-        content = []
+        content = [NS(type="text", text="Hello.")]     # (an empty answer is asked for again)
     b = B.Brain(speak=lambda s: None)
 
     async def once():

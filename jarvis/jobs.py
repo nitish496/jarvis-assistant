@@ -216,12 +216,14 @@ def check_step(job_id: str) -> None:
         _save(jobs)
 
 
-def request_approval(job_id: str, tool: str, args: dict, reason: str = "") -> str:
-    """A risky step is not run. It is queued for the user, and the job waits. Returns the approval id."""
+def request_approval(job_id: str, tool: str, args: dict, reason: str = "", detail: str = "") -> str:
+    """A risky step is not run. It is queued for the user, and the job waits. Returns the approval id. detail: the
+    complete inputs, shown with the question when the reason (a short summary) leaves something out."""
     aid = uuid.uuid4().hex[:6]
 
     def fn(j):
-        j["approvals"].append({"id": aid, "tool": tool, "args": args, "reason": reason, "state": "pending",
+        j["approvals"].append({"id": aid, "tool": tool, "args": args, "reason": reason, "detail": detail,
+                               "state": "pending",
                                "asked_at": time.time()})
         j["status"] = WAITING
         j["log"].append({"at": _now(), "text": f"Waiting for your OK to run {tool}."})

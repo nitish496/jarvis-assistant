@@ -26,14 +26,18 @@ MISSING_GEMINI_KEY = "I need a Gemini API key. Add it to the dot env file in the
 
 
 class GeminiBrain(Brain):
-    def _get_client(self):
-        if self._client is None:
+    _built_for: "list[str] | None" = None       # the keys the client in use was made from (None: it was handed in)
 
+    def _get_client(self):
+        keys = config.keys("gemini")
+        if self._built_for is not None and self._built_for != keys:
+            self._client, self._key_n = None, 0        # a key was added or replaced on the settings screen
+        if self._client is None:
             from google import genai
             from google.genai import types
-            keys = config.keys("gemini")
             if not keys:
                 raise _MissingKey()
+            self._built_for = keys
             self._key_n = getattr(self, "_key_n", 0) % len(keys)
             self._client = genai.Client(api_key=keys[self._key_n], http_options=types.HttpOptions(timeout=12000))
         return self._client
@@ -81,7 +85,12 @@ class GeminiBrain(Brain):
                 raise _Refused()
             if finish == "MAX_TOKENS" and calls:
                 raise _Truncated()
-            if not parts:
+            if not calls and not any((getattr(p, "text", None) or "").strip() and not getattr(p, "thought", False)
+                                     for p in parts):    # nothing at all, a broken tool call, or thoughts only
+                if finish == "MAX_TOKENS":
+                    raise _Truncated()
+                if self._came_empty():
+                    continue
                 return
             self.history.append(types.Content(role="model", parts=parts))
             if not calls:
@@ -96,7 +105,7 @@ class GeminiBrain(Brain):
                 results.append(types.Part.from_function_response(name=fc.name, response=payload))
             self.history.append(types.Content(role="user", parts=results))
             self._safe_len = len(self.history)
-        hub.activity("Stopped after too many steps", "warn")
+        self._too_many_steps()
 
     STALL = 4.0                  # seconds of silence, once an answer has started, before the stream is given up on
 

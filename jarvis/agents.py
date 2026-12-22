@@ -20,6 +20,10 @@ NOTE = ("\n\nYou are a background agent working on one job for the user. Work on
         "found, in plain sentences. If a step is refused, go around it or say what you could not do.")
 
 
+class TooManySteps(Exception):
+    """A silent agent used up its model rounds without finishing. Its text is what it had written so far."""
+
+
 class _OutOfTime(Exception):
     """run_on_any's own time limit ran out (a server's timeout is a server error, and the next server is tried)."""
 
@@ -37,6 +41,8 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
     for name in [None] + others:                   # on the local model nothing may go to a cloud server
         if name in tried:
             continue                               # the server in use is usually first in the chain as well
+        if name is not None and hub.provider == "local":
+            break                                  # he switched to the local model meanwhile
         b = None
         try:
             b = hub.spawn_agent(NOTE + note) if name is None else hub.spawn_agent(NOTE + note, name)
@@ -59,11 +65,16 @@ async def run_on_any(note: str, goal: str, seconds: float, talk_only: bool = Fal
                     raise RuntimeError("the server timed out") from None
             if getattr(b, "failed", False):        # refused or cut off: its apology is not a report
                 raise RuntimeError(" ".join(p.strip() for p in b._parts if p.strip()) or "the request failed")
-            return " ".join(p.strip() for p in b._parts if p.strip())
+            report = " ".join(p.strip() for p in b._parts if p.strip())
+            if getattr(b, "out_of_steps", False):  # cut off in the middle: what it wrote is not a finished report
+                raise TooManySteps(report)
+            return report
         except _OutOfTime:
             raise asyncio.TimeoutError() from None  # out of time: not a server problem
         except asyncio.CancelledError:
             raise                                  # stopped: not a server problem
+        except TooManySteps:
+            raise                                  # it did work, for too long: another server would only repeat it
         except Exception as e:  # noqa: BLE001
             last = e
             if b is not None and any(step not in READ_ONLY for step, _inp, _ok in getattr(b, "_turn_steps", [])):
@@ -83,11 +94,12 @@ READ_ONLY = {"search_web", "read_webpage", "read_text_file", "list_folder", "fin
              "search_chats", "list_standing_jobs", "list_drafts", "claude_task_status", "usage_report", "phone_status"}
 
 
-async def await_approval(job_id: str, tool: str, args: dict, summary: str) -> bool:
-    """Called by the tool gate when a job reaches a risky step. Returns True if the user allowed it."""
-    aid = jobs.request_approval(job_id, tool, args, summary)
+async def await_approval(job_id: str, tool: str, args: dict, summary: str, detail: str = "") -> bool:
+    """Called by the tool gate when a job reaches a risky step. Returns True if the user allowed it. detail: the
+    complete inputs, kept with the approval so the dashboard can show all of what is being allowed."""
+    aid = jobs.request_approval(job_id, tool, args, summary, detail)
     hub.activity(f"A job needs your OK: {summary}", "ask")
-    hub.emit("job_approval", job=job_id, approval=aid, tool=tool, summary=summary)
+    hub.emit("job_approval", job=job_id, approval=aid, tool=tool, summary=summary, detail=detail)
     hub.say("jarvis", ASK_LINE)
     hub.emit("announce", text=ASK_LINE)
     deadline = time.time() + APPROVAL_SECONDS
@@ -127,8 +139,15 @@ async def _run(job_id: str, goal: str) -> None:
         report = await _within_budget(job_id, max_s + 30,
                                       run_on_any("", goal, None, on_brain=lambda b: holder.__setitem__("b", b)))
         j = jobs.get_job(job_id)
-        if j and j["status"] == jobs.RUNNING:
-            jobs.finish(job_id, jobs.DONE, "Report: " + (report or "(no report)")[:1500])
+        if j and j["status"] == jobs.RUNNING and not report:
+            jobs.finish(job_id, jobs.FAILED, "Failed: it ended without a report.")
+            _announce(f"Sir, a job ended without a report: {goal[:80]}.")
+        elif j and j["status"] == jobs.FAILED:     # the gate ended it (its step or time budget): he is still told
+            if report:
+                jobs.log(job_id, "Report so far: " + report[:1500])
+            _announce(f"Sir, a job stopped at its limit before it was finished: {goal[:80]}.")
+        elif j and j["status"] == jobs.RUNNING:
+            jobs.finish(job_id, jobs.DONE, "Report: " + report[:1500])
             _announce(f"Sir, a job is finished: {goal[:80]}.")
             from jarvis import standing
             standing.report_to_queue(job_id)
@@ -138,6 +157,11 @@ async def _run(job_id: str, goal: str) -> None:
     except asyncio.CancelledError:
         jobs.finish(job_id, jobs.STOPPED, "Stopped.")
         raise
+    except TooManySteps as e:
+        jobs.finish(job_id, jobs.FAILED, "Stopped: it took too many steps.")
+        if str(e):
+            jobs.log(job_id, "Report so far: " + str(e)[:1500])
+        _announce(f"Sir, a job stopped at its limit before it was finished: {goal[:80]}.")
     except Exception as e:  # noqa: BLE001
         jobs.finish(job_id, jobs.FAILED, f"Failed: {type(e).__name__}: {str(e)[:160]}")
         _announce(f"Sir, a job failed: {goal[:80]}.")

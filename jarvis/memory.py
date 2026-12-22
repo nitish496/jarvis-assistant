@@ -89,10 +89,40 @@ def _similar(a: str, b: str) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
+_HIM = {"he", "i", "user", "sir"}
+_ADVERBS = {"the", "now", "currently", "also", "still", "actually", "really", "just", "always", "and", "but"}
+
+
+def _owner(before: str) -> str:
+    """Whom a note is about, from the words before its verb: "" for him, else the words ("his sister")."""
+    words = [w for w in re.findall(r"[^\W_]+", before.lower()) if w not in _ADVERBS]
+    him = _HIM | set(config.USER_NAME.lower().split())
+    if not words or words[-1] in _HIM or all(w in him for w in words):
+        return ""                                      # "He lives in", "He now lives in", "Lives in"
+    if words[0] in him and re.search(r"(?:,|\band|\bbut)\s*(?:now |currently |also |still )*$", before, re.I):
+        return ""                                      # "He studies at a university and lives in"
+    return " ".join(words)
+
+
 def _subject(text: str) -> str:
-    """The one-value-only relation this note states ("lives in"), or "" if it states none."""
+    """The one-value-only relation this note states and whom it is about ("his sister|lives in"), or "" if it states
+    none: a fact about his sister never stands in for one about him."""
     m = _SUBJECT.search(text)
-    return m.group(2).lower() if m else ""
+    return f"{_owner(text[:m.start(2)])}|{m.group(2).lower()}" if m else ""
+
+
+_NEGATION = re.compile(r"\b(?:not|no|never|without|cannot)\b|n['\u2019]t\b", re.I)
+_DATE_WORD = re.compile(r"(?:\w*\d\w*|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+                        r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)")
+
+
+def _corrects(old: str, new: str) -> bool:
+    """Nearly the same words, but the new note gives another number or date, or says the opposite: a correction, not
+    the same thing said again."""
+    if bool(_NEGATION.search(old)) != bool(_NEGATION.search(new)):
+        return True
+    a, b = (set(re.findall(r"[^\W_]+", t.lower())) for t in (old, new))
+    return any(_DATE_WORD.fullmatch(w) for w in b - a)
 
 
 def _load() -> list[dict]:
@@ -163,12 +193,23 @@ def add(fact: str, kind: str = "") -> bool:
         return False
     notes = _load()
     now = time.time()
-    for n in notes:                                          # the same thing said again
-        if n["text"].lower() == fact.lower() or _similar(n["text"], fact) >= 0.75:
-            n["updated"] = now
-            _write(notes)
-            return False
     subj = _subject(fact)
+    if any(n["text"].lower() == fact.lower() for n in notes):
+        same = [n for n in notes if n["text"].lower() == fact.lower()]
+    else:
+        same = [n for n in notes if _similar(n["text"], fact) >= 0.75
+                and not (subj and _subject(n["text"]) and _subject(n["text"]) != subj)]   # (his brother is not his sister)
+    for n in same:                                           # the same thing said again
+        if n["text"].lower() != fact.lower() and _corrects(n["text"], fact):
+            if n.get("pinned"):
+                continue                                     # a pinned note never goes: the correction is kept beside it
+            n.setdefault("history", []).append({"text": n["text"], "until": now})
+            n.update(text=fact, updated=now, source="said")
+            _write(notes)
+            return True
+        n["updated"] = now
+        _write(notes)
+        return False
     if subj:                                                 # the same subject, newer wording: replace
         for n in notes:
             if _subject(n["text"]) == subj and not n.get("pinned"):

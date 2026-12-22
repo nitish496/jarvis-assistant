@@ -13,7 +13,7 @@ import time
 import uuid
 
 from jarvis import config
-from jarvis.core import hub
+from jarvis.core import hub, keep
 
 FILE = config.DATA_DIR / "prepared.json"
 KEEP = 60
@@ -93,8 +93,10 @@ def _set(item_id: str, **fields) -> dict | None:
     return hit
 
 
-def latest_open() -> dict | None:
-    items = open_items()
+def latest_open(kind: str = "") -> dict | None:
+    """The newest item waiting for him; with a kind, the newest of that kind ("send the draft" is about a mail reply,
+    never about a report that came in after it)."""
+    items = [x for x in open_items() if not kind or x.get("kind") == kind]
     return items[-1] if items else None
 
 
@@ -105,23 +107,44 @@ async def approve(item_id: str) -> str:
     if item is None or item_id in _sending:
         return "That draft is no longer waiting."
     if item["kind"] == "mail_reply":
-        from jarvis.tools import mail
+        if item.get("unsure"):                    # (once: he has now been told, so a second yes sends it)
+            _set(item_id, unsure=False)
+            return ("I was closed while sending that one, sir, so it may already have gone. Check Sent in Mail; "
+                    "tell me again if you still want it sent.")
+        # A stop or a new request cancels this caller, but not the send: Mail is already doing it on another thread.
+        # So sending and marking it sent are one task of their own, and a second approve is refused until it ends.
         _sending.add(item_id)
+        task = keep(asyncio.ensure_future(_send_reply(item)))
         try:
-            out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"],
-                                        message_id=item.get("message_id", ""))   # the very mail it was written for
-        except Exception as e:  # noqa: BLE001 - keep it waiting so it can be tried again
-            _set(item_id, last_error=str(e)[:160])
-            return f"I could not send it, sir: {str(e)[:120]}"
-        finally:
-            _sending.discard(item_id)
-        _set(item_id, state="sent", sent_at=time.time())
-        return out                     # the caller says it (the brain replies, the dashboard shows it)
+            return await asyncio.shield(task)     # the caller says it (the brain replies, the dashboard shows it)
+        except asyncio.CancelledError:
+            if not task.done():                   # nobody is left to say how it went: put it in the feed
+                task.add_done_callback(lambda t: None if t.cancelled() else hub.activity(t.result(), "info"))
+            raise
     _set(item_id, state="read")
     return "Marked as read."
 
 
+async def _send_reply(item: dict) -> str:
+    from jarvis.tools import mail
+    try:
+        out = await mail.send_reply(sender=item["sender"], subject=item["subject"], body=item["body"],
+                                    message_id=item.get("message_id", ""))   # the very mail it was written for
+        _set(item["id"], state="sent", sent_at=time.time())
+        return out
+    except asyncio.CancelledError:                # only when Jarvis is quitting: the mail may or may not have gone
+        _set(item["id"], unsure=True)
+        raise
+    except Exception as e:  # noqa: BLE001 - keep it waiting so it can be tried again
+        _set(item["id"], last_error=str(e)[:160])
+        return f"I could not send it, sir: {str(e)[:120]}"
+    finally:
+        _sending.discard(item["id"])
+
+
 def dismiss(item_id: str) -> bool:
+    if item_id in _sending:                       # too late: it is on its way, so "nothing was sent" would be untrue
+        return False
     return _set(item_id, state="dismissed") is not None
 
 

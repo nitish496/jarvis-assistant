@@ -8,9 +8,25 @@ from __future__ import annotations
 import json
 
 from . import config
-from .brain import MAX_STEPS, Brain, SentenceChunker, _MissingKey
+from .brain import MAX_STEPS, Brain, SentenceChunker, _MissingKey, _Truncated
 from .core import hub
 from .tools import registry
+
+
+BAD_ARGS = "The arguments were not valid JSON, so nothing was run. Send the call again, complete."
+
+
+def read_args(fn: dict) -> "dict | None":
+    """The arguments of one tool call; None when they are not a JSON object (cut off, or badly written)."""
+    args = fn.get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args) if args.strip() else {}
+        except ValueError:
+            return None
+    if args is None:                                 # "null": some servers send it for a tool with no inputs
+        return {}
+    return args if isinstance(args, dict) else None
 
 
 class OpenAIBrain(Brain):
@@ -19,6 +35,7 @@ class OpenAIBrain(Brain):
         p = config.OPENAI_PROVIDERS.get(provider, ("", "", "", ()))
         self.provider = provider
         self.base = (base or p[0]).rstrip("/")
+        self._own_key = bool(key)                    # handed in (the tuned model): not looked up in the settings
         self.keys = [key] if key else config.keys(provider)
         self.key = self.keys[0] if self.keys else ""
         self.model = model or p[2]
@@ -45,12 +62,23 @@ class OpenAIBrain(Brain):
                     return
         raise RuntimeError(f"{self.provider} has no model I can use")
 
+    def _refresh_keys(self) -> None:
+        """A key added or replaced on the settings screen is used from the next request, without a restart."""
+        now = self.keys if self._own_key else config.keys(self.provider)
+        if now != self.keys:
+            self.keys, self.key = now, (now[0] if now else "")
+
     async def _loop(self) -> None:
+        self._refresh_keys()
         if not self.key:
             raise _MissingKey()
         for _ in range(MAX_STEPS):
             self._state("thinking")
             text, calls = await self._stream_once()
+            if not calls and not text.strip():
+                if self._came_empty():
+                    continue
+                return
             msg: dict = {"role": "assistant", "content": text or None}
             if calls:
                 msg["tool_calls"] = calls
@@ -59,18 +87,17 @@ class OpenAIBrain(Brain):
                 return
             for c in calls:
                 fn = c["function"]
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except Exception:
-                    args = {}
-                if not isinstance(args, dict):
-                    args = {}
-                ok, out = await registry.execute(fn.get("name", ""), args)
+                args = read_args(fn)
+                if args is None:                     # half a call must not run as a call with nothing filled in
+                    args, ok, out = {}, False, BAD_ARGS
+                    fn["arguments"] = "{}"           # (and servers refuse a history that holds broken JSON)
+                else:
+                    ok, out = await registry.execute(fn.get("name", ""), args)
                 self._turn_steps.append((fn.get("name", ""), args, bool(ok)))     # for learned routines
                 self.history.append({"role": "tool", "tool_call_id": c["id"],
                                      "content": (out or "Done.") if ok else f"Error: {out or 'failed'}"})
             self._safe_len = len(self.history)
-        hub.activity("Stopped after too many steps", "warn")
+        self._too_many_steps()
 
     async def _stream_once(self, retried: bool = False, tries: int = 0) -> tuple[str, list]:
         import aiohttp
@@ -80,7 +107,7 @@ class OpenAIBrain(Brain):
         if tools:
             body["tools"] = tools
         chunker = SentenceChunker()
-        round_text, calls = "", {}
+        round_text, calls, finish = "", {}, ""
         timeout = aiohttp.ClientTimeout(total=90, sock_connect=4, sock_read=20)
         async with aiohttp.ClientSession(timeout=timeout) as s:
             async with s.post(self.base + "/chat/completions", json=body, headers=self._headers()) as r:
@@ -106,7 +133,9 @@ class OpenAIBrain(Brain):
                     d = json.loads(data)
                     if d.get("error"):
                         raise RuntimeError(f"{self.provider}: {str(d['error'])[:200]}")
-                    delta = ((d.get("choices") or [{}])[0].get("delta")) or {}
+                    choice = (d.get("choices") or [{}])[0]
+                    finish = choice.get("finish_reason") or finish
+                    delta = choice.get("delta") or {}
                     for tc in delta.get("tool_calls") or []:
                         c = calls.setdefault(tc.get("index", 0), {"id": "", "type": "function",
                                                                   "function": {"name": "", "arguments": ""}})
@@ -124,6 +153,8 @@ class OpenAIBrain(Brain):
                     self._partial()
                     for sent in chunker.feed(piece):
                         self._say_chunk(sent)
+        if finish == "length" and calls:
+            raise _Truncated()                       # cut off inside a tool call, as for Claude and Gemini
         for sent in chunker.flush():
             self._say_chunk(sent)
         if round_text.strip():
