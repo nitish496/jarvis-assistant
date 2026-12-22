@@ -116,6 +116,17 @@ _DATE_WORD = re.compile(r"(?:\w*\d\w*|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(
                         r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)")
 
 
+_NUMBERED = re.compile(r"\b(semester|sem|unit|chapter|year|class|phase|part|lab|assignment|project|paper|module|level)\s+(\d+)", re.I)
+
+
+def _other_one(old: str, new: str) -> bool:
+    """The same kind of fact about another numbered thing: "85 marks in semester 1" is no older version of "85 marks in
+    semester 2". Only when both give a further number; "he is in semester 2" does replace "he is in semester 1"."""
+    a, b = (dict((k.lower(), n) for k, n in _NUMBERED.findall(t)) for t in (old, new))
+    more = all(re.search(r"\d", _NUMBERED.sub("", t)) for t in (old, new))
+    return more and any(k in b and b[k] != n for k, n in a.items())
+
+
 def _corrects(old: str, new: str) -> bool:
     """Nearly the same words, but the new note gives another number or date, or says the opposite: a correction, not
     the same thing said again."""
@@ -201,7 +212,8 @@ def add(fact: str, kind: str = "") -> bool:
         same = [n for n in notes if n["text"].lower() == fact.lower()]
     else:
         same = [n for n in notes if _similar(n["text"], fact) >= 0.75
-                and not (subj and _subject(n["text"]) and _subject(n["text"]) != subj)]   # (his brother is not his sister)
+                and not (subj and _subject(n["text"]) and _subject(n["text"]) != subj)    # (his brother is not his sister)
+                and not _other_one(n["text"], fact)]
     for n in same:                                           # the same thing said again
         if n["text"].lower() != fact.lower() and _corrects(n["text"], fact):
             if n.get("pinned"):

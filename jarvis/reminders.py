@@ -190,7 +190,11 @@ async def fire_due(hub) -> int:
     from jarvis import autopilot
     if not ready or not autopilot.may_speak(hub):
         return 0                                           # busy: stays due, and is tried again next round
+    said = 0
     for x in ready:
+        if said and getattr(hub, "user_speaking", False):
+            break                                          # he began to talk after the first: the rest wait their turn
+        said += 1
         line = spoken_line(x["title"])
         hub.activity(line, "ask")
         hub.say("jarvis", line)
@@ -203,7 +207,7 @@ async def fire_due(hub) -> int:
                 await phone.notify(line, title="Reminder")
         except Exception:
             pass
-    return len(ready)
+    return said
 
 
 async def run(hub=None) -> None:

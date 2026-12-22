@@ -399,7 +399,10 @@ def _without_thinking(history: list) -> list:
     "fallback" blocks only mark places between thinking, so they go with it. The lists already sent are not touched."""
     out = []
     for m in history:
-        content = m.get("content") if isinstance(m, dict) else None
+        if not isinstance(m, dict):              # Gemini keeps its own kind of messages here: nothing of Claude's in them
+            out.append(m)
+            continue
+        content = m.get("content")
         if m.get("role") == "assistant" and isinstance(content, list):
             left = [b for b in content if _kind(b) not in ("thinking", "redacted_thinking", "fallback")]
             if not left:

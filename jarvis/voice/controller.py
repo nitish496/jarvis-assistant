@@ -753,7 +753,7 @@ class VoiceController:
             addressed = utt_ptt or (not utt_barge and not speaking and (fu or named))
             # The same for a reminder that wants to speak: is this him, talking to Jarvis?
             his = utt_ptt or utt_barge or (not busy and (fu or named or (
-                self._convo_end > 0 and t_start - self._convo_end <= CONVO_SECONDS)))
+                self._convo_end > 0 and t_start - self._convo_end <= CONVO_SECONDS and conversation_on())))
             self._tell_speaking(hearing=his)
             if addressed:
                 need = SILENCE_FRAMES_LONG if len(cur) >= LONG_UTT_FRAMES else SILENCE_FRAMES
