@@ -185,7 +185,7 @@ window.JarvisCore3D = function (cv) {
       }
       ctx.font = '500 11px "JetBrains Mono", ui-monospace, monospace'; ctx.textAlign = "center";
       ctx.fillStyle = it.on ? "rgba(200,203,220," + (0.45 + 0.5 * (p.z + 1) / 2) + ")" : "rgba(110,114,132,0.6)";
-      if (p.x > 70 && p.x < cw - 70) ctx.fillText(it.pl.name, p.x, p.y + rad + 13);        // a name cut by the edge says nothing
+      if (p.x > 70 && p.x < cw * roomNow - (roomNow < 0.99 ? 40 : 70)) ctx.fillText(it.pl.name, p.x, p.y + rad + 13);        // a name cut by the edge says nothing
       ctx.globalCompositeOperation = "lighter";
     };
     P.filter((it) => it.p.z < 0).sort((a, b) => a.p.z - b.p.z).forEach(drawPlanet);

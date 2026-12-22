@@ -97,7 +97,8 @@
   function showBriefing(rows, line) {
     const el = (cls, text) => { const x = document.createElement("div"); x.className = cls; x.textContent = String(text); return x; };
     const isToday = (r) => String(r.label || "").toLowerCase() === "today";
-    const cards = rows.filter((r) => r && !(line && isToday(r)));
+    const ORDER = ["news", "mail", "classes", "meetings"], rank = (r) => { const i = ORDER.indexOf(String(r.label || "").toLowerCase()); return i < 0 ? ORDER.length : i; };     // the day first, then the extras
+    const cards = rows.filter((r) => r && !(line && isToday(r))).sort((a, b) => rank(a) - rank(b));
     // the line that sums up the day goes last, as the Today card; what Today counted goes under it
     if (line) { const t = rows.find((r) => r && isToday(r)) || {}; cards.push({ ...t, label: "Today", value: line, sub: t.value !== line ? t.value : "" }); }
     $("brief-rows").replaceChildren(...cards.map((r, i) => {
@@ -110,7 +111,8 @@
         const what = el("brief-w", x.text || ""); what.title = String(x.text || ""); row.append(what); mid.append(row);
       });
       if (items.length > BRIEF_ITEMS) mid.append(el("brief-s", `and ${items.length - BRIEF_ITEMS} more`));
-      li.append(el("brief-k", r.label || ""), mid); return li;
+      const label = String(r.label || "");                     // the older rows are named in capitals
+      li.append(el("brief-k", label === label.toUpperCase() ? label.charAt(0) + label.slice(1).toLowerCase() : label), mid); return li;
     }));
     $("brief").hidden = !cards.length; $("brief-rows").scrollTop = 0; place();
   }
