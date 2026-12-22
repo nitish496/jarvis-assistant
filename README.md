@@ -169,6 +169,21 @@ Every page Jarvis opens (search results, sites it types into, links you ask for)
 - **Replying**: "reply to Ravi on WhatsApp: I'll be there" or "reply to maya on Instagram ...". Every send asks first.
 - **Away mode** ("Jarvis, I'm going out" / "I'm back"): while away, each new WhatsApp, Instagram and important mail message gets a reply drafted in your voice by the local model on this Mac, and **held**. Nothing is sent on its own. When you are back, Jarvis reads out what came in and the reply it would send; say "send the first one", "send two but say ...", or "drop three". Drafts never agree or refuse money, plans or favours for you; they say you will get back to them. Group chats are reported, not answered.
 
+### Suggestions ("Jarvis noticed")
+
+Every few minutes Jarvis looks at your calendar, tasks, reminders and open Mail, on your Mac and without a model, and
+offers a few useful things: time for a deadline in a gap that is really free, a clash, the mail and files for your next
+class, a reply you owe, a task that slipped. Each comes with its reason and one button; nothing happens until you say yes.
+He says at most two a day aloud, never in quiet hours, in focus or while you are away.
+
+- Answer with "yes", "later" (back in three hours), "no" or "stop suggesting that".
+- Ask "what do you suggest?" or "why did you suggest that?". "Stop suggestions" turns them all off.
+- Kinds you keep passing on go quiet by themselves. Settings (S) brings a stopped kind back.
+- Deadlines and clashes need full Calendar access. Replies you sent from a mail website may not show as answered in Mail.
+
+On the dashboard the core is green while he listens, blue while he speaks, amber while he works or waits for you, and your
+own colour when idle.
+
 ## Habits and daily rhythm
 
 - **Morning card**: tasks, mail, chats, a streak line after 3 days in a row, and one new-feature tip a fortnight.

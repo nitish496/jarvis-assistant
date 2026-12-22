@@ -5,6 +5,14 @@ when something you rely on changes, the second for new features, the third for f
 
 ## [Unreleased]
 
+### Added
+- **Suggestions ("Jarvis noticed"):** time for a deadline in a gap that is really free, calendar clashes, what goes with
+  your next class or meeting, replies you owe, a task that slipped. Found on your Mac without a model. Each has a reason
+  and one action that runs only on your yes; reply drafts are held, never sent. At most two a day are spoken, and kinds
+  you keep passing on go quiet. Say "what do you suggest?", "stop suggesting that" or "stop suggestions".
+- **The look:** green while Jarvis listens, blue while he speaks, amber while he works; a live wave of the voice; the
+  morning briefing as cards that slide in; due badges on tasks; plain words when this Mac needs attention.
+
 ### Security
 - Running commands, sending, paying and deleting through the keyboard, menus or clicks now ask first, and are never
   learned as "no need to ask". Questions show the full command or message and the real recipient. Jarvis cannot

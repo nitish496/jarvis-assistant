@@ -157,6 +157,11 @@
     }
     if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;   // follow, unless he scrolled up to read
   }
+  let askedAt = 0;                                       // when the question on screen appeared
+  function answerAsk(allow) {
+    if (performance.now() - askedAt < 450) return;       // a double click must not answer the next question too
+    send({ type: "permission", id: $("ask").dataset.id, allow });
+  }
   function showAsk() {
     const p = [...asks.values()][0];
     $("ask").classList.toggle("on", !!p);
@@ -164,14 +169,17 @@
     $("ask").parentElement.classList.toggle("reviewing", !!more);   // it takes the room of the chat log
     d.hidden = !more;
     if (d.textContent !== more || (p && $("ask").dataset.id !== p.id)) { d.textContent = more; d.scrollTop = 0; }
-    if (p) { $("ask-t").textContent = p.summary || p.text || "Allow this?"; $("ask").dataset.id = p.id; }
+    if (p) {
+      if ($("ask").dataset.id !== p.id) askedAt = performance.now();
+      $("ask-t").textContent = p.summary || p.text || "Allow this?"; $("ask").dataset.id = p.id;
+    }
     updateHold();
   }
   // Stay open while a question waits, a file is attached or one is being dragged in. One place decides, so that
   // every reason that goes away also lets the panel close again.
   function updateHold() { native({ hold: asks.size > 0 || attached.length > 0 || uploading > 0 || dragDepth > 0 }); }
-  $("yes").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: true });
-  $("no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
+  $("yes").onclick = () => answerAsk(true);
+  $("no").onclick = () => answerAsk(false);
 
   // ---------------------------------------------------------------- the best suggestion, on one line
   // Only shown: it never opens the notch, holds it open or takes the keyboard. The dashboard has the why and the rest.

@@ -181,6 +181,11 @@
   }
 
   // ---------------------------------------------------------------- permission
+  let askedAt = 0;                                       // when the question on screen appeared
+  function answerAsk(allow) {
+    if (performance.now() - askedAt < 450) return;       // a double click must not answer the next question too
+    send({ type: "permission", id: $("ask").dataset.id, allow });
+  }
   function showAsk() {
     const first = asks.values().next().value;
     $("ask").hidden = !first;
@@ -190,11 +195,12 @@
       const d = $("ask-d"), more = first.detail || "";           // the whole command or message being approved
       d.hidden = !more;
       if (d.textContent !== more || $("ask").dataset.id !== first.id) { d.textContent = more; d.scrollTop = 0; }
+      if ($("ask").dataset.id !== first.id) askedAt = performance.now();
       $("ask").dataset.id = first.id;
     }
   }
-  $("ask-yes").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: true });
-  $("ask-no").onclick = () => send({ type: "permission", id: $("ask").dataset.id, allow: false });
+  $("ask-yes").onclick = () => answerAsk(true);
+  $("ask-no").onclick = () => answerAsk(false);
 
   // ---------------------------------------------------------------- capabilities, system, tasks
   const ASKS = new Set(["Files", "Mail", "Personal"]);
