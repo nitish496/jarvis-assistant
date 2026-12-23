@@ -94,7 +94,18 @@ def report_to_queue(job_id: str) -> None:
         return
     goal = job["goal"]
     report = next((x["text"] for x in reversed(job["log"]) if x["text"].startswith("Report: ")), "")
-    prepared.add("report", f"Report: {goal[:70]}", report[len("Report: "):] or "(no report)", goal=goal)
+    body = report[len("Report: "):]
+    if job.get("card"):                          # the whole result, without the job's remarks along the way
+        from jarvis import jobtalk
+        body = jobtalk.card_text(job)[len(goal):].strip()
+    prepared.add("report", f"Report: {goal[:70]}", body or "(no report)", goal=goal)
+
+
+def moved(old_job: str, new_job: str) -> None:
+    """A run that was cut off is started again: the report of the new job is the one for the queue."""
+    for x in _load():
+        if x.get("last_job") == old_job:
+            _mark(x["id"], last_job=new_job)
 
 
 def morning_summary(now=None) -> str:

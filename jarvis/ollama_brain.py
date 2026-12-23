@@ -99,6 +99,18 @@ def _words(text: str) -> set[str]:
     return found | {_ALSO[w] for w in found if w in _ALSO}
 
 
+def asked(history: list[dict]) -> str:
+    """The request in hand. What the user added to a background job meanwhile comes with it, not instead of it."""
+    from .agents import ADDED
+    more: list[str] = []
+    for m in reversed(history):
+        if m.get("role") == "user" and isinstance(m.get("content"), str):
+            if not m["content"].startswith(ADDED):
+                return "\n".join([m["content"], *reversed(more)])
+            more.append(m["content"].split('"')[1] if '"' in m["content"] else "")
+    return ""
+
+
 def pick_tools(text: str, tools: list[dict]) -> list[dict]:
     """A small model drowns in sixty tools: it picks wrong ones and makes things up. Give it the
     few whose name or description shares words with the request, plus a handful of basics."""
@@ -107,7 +119,7 @@ def pick_tools(text: str, tools: list[dict]) -> list[dict]:
     for t in tools:
         name = set(t["name"].split("_"))
         desc = _words(t.get("description", ""))
-        score = 3 * len(want & name) + len(want & desc) + (2 if t["name"] in ALWAYS else 0)
+        score = 3 * len(want & name) + len(want & desc) + (2 if t["name"] in ALWAYS else 0) + (99 if t["name"] == "job_plan" else 0)
         scored.append((score, t["name"] in ALWAYS, t))
     scored.sort(key=lambda x: (-x[0], not x[1], x[2]["name"]))
     return [t for score, basic, t in scored[:MAX_LOCAL_TOOLS] if score > 0]
@@ -149,10 +161,11 @@ class Honest:
     _nudge = ""
 
     def _tool_ran(self) -> bool:
+        from .agents import ADDED
         for m in reversed(self.history):
             if m.get("role") == "tool":
                 return True
-            if m.get("role") == "user":
+            if m.get("role") == "user" and not str(m.get("content")).startswith(ADDED):
                 return False
         return False
 
@@ -304,10 +317,7 @@ class OllamaBrain(Honest, Brain):
                 for t in pick_tools(self._last_user(), self._params())]
 
     def _last_user(self) -> str:
-        for m in reversed(self.history):
-            if m.get("role") == "user" and isinstance(m.get("content"), str):
-                return m["content"]
-        return ""
+        return asked(self.history)
 
     examples = True      # show the worked examples (off only to measure what they add)
     _notes = ""          # private plan for the request in hand
@@ -393,6 +403,9 @@ class OllamaBrain(Honest, Brain):
                 self._turn_steps.append((fn.get("name", ""), args, bool(ok)))     # for learned routines
                 self.history.append({"role": "tool", "tool_name": fn.get("name", ""),
                                      "content": (out or "Done.") if ok else f"Error: {out or 'failed'}"})
+            more = self._added()
+            if more:
+                self.history.append({"role": "user", "content": more})
             self._safe_len = len(self.history)
         self._too_many_steps()
 

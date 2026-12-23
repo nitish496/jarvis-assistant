@@ -497,7 +497,7 @@ def _list_prepared() -> list:
 
 def _list_jobs() -> list:
     from jarvis import jobs
-    return jobs.list_jobs()[-30:]
+    return [jobs.public(j) for j in jobs.list_jobs()[-30:]]
 
 
 def _handle(d: dict) -> None:
@@ -510,6 +510,17 @@ def _handle(d: dict) -> None:
                 agents.start(goal)
             except RuntimeError as e:
                 hub.activity(str(e), "warn")
+                hub.emit("job_note", text=str(e))
+        return
+    if t == "job_again":
+        from jarvis import agents
+        try:
+            agents.restart(str(d.get("job", "")))
+        except RuntimeError as e:
+            hub.emit("job_note", text=str(e))
+        return
+    if t == "job_save":
+        keep(asyncio.ensure_future(_save_job(str(d.get("job", "")), str(d.get("to", "note")))))
         return
     if t == "job_answer":
         from jarvis import jobs
@@ -567,6 +578,12 @@ def _handle(d: dict) -> None:
         _tasks_mod().set_done(d.get("id"), bool(d.get("done", True)))
     elif t == "task_delete":
         _tasks_mod().delete_task(d.get("id"))
+
+
+async def _save_job(job_id: str, to: str) -> None:
+    from jarvis import jobtalk
+    _, line = await jobtalk.save(job_id, to)
+    hub.emit("job_note", text=line)
 
 
 async def _approve_draft(item_id: str) -> None:

@@ -96,6 +96,9 @@ class OpenAIBrain(Brain):
                 self._turn_steps.append((fn.get("name", ""), args, bool(ok)))     # for learned routines
                 self.history.append({"role": "tool", "tool_call_id": c["id"],
                                      "content": (out or "Done.") if ok else f"Error: {out or 'failed'}"})
+            more = self._added()
+            if more:
+                self.history.append({"role": "user", "content": more})
             self._safe_len = len(self.history)
         self._too_many_steps()
 

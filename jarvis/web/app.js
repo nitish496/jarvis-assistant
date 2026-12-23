@@ -76,6 +76,7 @@
         showAsk(); break;
       case "tasks": setTasks(ev.tasks || []); break;
       case "jobs": if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []); break;
+      case "job_note": toast(ev.text || ""); break;
       case "status": showStatus(ev.status); break;
       case "prepared": if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.items || []); break;
       case "briefing": showBriefing(ev.rows || [], ev.line || ""); break;
@@ -140,13 +141,16 @@
   // ---------------------------------------------------------------- chat
   const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   function copyText(text, btn) {
-    const done = () => { btn.textContent = "COPIED"; setTimeout(() => { btn.textContent = "COPY"; }, 1200); };
+    copy(text, () => { btn.textContent = "COPIED"; setTimeout(() => { btn.textContent = "COPY"; }, 1200); });
+  }
+  function copy(text, done) {
     const old = () => {                           // for windows where the clipboard API is not allowed
       const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
       document.body.appendChild(t); t.select(); try { document.execCommand("copy"); done(); } catch (_) {} t.remove();
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, old); else old();
   }
+  window.JarvisCopy = copy;
   let replaying = false;
   function endLive() { if (liveMsg) { liveMsg.classList.remove("live"); liveMsg = null; } }   // a reply cut off gets no final line
   function addMessage(role, text, source, final) {

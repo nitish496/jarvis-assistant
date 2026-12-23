@@ -303,6 +303,8 @@ class JarvisApp:
             memory.prune()                              # let go of notes nobody has needed for a year
         except Exception as e:  # noqa: BLE001
             log.error("memory prune: %r", e)
+        from jarvis import agents
+        agents.say_later(20)                            # how a job ended, if a restart came before it could be said
         from jarvis import tabs
         self._tabs = asyncio.create_task(tabs.sweep_forever())   # close the tabs Jarvis opened
         from jarvis import reminders

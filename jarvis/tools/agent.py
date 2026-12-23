@@ -85,7 +85,37 @@ async def set_timer(minutes: float, message: str = "") -> str:
     return f"Timer set for {shown:g} minutes."
 
 
+async def job_plan(steps: list | None = None, done: int | None = None) -> str:
+    from jarvis import jobs
+    jid = jobs.current_job()
+    if steps and not jobs.plan_of(jobs.get_job(jid) or {}):
+        try:
+            jobs.set_plan(jid, steps if isinstance(steps, list) else [])
+        except ValueError as e:
+            raise ToolError(str(e))
+    if done is not None:
+        jobs.mark_plan(jid, done)
+    plan = jobs.plan_of(jobs.get_job(jid) or {})
+    if not plan:
+        raise ToolError("There is no plan yet: send the steps first.")
+    now = next(((n, s) for n, s in enumerate(plan, 1) if s["state"] == "now"), None)
+    return f"The plan has {len(plan)} steps. Now step {now[0]}: {now[1]['text']}" if now else \
+        "All steps are finished. Now write the report."
+
+
+async def background_jobs() -> str:
+    from jarvis import jobtalk
+    return jobtalk.overview()
+
+
 A = {"type": "array", "items": {"type": "string"}}
+register(Tool("job_plan", "The plan of this background job, which the user watches. First call: steps, 2 to 6 short plain "
+              "steps. Later: done, how many steps are finished so far. The steps cannot be changed afterwards.",
+              schema({"steps": A, "done": {"type": "integer"}}), "System", 1, job_plan,
+              lambda i: "Planned the job" if i.get("steps") else "Ticked off a step", job_only=True))
+register(Tool("background_jobs", "What his background jobs are doing now and what they found today. Use when he asks "
+              "about a job he gave you to do in the background.", schema(), "System", 1, background_jobs,
+              lambda i: "Checked the background jobs"))
 register(Tool("make_plan", "Before a big job (more than about three steps): write the plan. The user sees it on "
               "the dashboard. Then carry it out.", schema({"goal": {"type": "string"}, "steps": A}, ["goal", "steps"]),
               "System", 1, make_plan, lambda i: f"Planned: {i.get('goal', '')[:70]}"))
