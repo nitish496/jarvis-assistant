@@ -511,6 +511,7 @@ class Brain:
         self.quiet = False                  # True = a sub-agent: works silently, nothing spoken or shown
         self.role_note = ""                 # extra instructions added to the system prompt
         self.skip_tools: tuple = ()         # tool names this brain may not use
+        self.added: Optional[Callable[[], str]] = None   # a background job: what the user added since the last step
 
     # ---------------------------------------------------------------- dashboard and prompt hooks
     def _state(self, state: str, detail: str = "") -> None:
@@ -534,6 +535,11 @@ class Brain:
     _sys_base: "str | None" = None
 
     _chat_only = False                  # True for a feeling or a bit of chat: answered without any tool
+
+    def _added(self) -> str:
+        """What the user added to this background job meanwhile, for the model as a message of its own (never inside a tool
+        result, where a page's text is). "" almost always."""
+        return self.added() if self.added else ""
 
     def _params(self) -> list[dict]:
         if self._chat_only or self._talk_only:
@@ -753,8 +759,8 @@ class Brain:
         stopping = n.split(" ", 1)[0] in ("stop", "ఆపు") or (n in _STOP and said is None)
         if said is not None and not stopping and _job_just_asked():
             from jarvis import jobs
-            asked = [(a.get("asked_at", 0), j["id"], a["id"], a["state"]) for j in jobs.list_jobs()
-                     for a in j.get("approvals", [])]
+            asked = [(a.get("told_at") or a.get("asked_at", 0), j["id"], a["id"], a["state"]) for j in jobs.list_jobs()
+                     for a in j.get("approvals", []) if not a.get("held")]    # (held: he has not been told of it yet)
             pending = [x for x in asked if x[3] == "pending"
                        and (jobs.get_job(x[1]) or {}).get("status") == jobs.WAITING]
             chosen = max(pending) if pending else None  # the question asked last: the one he just heard
@@ -780,6 +786,12 @@ class Brain:
         if about is not None:
             await self._reply_short(about)
             return True
+        if not getattr(self, "quiet", False):
+            from jarvis import jobtalk                 # "how is the job going?", "what did you find?", "also check X"
+            about = await jobtalk.reply_to(text)
+            if about is not None:
+                await self._reply_short(about)
+                return True
         mjob = re.match(r"^(?:please )?(?:start|begin|launch|run|create) (?:a |an |one )?(?:background )?(?:job|agent|task)"
                         r"(?: to| for| that| which| called)?[:,]? (.+?)\.?$", text.strip(), re.I)
         if mjob and re.match(r"^(?:please )?create (?:a |an |one )?task\b", text.strip(), re.I):
@@ -788,7 +800,8 @@ class Brain:
             from jarvis import agents
             try:
                 job = agents.start(mjob.group(1).strip())
-                await self._reply_short(f"Started a background job, sir: {job['goal'][:90]}. I will tell you when it is done.")
+                from jarvis import jobtalk
+                await self._reply_short(jobtalk.said(f"Started a background job, sir: {job['goal'][:90]}. I will tell you when it is done."))
             except RuntimeError as e:
                 await self._reply_short(str(e))
             return True
@@ -1167,6 +1180,9 @@ class Brain:
                 if not ok:
                     r["is_error"] = True
                 results.append(r)
+            more = self._added()
+            if more:
+                results.append({"type": "text", "text": more})
             self.history.append({"role": "user", "content": results})
             self._safe_len = len(self.history)
         self._too_many_steps()

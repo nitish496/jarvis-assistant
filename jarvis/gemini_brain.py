@@ -103,6 +103,9 @@ class GeminiBrain(Brain):
                 self._turn_steps.append((fc.name, args, bool(ok)))     # for learned routines, as Claude does
                 payload = {"result": out or "Done."} if ok else {"error": out or "Failed."}
                 results.append(types.Part.from_function_response(name=fc.name, response=payload))
+            more = self._added()
+            if more:
+                results.append(types.Part(text=more))
             self.history.append(types.Content(role="user", parts=results))
             self._safe_len = len(self.history)
         self._too_many_steps()

@@ -52,6 +52,8 @@ class Tool:
     resolve: Optional[Callable[[dict], Awaitable[dict]]] = None
     # Run only by Jarvis's own code (a suggestion he said yes to): never offered to a model.
     internal: bool = False
+    # Offered only to the agent of a background job (its plan), and refused everywhere else.
+    job_only: bool = False
 
     def must_ask(self, inp: dict) -> bool:
         if self.level < 3 and self.ask is None:
@@ -163,7 +165,12 @@ def schema(props: dict | None = None, required: list[str] | None = None) -> dict
 def tool_params() -> list[dict]:
     """Anthropic tool definitions for groups that are on. Deterministic order (cache-friendly)."""
     return [t.definition() for t in sorted(REGISTRY.values(), key=lambda t: t.name)
-            if hub.capabilities.get(t.group, True) and not t.internal]
+            if hub.capabilities.get(t.group, True) and not t.internal and (not t.job_only or _in_job())]
+
+
+def _in_job() -> bool:
+    from jarvis import jobs
+    return bool(jobs.current_job())
 
 
 # Actions that always ask him first, whatever their normal level: anything that sends to another person,
@@ -253,7 +260,8 @@ async def needs_ok(name: str, inp: dict) -> bool:
     return asks and not learned_yes(t)
 
 
-# Set only while a suggestion he said yes to is carried out: nothing else may run an internal tool.
+# Set only while a suggestion he said yes to is carried out: nothing else may run an internal tool, and a job never may
+# (one begun from that yes would inherit the mark).
 _HIS_YES = contextvars.ContextVar("jarvis_his_yes", default=False)
 
 
@@ -298,7 +306,7 @@ async def _resolved(t: Tool, inp: dict) -> dict:
 async def _gated(name: str, inp: dict | None) -> tuple[bool, str]:
     inp = inp if isinstance(inp, dict) else {}
     t = REGISTRY.get(name)
-    if t is None or (t.internal and not _HIS_YES.get()):
+    if t is None or (t.internal and (_in_job() or not _HIS_YES.get())) or (t.job_only and not _in_job()):
         actionlog.log(name, inp, 0, "unknown", "no such tool")
         return False, f"Unknown tool: {name}"
     summary = t.describe(inp)
@@ -341,7 +349,8 @@ async def _gated(name: str, inp: dict | None) -> tuple[bool, str]:
             if not await _question(agents.await_approval, job, name, call, summary, detail=t.detail(call, summary)):
                 return False, "The user did not allow that step, so it was skipped. Carry on without it."
             job_ok = True                                  # allowed by the user for this job: no second question
-        jobs.log(job, f"Doing: {summary}")
+        if not t.job_only:                                 # (its plan shows itself)
+            jobs.log(job, f"Doing: {summary}")
     asks = not job and (await asyncio.to_thread(t.must_ask, call) or name in ALWAYS_ASK)   # (a job was asked above)
     level = t.level if (asks or t.level < 3) else 2
     if asks and learned_yes(t):
@@ -380,6 +389,8 @@ async def _gated(name: str, inp: dict | None) -> tuple[bool, str]:
         return False, f"Error: {msg}"
     actionlog.log(name, inp, level, "ok", result)
     _record(name, inp)
+    if t.job_only:
+        return True, result[:MAX_RESULT]
     if job:
         jobs.log(job, f"Done: {summary}. {result[:140]}")
     hub.activity(summary, "tool", level)

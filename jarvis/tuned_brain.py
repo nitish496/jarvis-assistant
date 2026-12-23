@@ -21,7 +21,7 @@ import urllib.request
 from . import config, memory
 from .brain import SentenceChunker
 from .core import hub
-from .ollama_brain import LOCAL_PROMPT, CallGate, Honest, OllamaBrain, pick_tools, written_call
+from .ollama_brain import asked, LOCAL_PROMPT, CallGate, Honest, OllamaBrain, pick_tools, written_call
 from .openai_brain import OpenAIBrain
 
 _proc: subprocess.Popen | None = None
@@ -89,10 +89,7 @@ class TunedBrain(Honest, OpenAIBrain):
         return out + ("\n" + self.role_note if self.role_note else "") + ("\n" + self._nudge if self._nudge else "")
 
     def _last_user(self) -> str:
-        for m in reversed(self.history):
-            if m.get("role") == "user" and isinstance(m.get("content"), str):
-                return m["content"]
-        return ""
+        return asked(self.history)
 
     def _tools(self) -> list[dict]:
         return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),

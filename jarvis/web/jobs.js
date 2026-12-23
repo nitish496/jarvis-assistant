@@ -1,5 +1,6 @@
 // Jobs and "Needs your yes".
-// - The Jobs tab lists background jobs: what each is doing, its log, and Stop.
+// - The Jobs tab lists background jobs: the plan with what is done, current and next, what it waits for, Stop, and
+//   afterwards the result: the answer first, then details and sources, to copy or to save.
 // - "Needs your yes" holds what waits for you: drafted replies and job steps that ask first.
 // Sending or discarding a draft waits six seconds with an Undo button, so a misclick never sends mail.
 (function () {
@@ -39,11 +40,13 @@
         t.innerHTML = r.html.trim();
         el = t.content.firstElementChild; el.dataset.key = r.key; el.html = r.html;
         if (old) {
+          const parts = (x) => [...x.querySelectorAll("a, button, summary")], held = parts(old).indexOf(document.activeElement);
           if (el.tagName === "DETAILS") el.open = old.open;
           const tops = SCROLLS.map((s) => old.querySelector(s)?.scrollTop || 0);
           if (at === old) at = el;
           old.replaceWith(el);
           SCROLLS.forEach((s, i) => { const x = el.querySelector(s); if (x) x.scrollTop = tops[i]; });
+          if (held >= 0) (parts(el)[held] || el).focus({ preventScroll: true });      // the keyboard stays where it was
         }
       }
       if (el === at) at = at.nextElementSibling; else parent.insertBefore(el, at);
@@ -104,31 +107,130 @@
   });
 
   // ---- the Jobs tab
+  const isLive = (j) => j.status === "running" || j.status === "waiting";
+  const clock = (iso) => String(iso || "").slice(11, 16);
+  function span(s) {
+    const m = Math.floor(Math.max(0, s) / 60);
+    return m < 1 ? "under a minute" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  }
+  function metaLine(j, plan) {
+    if (isLive(j)) {
+      const at = plan.findIndex((p) => p.state === "now") + 1;
+      const step = at ? `Step ${at} of ${plan.length}` : plan.length ? "Writing the report" : "";
+      return [step, `${step ? "running" : "Running"} ${span(Date.now() / 1000 - (j.started_at || Date.now() / 1000))}`].filter(Boolean).join(" · ");
+    }
+    const day = String(j.ended || "").slice(0, 10), now = new Date();
+    const today = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    const when = day === today ? clock(j.ended) : day ? new Date(day + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+    // (after a restart the end is when Jarvis came back, so the time it took would be wrong)
+    const took = j.status !== "interrupted" && j.ended_ts && j.started_at ? `took ${span(j.ended_ts - j.started_at)}` : "";
+    return [when && `${j.status === "done" ? "Finished" : "Ended"} ${when}`, took].filter(Boolean).join(" · ");
+  }
+  const STEP = { done: "Done", now: "Current step", next: "Next" };
+  function planHtml(j, plan) {
+    return `<ol class="job-plan">${plan.map((p) => `<li class="${esc(p.state)}"${p.state === "now" ? ' aria-current="step"' : ""}><i aria-hidden="true"></i><span><span class="sr">${
+      esc(p.state === "next" && !isLive(j) ? "Not done" : STEP[p.state] || "")}: </span>${esc(p.text)}${p.his ? '<em>added by you</em>' : ""}</span></li>`).join("")}</ol>`;
+  }
+  // The result is text a model wrote after reading web pages: all of it is escaped, and only an http(s) source is a link
+  // (the server has checked the address too). The site a link really goes to is always shown.
+  function sourceHtml(s) {
+    const ok = /^https?:\/\/[^\s"'<>]+$/i.test(s.url || "");
+    return ok ? `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.host)}</a> <span>${esc(s.host)}</span></li>` : `<li>${esc(s.title)}</li>`;
+  }
+  const ITEM = /^(?:- |(\d{1,2}[.)]) )/;
+  function detailsHtml(text) {
+    let html = "", open = false;
+    String(text || "").split("\n").forEach((line) => {
+      const m = ITEM.exec(line);
+      if (m && !open) html += "<ul>"; else if (!m && open) html += "</ul>";
+      open = !!m;
+      if (m) html += `<li${m[1] ? ` data-n="${esc(m[1])}"` : ""}>${esc(line.slice(m[0].length))}</li>`; else if (line.trim()) html += `<p>${esc(line)}</p>`;
+    });
+    return html + (open ? "</ul>" : "");
+  }
+  function resultRows(j, newest) {
+    const c = j.card, rows = [];
+    if (!c || isLive(j)) return rows;
+    if (c.answer) rows.push({ key: "ans", html: `<div class="job-ans">${c.partial ? "<b>What it had so far</b>" : ""}<p>${esc(c.answer)}</p></div>` });
+    const src = c.sources || [];
+    if (c.details || src.length) rows.push({ key: "more", html: `<details class="job-more"${newest ? " open" : ""}><summary>Details${src.length ? ` and ${src.length} source${src.length > 1 ? "s" : ""}` : ""}</summary>
+      <div class="job-det">${detailsHtml(c.details)}${src.length ? `<h4>Sources</h4><ol class="job-src">${src.map(sourceHtml).join("")}</ol>` : ""}</div></details>` });
+    return rows;
+  }
+  function buttons(j) {
+    const b = [], id = esc(j.id), saved = j.saved || {};
+    if (j.can_restart) b.push(`<button class="btn go" data-again="${id}">Start again</button>`);
+    if (j.card && !isLive(j)) b.push(`<button class="btn" data-copy="${id}">Copy</button>`,
+      ...["note", "file"].map((k) => `<button class="btn" data-save="${k}" data-id="${id}"${saved[k] ? " disabled" : ""}>${saved[k] ? "Saved" : "Save"} as ${k}</button>`));
+    return b.length ? { key: "b", html: `<div class="job-b">${b.join("")}</div>` } : null;
+  }
+  function jobRows(j, newest) {
+    const live = isLive(j), plan = j.plan || [], wait = (j.approvals || []).find((a) => a.state === "pending");
+    const later = plan.length ? [] : (j.notes || []).map((n) => `${n.given ? "You added" : live ? "Added for its next step" : "Not taken up"}: ${n.text}`);
+    const log = (j.log || []).filter((l) => !(j.card && /^Report( so far)?: /.test(l.text || "")));
+    return [
+      { key: "h", html: `<div class="job-h"><b>${esc(j.goal)}</b><span class="job-st">${esc(STATUS[j.status] || j.status)}</span></div>` },
+      { key: "meta", html: `<div class="job-meta">${esc(metaLine(j, plan))}</div>` },
+      live && { key: "stop", html: `<button class="btn job-stop" data-stop="${esc(j.id)}" aria-label="Stop this job: ${esc(j.goal)}">Stop</button>` },
+      j.outcome && { key: "out", html: `<p class="job-out">${esc(j.outcome)}</p>` },
+      plan.length && (j.status !== "done" || plan.some((p) => p.state !== "done")) && { key: "plan", html: planHtml(j, plan) },
+      later.length && { key: "notes", html: `<div class="job-notes">${later.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` },
+      live && { key: "now", html: wait && j.status === "waiting" ? `<div class="job-now wait" title="${esc(wait.reason || "")}">Waiting for your yes above: ${esc(wait.reason || "one step")}</div>`
+        : `<div class="job-now" title="${esc(j.doing || "")}">${esc(j.doing || "Getting started")}</div>` },
+      live && j.live && !plan.length && { key: "live", html: `<div class="job-live">${esc(j.live)}</div>` },
+      ...resultRows(j, newest),
+      buttons(j),
+      { key: "log", html: `<details class="job-log"><summary>What it did (${log.length})</summary>
+          <ul>${log.slice(-40).map((l) => `<li><span class="jt">${esc(clock(l.at))}</span> ${esc(l.text)}</li>`).join("")}</ul>
+        </details>` },
+    ].filter(Boolean);
+  }
+
+  const seen = new Map();                                   // job id -> status, to tell a screen reader when one ends
+  let shape = "", movedAt = -1e9;
   function render(jobs) {
     if (!jobs) return;
     lastJobs = jobs; drawNeeds();
-    const live = jobs.filter((j) => j.status === "running" || j.status === "waiting");
+    const live = jobs.filter(isLive);
     if (count) count.textContent = live.length ? String(live.length) : "";
+    const say = document.getElementById("jobsay");
+    jobs.forEach((j) => {
+      if (say && seen.has(j.id) && seen.get(j.id) !== j.status) say.textContent = `Job ${STATUS[j.status] || j.status}: ${j.goal}`;
+      seen.set(j.id, j.status);
+    });
     if (!jobs.length) { list.innerHTML = '<li class="empty">No jobs yet. Start one below, or say "start a job to ..."</li>'; return; }
-    patch(list, jobs.slice().reverse().map((j) => {
-      const live2 = j.status === "running" || j.status === "waiting";
-      const pend = (j.approvals || []).filter((a) => a.state === "pending").length;
-      const parts = [
-        { key: "h", html: `<div class="job-h"><b>${esc(j.goal)}</b><span class="job-st">${esc(STATUS[j.status] || j.status)}</span></div>` },
-        { key: "meta", html: `<div class="job-meta">${j.steps || 0} of ${j.max_steps} steps${live2 ? " · working" : ""}${pend ? ` · ${pend} waiting in "Needs your yes"` : ""}</div>` },
-        j.live && live2 && { key: "live", html: `<div class="job-live"><b>thinking</b> ${esc(j.live)}</div>` },
-        { key: "log", html: `<details class="job-log"${live2 ? " open" : ""}><summary>what it did (${(j.log || []).length})</summary>
-          <ul>${(j.log || []).slice(-12).map((l) => `<li><span class="jt">${esc((l.at || "").slice(11, 16))}</span> ${esc(l.text)}</li>`).join("")}</ul>
-        </details>` },
-        live2 && { key: "stop", html: `<button class="btn job-stop" data-stop="${esc(j.id)}">Stop this job</button>` },
-      ];
-      return { key: String(j.id), cls: `job job-${j.status}`, rows: parts.filter(Boolean) };
-    }));
+    const newest = jobs.filter((j) => !isLive(j)).reduce((a, j) => (!a || (j.ended_ts || 0) >= (a.ended_ts || 0) ? j : a), null);
+    const items = jobs.slice().reverse().map((j) => ({ key: String(j.id), cls: `job job-${j.status}${j === newest || isLive(j) ? "" : " old"}`, rows: jobRows(j, j === newest) }));
+    const now = items.map((i) => i.key + i.cls + i.rows.map((r) => r.key)).join();
+    if (now !== shape) { shape = now; movedAt = performance.now(); }
+    const at = list.contains(document.activeElement) ? document.activeElement.closest("li[data-key]") : null;
+    patch(list, items);
+    if (at && at.isConnected && !list.contains(document.activeElement)) {       // its button went away: the keyboard stays in the card
+      const next = at.querySelector("button:not([disabled]), summary");
+      if (next) next.focus({ preventScroll: true });
+    }
+  }
+  setInterval(() => { if (lastJobs.some(isLive) && list.offsetParent) render(lastJobs); }, 15000);      // the running time
+
+  function resultText(j) {                                  // the same text as a saved note
+    const c = j.card, out = [j.goal];
+    if (j.status !== "done") out.push(j.outcome || "", ...(j.plan || []).map((p) => `${p.state === "done" ? "Done" : "Not done"}: ${p.text}`), "", "What it had written so far:");
+    out.push("", c.answer, "", c.details || "");
+    if ((c.sources || []).length) out.push("", "Sources:", ...c.sources.map((s) => `- ${s.title}${s.url ? `: ${s.url}` : ""}`));
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   list.addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
-    if (b && b.dataset.stop) send({ type: "job_stop", job: b.dataset.stop });
+    if (!b || b.disabled) return;
+    if (ev.detail && performance.now() - movedAt < 400) return;   // the list has just moved: this click was meant for what was here
+    if (b.dataset.stop) send({ type: "job_stop", job: b.dataset.stop });
+    else if (b.dataset.again) { if (send({ type: "job_again", job: b.dataset.again })) b.disabled = true; setTimeout(() => { b.disabled = false; }, 4000); }
+    else if (b.dataset.save) { if (send({ type: "job_save", job: b.dataset.id, to: b.dataset.save })) b.disabled = true; setTimeout(() => { b.disabled = b.textContent.startsWith("Saved"); }, 4000); }
+    else if (b.dataset.copy) {
+      const j = lastJobs.find((x) => String(x.id) === b.dataset.copy);
+      if (j && j.card) window.JarvisCopy(resultText(j), () => toast("Copied"));
+    }
   });
   if (form) form.addEventListener("submit", (ev) => {
     ev.preventDefault();
