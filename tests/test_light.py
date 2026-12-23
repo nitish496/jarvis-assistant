@@ -150,6 +150,25 @@ def test_other_words_are_not_taken_for_the_name(said):
     assert stt_cpu.words(said) == said
 
 
+@pytest.mark.parametrize("first,second,seconds,want,times", [
+    ("Jarvis", "Jarvis, stop.", 1.2, "Jarvis, stop.", 2), ("Jarvis", "Jarvis", 1.2, "Jarvis", 2), ("Jarvis", "Joe is", 1.2, "Jarvis", 2),
+    ("Jarvis Jarvis Jarvis", "Jarvis, stop.", 1.2, "Jarvis, stop.", 2), ("Jarvis", "Jarvis, stop.", 0.6, "Jarvis", 1),
+    ("Java Java Java", "", 0.6, "Jarvis", 1), ("Jarvis, no.", "", 1.2, "Jarvis, no.", 1), ("", "", 1.2, "", 1)])
+def test_a_word_lost_after_the_name_is_listened_for_again(monkeypatch, first, second, seconds, want, times):
+    heard = []
+
+    class Model:
+        def create_stream(self):
+            return type("St", (), {"set_option": lambda *a: None, "accept_waveform": lambda *a: None})()
+        def decode_stream(self, s):
+            s.result = type("R", (), {"text": [first, second][len(heard)], "lang": ""})()
+            heard.append(1)
+    e = stt_cpu.CpuSTT()
+    monkeypatch.setattr(e, "_model", lambda name: Model())
+    clip = np.concatenate([np.zeros(4000), np.full(int(16000 * seconds), 5000), np.zeros(8000)]).astype(np.int16)
+    assert e._hear(clip, stt_cpu.ENGLISH)[0] == want and len(heard) == times
+
+
 def test_unclear_speech_without_the_name_is_doubted(ears):
     loud = (np.random.default_rng(1).normal(0, 3000, 16000)).astype(np.int16)
     ears.said[stt_cpu.ENGLISH] = ("What is on my calendar?", "en")

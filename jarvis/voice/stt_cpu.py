@@ -90,6 +90,18 @@ _NAME = re.compile(r"\b(?:h[eiy]{1,2}[jg]|j)h?[aeiou]+r+[aeiou]*m?[aeiou]*[vw][a
 _STOP = re.compile(r"\W*(?:java|javi|jovi)\W+(stop\W*)", re.I)
 
 
+def only_name(text: str) -> bool:
+    """Nothing but the name, also when the model got stuck on it ("Jarvis Jarvis Jarvis ...", "Java Java Java")."""
+    w = re.findall(r"\w+", text.lower())
+    return bool(w) and (set(w) == {"jarvis"} or len(w) > 2 and set(w) <= {"jarvis", "java"})
+
+
+def longer_than_a_name(a: np.ndarray) -> bool:
+    """Is there more sound than the name alone takes? Measured: 0.4 to 0.7 s alone, 1.1 s and more with one short word."""
+    loud = np.flatnonzero(np.abs(a) > 0.05 * np.abs(a).max())
+    return len(loud) > 0 and loud[-1] - loud[0] > 0.9 * 16000
+
+
 def spelled(text: str) -> str:
     """The text with the name spelt as the rest of Jarvis knows it."""
     if m := _STOP.fullmatch(text):
@@ -117,7 +129,7 @@ class CpuSTT(stt.STT):
             self._models[name] = m
         return m
 
-    def _hear(self, audio_i16: np.ndarray, name: str) -> tuple[str, str]:
+    def _hear(self, audio_i16: np.ndarray, name: str, again: bool = False) -> tuple[str, str]:
         """(words, language) of a clip of any length."""
         a = audio_i16.astype(np.float32) / 32768.0
         model, step, out, lang = self._model(name), int(MAX_S * 16000), [], "en"
@@ -131,7 +143,15 @@ class CpuSTT(stt.STT):
             if i == 0 and name != ENGLISH:
                 lang = s.result.lang or "en"
         self._last_use = time.time()
-        return " ".join(x for x in out if x), lang
+        text = " ".join(x for x in out if x)
+        if name == ENGLISH and only_name(text):
+            # "Jarvis, stop" often comes out as "Jarvis". Heard again with half a second of silence in front, the word is there.
+            if not again and longer_than_a_name(a):
+                more, _ = self._hear(np.concatenate([np.zeros(8000, np.int16), audio_i16]), name, again=True)
+                if more.lower().startswith("jarvis") and not only_name(more):
+                    return more, lang
+            return "Jarvis", lang
+        return text, lang
 
     def warm_up(self) -> None:
         t = time.time()

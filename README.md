@@ -146,7 +146,7 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 
 ### Settings (S), languages, offline
 - **Settings (S):** accent colour, voice (Charon, Puck, Kore, Fenrir, Aoede, or Local), API keys (Gemini, OpenRouter, NVIDIA NIM, Groq, Cerebras, Claude), which server answers first, the Ollama address, and email accounts read with an app password (read only). Keys are saved in `.env` (mode 600) and only the last four characters are ever shown. Say "change your voice to Puck" or "make yourself violet" too.
-- **Languages:** Whisper hears 99 languages; French, Spanish, Japanese and the like are read locally once detected. Telugu and other non-Latin speech is sent to Gemini as audio (not kept). Switch that off in Settings and nothing leaves the Mac. On an Intel Mac a much smaller model does this: it hears Hindi after "Jarvis" well with Gemini's help, but often misses the name before French or Spanish. Hold-to-talk needs no name.
+- **Languages:** Whisper hears 99 languages; French, Spanish, Japanese and the like are read locally once detected. Telugu and other non-Latin speech is sent to Gemini as audio (not kept). Switch that off in Settings and nothing leaves the Mac. On an Intel Mac a much smaller model does this: it needs Gemini to read Hindi properly, and it often misses the name before French or Spanish. Hold-to-talk needs no name.
 - **Offline:** if the internet drops, Jarvis moves to the local model by himself, says so, and the notch shows NO NET. He returns to the cloud model when it is back (needs Ollama with a model).
 
 ### Safety and the diagnostics panel (from the JARVIS repo, made ours)
