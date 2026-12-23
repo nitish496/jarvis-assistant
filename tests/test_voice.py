@@ -80,8 +80,8 @@ def wake():
 
 @pytest.fixture(scope="module")
 def stt():
-    from jarvis.voice.stt import STT
-    s = STT()
+    from jarvis.voice.stt import make
+    s = make()
     s.warm_up()
     return s
 

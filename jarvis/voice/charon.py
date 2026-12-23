@@ -76,7 +76,12 @@ def mac_pcm(text: str, voice: str = "") -> bytes:
         cmd = ["say"] + (["-v", name] if name else []) + ["-o", out, "--file-format=WAVE", "--data-format=LEI16@24000", "--", text]
         subprocess.run(cmd, check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         with wave.open(out) as w:
-            return w.readframes(w.getnframes())
+            pcm = w.readframes(w.getnframes())
+    # A Mac without the data for this script's voice says nothing is wrong and makes a fraction of a second of sound.
+    # Real speech takes 0.05 s a letter or more.
+    if len(pcm) / 48000 < 0.02 * sum(c.isalpha() for c in text):
+        raise RuntimeError(f"the Mac voice {name or 'default'} could not read this text (is it installed?)")
+    return pcm
 
 
 def speak_indic(text: str, push, cloud_stream, stopped=lambda: False) -> None:

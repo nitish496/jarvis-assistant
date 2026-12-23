@@ -22,8 +22,28 @@ def test_gemini_is_the_default_and_the_mac_voice_is_opt_in(monkeypatch):
 @pytest.mark.skipif(shutil.which("say") is None, reason="needs the Mac's say command")
 def test_the_mac_voice_makes_real_sound_for_telugu_and_hindi():
     for text in ("రేపు మీకు ప్రత్యేకంగా ఏమీ లేవు.", "आज का मौसम धुंधला है।"):
-        pcm = charon.mac_pcm(text)
+        try:
+            pcm = charon.mac_pcm(text)
+        except RuntimeError as e:
+            pytest.skip(str(e))                 # a build machine without the data for these voices
         assert len(pcm) / 48000 > 1.0           # 24 kHz, 16-bit mono: 48000 bytes a second
+
+
+def test_a_mac_voice_that_reads_almost_nothing_counts_as_failed(monkeypatch):
+    import subprocess
+    import wave
+    seconds = [0.3]
+
+    def say(cmd, **kw):
+        with wave.open(cmd[cmd.index("-o") + 1], "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+            w.writeframes(b"\1\0" * int(24000 * seconds[0]))
+    monkeypatch.setattr(subprocess, "run", say)
+    with pytest.raises(RuntimeError, match="installed"):
+        charon.mac_pcm("రేపు మీకు ప్రత్యేకంగా ఏమీ లేవు.")
+    assert len(charon.mac_pcm("అవును.")) == 14400                # one short word really is that short
+    seconds[0] = 2.0
+    assert len(charon.mac_pcm("రేపు మీకు ప్రత్యేకంగా ఏమీ లేవు.")) == 96000
 
 
 def test_gemini_sound_is_pushed_as_it_arrives_not_after_the_whole_sentence():

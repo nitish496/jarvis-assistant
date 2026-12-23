@@ -50,6 +50,6 @@ jobs:
       - run: uv pip install --python .venv/bin/python -r requirements.txt
       - name: Tests (speech-model and live-audio tests are left out)
         run: .venv/bin/python -m pytest -q -p no:cacheprovider -m "not slow and not live_audio" tests
-      - name: Speech recognition for Intel hears a spoken command (downloads its model)
+      - name: Speech recognition for Intel, from sound to command (downloads its models)
         if: matrix.os == 'macos-15-intel'
-        run: .venv/bin/python -m pytest -q -s -p no:cacheprovider -m slow tests/test_light.py
+        run: .venv/bin/python -m pytest -q -s -p no:cacheprovider -m slow tests/test_light.py tests/test_voice.py
