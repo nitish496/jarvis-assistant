@@ -3,6 +3,7 @@ import os
 
 os.environ["JARVIS_TTS"] = "say"
 os.environ["JARVIS_SIR"] = "0"
+os.environ["JARVIS_LIGHT"] = "off"       # the same on every machine the tests run on; test_light.py sets its own
 os.environ.setdefault("JARVIS_PROVIDER", "claude")
 
 import tempfile

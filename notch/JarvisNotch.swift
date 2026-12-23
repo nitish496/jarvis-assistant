@@ -57,6 +57,7 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var pollTimer: Timer?
     var batteryTimer: Timer?
     var wasInside = false
+    var stillPolls = 0                  // looks in a row at which the mouse had not moved
 
     static func notchScreen() -> NSScreen? {
         NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main
@@ -111,10 +112,11 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         panel.setFrame(frame(open: false), display: true)
         panel.ignoresMouseEvents = true
         // The menu-bar strip does not deliver mouse-enter events to a window, so watch the cursor itself
-        // (no permission needed). 20 times a second is free and feels instant.
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.poll() }
+        // (no permission needed). 20 times a second feels instant; while the mouse rests, 6 times is enough to notice
+        // it move, and lets the processor sleep.
+        nextPoll()
         batteryTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.pushBattery() }
-        RunLoop.main.add(pollTimer!, forMode: .common)
+        batteryTimer?.tolerance = 5
         panel.orderFrontRegardless()
         web.load(URLRequest(url: PAGE))
 
@@ -195,8 +197,20 @@ final class Notch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         web.evaluateJavaScript("window.notchFocus && window.notchFocus()")
     }
 
+    func nextPoll() {
+        let resting = !isOpen && !wasInside && stillPolls > 20            // a second without movement
+        let t = Timer(timeInterval: resting ? 0.16 : 0.05, repeats: false) { [weak self] _ in
+            self?.poll()
+            self?.nextPoll()
+        }
+        t.tolerance = resting ? 0.03 : 0.005
+        pollTimer = t
+        RunLoop.main.add(t, forMode: .common)
+    }
+
     func poll() {
         let m = NSEvent.mouseLocation
+        stillPolls = m == lastMouse ? stillPolls + 1 : 0
         let f = screen.frame
         // a file being dragged across the top of the screen: open, so it can be dropped on the panel
         // Only a real drag up at the notch: the drag clipboard can keep an old file, so the mouse must be

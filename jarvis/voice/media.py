@@ -17,7 +17,10 @@ import subprocess
 import threading
 import time
 
+from jarvis import light
+
 TTL = 2.0
+TTL_LIGHT = 5.0             # each check starts three small programs
 IGNORE_PROCS = ("claude", "corespeechd", "jarvis", "say", "siriknowledged", "assistantd")
 
 _cache = {"t": 0.0, "v": False}
@@ -113,7 +116,8 @@ def is_media_playing() -> bool:
     """Cached answer; kicks off a background refresh when older than TTL. Never blocks."""
     global _refreshing
     with _lock:
-        stale = time.time() - _cache["t"] >= TTL
+        age = time.time() - _cache["t"]
+        stale = age >= TTL and (age >= TTL_LIGHT or not light.on())
         if stale and not _refreshing:
             _refreshing = True
             threading.Thread(target=_refresh, daemon=True, name="media-check").start()

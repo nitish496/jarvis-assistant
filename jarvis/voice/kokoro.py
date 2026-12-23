@@ -16,12 +16,13 @@ import time
 
 import numpy as np
 
-from .. import config
+from .. import config, light
 from . import charon
 from .charon import RATE, CharonSpeaker
 from .tts import Speaker, split_sentences
 
 _model = None
+_last_use = 0.0
 _model_lock = threading.Lock()
 
 
@@ -37,12 +38,32 @@ def ready() -> bool:
 
 
 def model():
+    global _model, _last_use
+    with _model_lock:
+        _last_use = time.time()
+        if _model is None:
+            import onnxruntime as ort
+            from kokoro_onnx import Kokoro
+            o = ort.SessionOptions()
+            o.intra_op_num_threads = light.threads()
+            o.inter_op_num_threads = 1
+            # Waiting threads sleep instead of spinning. Measured: a tenth less work (a fifth with two threads).
+            o.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            net = ort.InferenceSession(str(config.KOKORO_DIR / "kokoro-v1.0.onnx"), o, providers=["CPUExecutionProvider"])
+            _model = Kokoro.from_session(net, str(config.KOKORO_DIR / "voices-v1.0.bin"))
+        return _model
+
+
+def unload_idle(idle_seconds: float = 20 * 60, now: float | None = None) -> bool:
+    """Light mode only: give half a gigabyte back after a long quiet time. The next sentence loads it again (about 1 s)."""
     global _model
     with _model_lock:
-        if _model is None:
-            from kokoro_onnx import Kokoro
-            _model = Kokoro(str(config.KOKORO_DIR / "kokoro-v1.0.onnx"), str(config.KOKORO_DIR / "voices-v1.0.bin"))
-        return _model
+        if _model is None or (now or time.time()) - _last_use < idle_seconds or not light.on():
+            return False
+        _model = None
+    import gc
+    gc.collect()
+    return True
 
 
 def render(text: str) -> bytes:

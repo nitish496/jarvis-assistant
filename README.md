@@ -4,12 +4,13 @@
 
 *Launch video, 40 seconds. Click it for the full version with voice and sound.*
 
-A personal voice assistant for macOS (Apple Silicon). It lives in the menu bar, listens for the wake word
+A personal voice assistant for macOS (Apple Silicon and Intel). It lives in the menu bar, listens for the wake word
 "Jarvis", answers with Claude, controls Music, files, apps and tasks on your Mac, and shows everything on a
 live dashboard. It starts by itself when you log in.
 
 ## Requirements
-- Mac with Apple Silicon, macOS 13 or newer (developed on macOS 27)
+- A Mac with macOS 13 or newer: Apple Silicon (developed on macOS 27), or Intel, where Jarvis runs in light mode
+  (see [Heat and battery](#heat-and-battery)). Windows and Linux are not supported: Jarvis works through macOS apps.
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
 - An Anthropic API key (or a Gemini key; see `.env.example`)
 - A microphone
@@ -37,6 +38,8 @@ uv pip install --python .venv/bin/python -r requirements.txt
 cp .env.example .env        # then fill in ANTHROPIC_API_KEY=... and JARVIS_USER_NAME=YourName
 ```
 The folder can live anywhere; nothing assumes `~/Jarvis`.
+
+On an Intel Mac the speech model is another one, about 200 MB from GitHub, kept in `models/whisper/`.
 
 First run downloads models (needs internet once, then works offline apart from Claude):
 - openWakeWord models: a few MB, stored in `models/`.
@@ -89,6 +92,16 @@ Jarvis speaks with Kokoro, a small speech model that runs on the Mac (files in `
 voice, no internet, nothing sent out. `JARVIS_KOKORO_VOICE` picks the speaker (default `bm_george`; also
 `bm_lewis`, `bm_daniel`, `bm_fable`). `JARVIS_TTS=charon` uses the Gemini live voice instead, `JARVIS_TTS=say`
 the Mac voice.
+
+### Heat and battery
+Light mode does the same with less work: the dashboard draws fewer pictures a second and without blur, the voice uses
+two processor threads, and checks that nobody waits for run less often. No feature is switched off. It comes on by itself on an
+Intel Mac, with four processor threads or fewer, with less than 8 GB of memory, and on any Mac for as long as macOS says it is
+hot or in Low Power Mode. Settings (S) > Heat and battery fixes it to always or never; `JARVIS_LIGHT=on` in `.env` does the same.
+
+Coolest setup for a small machine: the Mac voice (`JARVIS_TTS=say`), the cloud brain rather than a local model, and the
+dashboard closed when you do not look at it (the voice, the menu bar and reminders keep working). On an Intel Mac the
+trained local model does not run, and "interrupt by saying Jarvis" is checked every 1.2 s; talking over him still stops him at once.
 
 ### Launch at login
 ```bash
@@ -276,7 +289,7 @@ Some limits hold at every level:
 - **Python backend + Anthropic SDK tool use:** one language for audio, macOS scripting and the Claude API.
 - **Local web page over WebSocket, served by the backend, instead of Tauri/Electron:** no Node or Rust build,
   one process, and the same page works in a native pywebview window or any browser.
-- **mlx-whisper:** fast local speech-to-text on Apple Silicon, so audio stays on the Mac.
+- **mlx-whisper** (Apple Silicon) and **sherpa-onnx** (Intel): fast local speech-to-text, so audio stays on the Mac.
 - **openWakeWord:** wake word detection fully offline.
 - **macOS `say`:** speech that can be killed mid-word.
 - **rumps:** a small, dependable menu bar wrapper.

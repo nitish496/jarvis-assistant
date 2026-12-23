@@ -28,8 +28,8 @@ import numpy as np
 from ..core import hub as _hub
 from . import media
 from .audio import FRAME, RATE, MicStream
-from .. import config
-from .stt import STT
+from .. import config, light
+from . import stt as _stt
 from .tts import Speaker
 from .wake import WakeWord, drop_trailing_wake, strip_wake, wake_anywhere
 
@@ -65,6 +65,7 @@ GREET_AFTER = 1800.0        # a bare "Jarvis" after this long a gap gets a greet
 ACKS = ("Yes, sir?", "I'm here, sir.", "Go ahead, sir.", "Listening, sir.")
 PROBE_FRAMES = 30           # 2.4 s window checked for the wake word while Jarvis talks
 PROBE_EVERY = 5             # ... every ~0.4 s (quicker stop when he talks over Jarvis; each check is small)
+PROBE_EVERY_LIGHT = 15      # ... every 1.2 s in light mode. The window is longer than that, so no word falls between two checks
 PROBE_MIN = 10
 MIN_SPEECH_FRAMES = 3
 # Natural cut-in: while Jarvis talks, a clear voice that is clearly louder than the speaker's own echo
@@ -216,12 +217,12 @@ class Utterance:
 
 class VoiceController:
     def __init__(self, frame_source: Optional[Iterable] = None, speaker: Optional[Speaker] = None,
-                 stt: Optional[STT] = None, wake: Optional[WakeWord] = None, use_hotkey: bool = True,
+                 stt: Optional[_stt.STT] = None, wake: Optional[WakeWord] = None, use_hotkey: bool = True,
                  log: Callable[[str], None] = print, hub=None, chime: bool = True):
         self.hub = hub or _hub
         self.log = log
         self.speaker = speaker or make_speaker(self.hub)
-        self.stt = stt or STT()
+        self.stt = stt or _stt.make()
         self._wake = wake
         self._wake_failed = False
         self.frame_source = frame_source            # injectable: any iterable of 1280-sample int16 arrays
@@ -453,7 +454,8 @@ class VoiceController:
                 except Exception as e:  # noqa: BLE001
                     self.hub.activity_threadsafe(f"Could not fetch the language model: {e}", "error")
             threading.Thread(target=fetch, daemon=True, name="voice-fetch-multi").start()
-            return ("Fetching my ears for other languages. It is about one and a half gigabytes, so give me a few "
+            size = "two hundred megabytes" if config.STT_ENGINE == "cpu" else "one and a half gigabytes"
+            return (f"Fetching my ears for other languages. It is about {size}, so give me a few "
                     "minutes. Typing in any language works already.")
         use(mode)
         return ("I now understand every language I know of, about a hundred, as well as English."
@@ -689,7 +691,7 @@ class VoiceController:
             if spk and not self._ptt_active:
                 probe.append(fr)
                 probe_n += 1
-                if probe_n >= PROBE_EVERY and len(probe) >= PROBE_MIN and not self._probe_busy \
+                if probe_n >= PROBE_EVERY and (probe_n >= PROBE_EVERY_LIGHT or not light.on()) and len(probe) >= PROBE_MIN and not self._probe_busy \
                         and self._barge is None:
                     probe_n = 0
                     # Only when the window really has sound in it: on near-silence Whisper invents

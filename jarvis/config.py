@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import platform
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,6 +131,8 @@ WAKE_WORD = "jarvis"
 WHISPER_MULTI = os.getenv("JARVIS_WHISPER_MULTI", "mlx-community/whisper-large-v3-turbo")
 HOME_CITY = os.getenv("JARVIS_CITY", "")          # for weather; else a remembered "He lives in ..."
 WHISPER_TE = os.getenv("JARVIS_WHISPER_TE", "")   # optional bigger model for the Telugu pass only
+# Which program listens: "mlx" (Apple Silicon's graphics chip) or "cpu" (any processor; see voice/stt_cpu.py).
+STT_ENGINE = os.getenv("JARVIS_STT", "").lower() or ("cpu" if platform.machine() in ("x86_64", "AMD64") else "mlx")
 WHISPER_MODEL = os.getenv("JARVIS_WHISPER_MODEL", "mlx-community/whisper-small.en-mlx")
 # Speech engine: "charon" = the Gemini live voice the earlier Jarvis had (needs GEMINI_API_KEY and
 # internet); "say" = the built-in Mac voice (offline). Default: charon when a Gemini key exists.

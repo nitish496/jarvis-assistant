@@ -1,4 +1,5 @@
-# Top-level packages, pinned to what is installed in .venv (Python 3.12, Apple Silicon).
+# Top-level packages, pinned to what is installed in .venv (Python 3.12). Lines ending in platform_machine are for one
+# kind of Mac: arm64 = Apple Silicon, x86_64 = Intel.
 # Install: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
 anthropic==2.8.0            # Claude API + tool use
 aiohttp==3.14.5             # dashboard server + WebSocket
@@ -9,9 +10,11 @@ rumps==0.4.0                # menu bar icon
 pywebview==6.2.1            # native dashboard window
 pynput==1.8.2               # Option+Space hotkey
 openwakeword==0.6.0         # offline wake word
-onnxruntime==1.32.0         # runs the wake word model
-mlx-whisper==0.4.3          # local speech-to-text on Apple Silicon
-mlx==0.32.4
+onnxruntime==1.32.0; platform_machine == "arm64"         # runs the wake word model and the voice
+onnxruntime==1.23.2; platform_machine == "x86_64"        # the last one made for Intel Macs
+mlx-whisper==0.4.3; platform_machine == "arm64"          # local speech-to-text on Apple Silicon
+mlx==0.32.4; platform_machine == "arm64"
+sherpa-onnx==2.0.4; platform_machine == "x86_64"         # local speech-to-text on Intel (jarvis/voice/stt_cpu.py)
 scipy==1.18.1
 # macOS permission checks (permcheck.py)
 pyobjc-framework-Cocoa==13.0

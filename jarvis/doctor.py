@@ -21,13 +21,13 @@ PACKAGES = {
     "aiohttp": "the dashboard",
     "numpy": "the voice",
     "sounddevice": "hearing you through the microphone",
-    "mlx_whisper": "understanding speech",
+    ("sherpa_onnx" if config.STT_ENGINE == "cpu" else "mlx_whisper"): "understanding speech",
     "openwakeword": "the wake word 'Jarvis'",
     "kokoro_onnx": "Jarvis's own voice",
     "rumps": "the menu bar icon",
     "pynput": "the Control+Space hotkey",
 }
-_MAC_ONLY = {"sounddevice", "mlx_whisper", "openwakeword", "kokoro_onnx", "rumps", "pynput"}
+_MAC_ONLY = {"sounddevice", "mlx_whisper", "sherpa_onnx", "openwakeword", "kokoro_onnx", "rumps", "pynput"}
 
 
 def _python() -> tuple[str, str, str]:
@@ -75,6 +75,12 @@ def _voice() -> tuple[str, str, str]:
     if (d / "kokoro-v1.0.onnx").exists() and (d / "voices-v1.0.bin").exists():
         return OK, "Jarvis's voice installed", ""
     return NOTE, "Jarvis's own voice is not installed (the Mac voice is used)", "Run scripts/get_voice.sh."
+
+
+def _light() -> tuple[str, str, str]:
+    from jarvis import light
+    what = {"auto": "automatic", "on": "always on", "off": "always off"}[light.mode()]
+    return OK, f"Light mode {'on' if light.on() else 'off'} ({what}); change it in Settings (S) on the dashboard", ""
 
 
 def _data_dir() -> tuple[str, str, str]:
@@ -126,7 +132,7 @@ def _online() -> tuple[str, str, str]:
 
 def run(online: bool = False, mac: bool | None = None) -> list[tuple[str, str, str]]:
     mac = sys.platform == "darwin" if mac is None else mac
-    checks = [_python(), *_packages(mac), _env_file(), _keys(), _voice(), _data_dir(), _port()]
+    checks = [_python(), *_packages(mac), _env_file(), _keys(), _voice(), _light(), _data_dir(), _port()]
     if mac:
         checks += _permissions()
     if online:

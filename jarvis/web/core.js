@@ -2,6 +2,8 @@
 // What he is doing has its own colour: green listening, blue speaking, amber working or waiting. The same values are
 // in style.css and notch.html as --state. Idle has none: it is the owner's accent, which also keeps the outer rings.
 window.JarvisTones = { listening: [79, 214, 160], speaking: [86, 180, 255], thinking: [242, 180, 84], waiting_permission: [242, 180, 84] };
+// Light mode (light.py): fewer pictures a second and no blur, for a machine that would run hot. The same picture otherwise.
+window.JarvisLight = (on) => { window.JarvisLight.on = !!on; document.documentElement.classList.toggle("lite", !!on); };
 window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the notch); setPaused(true) stops drawing
     const g = cv.getContext("2d");
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -38,9 +40,11 @@ window.JarvisCore = (cv, opts = {}) => {   // opts.lite: lower frame rate (the n
     let paused = false, lastDraw = 0, running = true;
     function frame(now) {
       if (paused) { running = false; return; }                // stop completely; setPaused(false) restarts at once
-      if (opts.lite && now - lastDraw < (st === "idle" || st === "waiting_permission" ? 48 : 31)) { requestAnimationFrame(frame); return; }   // ~20 fps idle, ~30 busy
+      const calm = st === "idle" || st === "waiting_permission";
+      const gap = window.JarvisLight.on ? (calm ? 95 : 48) : (calm ? 48 : 31);
+      if (opts.lite && now - lastDraw < gap) { requestAnimationFrame(frame); return; }   // ~20 fps idle, ~30 busy; half of it in light mode
       lastDraw = now;
-      const dt = Math.min(.05, (now - t0) / 1000); t0 = now;
+      const dt = Math.min(.1, (now - t0) / 1000); t0 = now;
       const p = P[st] || P.idle, T = now / 1000;
       for (let i = 0; i < 3; i++) col[i] += (p.c[i] - col[i]) * Math.min(1, dt * 5);
       const c = [col[0] | 0, col[1] | 0, col[2] | 0];

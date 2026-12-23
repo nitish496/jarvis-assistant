@@ -18,7 +18,7 @@ import sys
 import time
 import urllib.request
 
-from . import config, memory
+from . import config, light, memory
 from .brain import SentenceChunker
 from .core import hub
 from .ollama_brain import asked, LOCAL_PROMPT, CallGate, Honest, OllamaBrain, pick_tools, written_call
@@ -30,6 +30,8 @@ URL = f"http://127.0.0.1:{config.TUNED_PORT}"
 
 def ready() -> bool:
     """Is there a trained adapter, and is its base model on this Mac?"""
+    if light.intel_mac():                                    # it runs on Apple's MLX, which an Intel Mac does not have
+        return False
     if not (config.TUNED_ADAPTER / "adapters.safetensors").exists():
         return False
     if os.path.isdir(config.TUNED_BASE):

@@ -431,6 +431,8 @@ h2.lbl, .panel h2 { margin: 0; font: 400 11px var(--mono); letter-spacing: .1em;
   .stage { grid-column: 1; } .right { grid-column: 2; }
   .left { grid-column: 1 / -1; flex-direction: row; align-items: stretch; } .left > .panel { flex: 1; }
 }
+/* light mode: a blur behind a moving picture is worked out again for every frame */
+.lite .bar, .lite .panel { backdrop-filter: none; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* The top bar stays on one row: Help and Feedback live in the command palette (and on H and F) */

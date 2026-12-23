@@ -13,6 +13,9 @@ when something you rely on changes, the second for new features, the third for f
 - **Background jobs you can follow:** a plan with done, current and next steps, the running time and what a job waits for;
   a readable result with safe source links, Copy, Save as note and Save as file; "how is the job going?", "also check ...",
   "stop the job", "start the job again". The line about a finished or waiting job is held through quiet hours and focus.
+- **Light mode:** less work and heat on small, hot or low-power Macs, with every feature kept. Automatic; Settings > Heat
+  and battery changes it.
+- **Intel Macs:** the installer accepts them, with speech recognition made for their processor.
 - **The look:** green while Jarvis listens, blue while he speaks, amber while he works; a live wave of the voice; the
   morning briefing as cards that slide in; due badges on tasks; plain words when this Mac needs attention.
 
@@ -30,6 +33,8 @@ when something you rely on changes, the second for new features, the third for f
 - **Messages and mail:** a message goes only to the chat you named (two matches are asked about); a leftover draft is
   never sent along; a Stop during a send can no longer lead to a second one; held replies and listed mails keep
   their numbers; phone messages sent while the link was down are picked up.
+- **Heat:** the microphone check no longer starts `system_profiler` every ten seconds; the resting dashboard draws half as
+  often; the hidden memory picture does no work; the voice no longer keeps processor threads spinning while they wait.
 - **Voice:** reminders are no longer held back after a voice turn; hold-to-talk answers a waiting question, ends on
   release even in a noisy room and is capped at 30 seconds; the microphone stays off after MIC OFF; a lost sound
   device no longer silences Jarvis; one-word Telugu and Hindi answers count.

@@ -93,6 +93,9 @@ def cloud_result(future, started: float, budget: float | None = None) -> str:
 
 def multi_ready() -> bool:
     """Is the many-languages model fully on this Mac? (A half-finished download does not count.)"""
+    if config.STT_ENGINE == "cpu":
+        from . import stt_cpu
+        return stt_cpu.ready(stt_cpu.MULTI)
     try:
         import os
 
@@ -105,6 +108,9 @@ def multi_ready() -> bool:
 
 
 def fetch_multi() -> None:
+    if config.STT_ENGINE == "cpu":
+        from . import stt_cpu
+        return stt_cpu.fetch(stt_cpu.MULTI)
     from huggingface_hub import snapshot_download
     snapshot_download(config.WHISPER_MULTI)
 
@@ -167,6 +173,8 @@ class STT:
                 time.sleep(60)
                 try:
                     self.unload_idle()
+                    from . import kokoro
+                    kokoro.unload_idle()
                 except Exception as e:  # noqa: BLE001
                     print(f"[voice] idle release failed: {e!r}")
         threading.Thread(target=watch, daemon=True, name="stt-idle-release").start()
@@ -325,3 +333,11 @@ class STT:
                     self.last_lp, self.last_lang = max(best_lp, -0.3), "te-cloud" if has_telugu(heard) else "cloud"
                     return clean(heard) if geminiears.foreign_script(heard) else fix_words(clean(heard))
             return best
+
+
+def make() -> STT:
+    """The speech recognition that suits this Mac's chip."""
+    if config.STT_ENGINE == "cpu":
+        from .stt_cpu import CpuSTT
+        return CpuSTT()
+    return STT()

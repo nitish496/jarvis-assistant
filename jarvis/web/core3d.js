@@ -6,7 +6,7 @@
    - setAccent(rgb)    the owner's colour: the whole core when idle; the outer ring and inner orbit always
    - setRoom(part, h)  the core keeps to the left part of the canvas (1 = all of it) and its top h pixels
    The state colours are JarvisTones in core.js.
-   Drawn on a 2D canvas, no libraries. Under reduced motion it moves at a fifth of the speed. */
+   Drawn on a 2D canvas, no libraries. Light mode (JarvisLight in core.js) draws it less often and less finely. Under reduced motion it moves at a fifth of the speed. */
 window.JarvisCore3D = function (cv) {
   "use strict";
   const ctx = cv.getContext("2d");
@@ -43,21 +43,22 @@ window.JarvisCore3D = function (cv) {
     thinking: { amp: 0.03, rot: 1.1, rad: 0.9, glow: 0.8, orb: 2.6, swirl: 1 },
     speaking: { amp: 0.13, rot: 0.35, rad: 1.03, glow: 1, orb: 1, swirl: 0 },
   };
+  const lite = () => !!(window.JarvisLight && window.JarvisLight.on);
   const look = () => (state === "waiting_permission" ? "listening" : state);
   const hex = (h) => { const n = parseInt(h.slice(1), 16); return ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255); };
 
   function frame(now) {
-    let dt = Math.min(0.05, (now - last) / 1000); last = now;
+    let dt = Math.min(0.25, (now - last) / 1000); last = now;
+    level *= Math.pow(0.9, dt * 60);                        // the voice level falls away between updates
     if (reduce) dt *= 0.2;
     time += dt; const t = time;
     const cw = cv.clientWidth, ch = cv.clientHeight;
     if (!cw || !ch) return;
-    const dpr = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
+    const dpr = lite() ? 1 : Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
     const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
     if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
-    level *= 0.9;                                           // the voice level falls away between updates
 
     const mode = look();
     const TG = TARGETS[mode] || TARGETS.idle;
@@ -266,11 +267,16 @@ window.JarvisCore3D = function (cv) {
     ctx.globalCompositeOperation = "source-over";
   }
 
-  let running = true;
+  let running = true, touched = performance.now();
+  ["pointermove", "pointerdown", "keydown", "focus"].forEach((e) => window.addEventListener(e, () => { touched = performance.now(); }, { passive: true }));
   const loop = (now) => {
     if (!running) return;
     if (cv.isConnected && !document.hidden) { try { frame(now); } catch (e) { /* a bad frame must not stop the picture */ } }
-    requestAnimationFrame(loop);
+    // At rest it turns so slowly that 30 pictures a second look like 60. Light mode: 30 while he talks or works, 15 at
+    // rest, and 5 when nobody has touched the page for a minute.
+    const calm = state === "idle" || state === "waiting_permission", left = now - touched > 60000;
+    const gap = lite() ? (calm ? (left ? 200 : 66) : 33) : (calm ? 33 : 0);
+    if (gap) setTimeout(() => requestAnimationFrame(loop), gap - 14); else requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
 

@@ -33,6 +33,22 @@ class SettingsApiTest(unittest.IsolatedAsyncioTestCase):
         for k in ("NVIDIA_API_KEY", "JARVIS_CHAIN"):
             os.environ.pop(k, None)
 
+    async def test_light_mode_is_saved_checked_and_told_to_the_pages(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ):
+            os.environ.pop("JARVIS_LIGHT", None)
+            seen = []
+            hub.subscribe(lambda e: seen.append(e) if e.get("type") == "light" else None)
+            r = await self.http.post(self.base + "/api/settings", json={"what": "light", "value": "on"})
+            self.assertEqual(r.status, 200)
+            self.assertEqual([e["on"] for e in seen], [True])
+            g = await (await self.http.get(self.base + "/api/settings")).json()
+            self.assertEqual((g["light"], g["light_on"]), ("on", True))
+            async with self.http.ws_connect(self.base + "/ws") as ws:
+                self.assertIs((await ws.receive_json(timeout=5))["light"], True)
+            r = await self.http.post(self.base + "/api/settings", json={"what": "light", "value": "fast"})
+            self.assertEqual((r.status, settings.get("light")), (400, "on"))
+
     async def test_key_saved_and_masked(self):
         r = await self.http.post(self.base + "/api/settings", json={"what": "key", "provider": "nvidia", "value": "nvapi-secret7777"})
         j = await r.json()

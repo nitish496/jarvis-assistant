@@ -59,7 +59,7 @@
         replaying = false;
         if (!(ev.transcript || []).length) $("log").innerHTML = '<p class="empty">Nothing said yet. Type below, or just talk.</p>';
         setCaps(ev.capabilities || {}); setListening(!!ev.listening_paused); setBrain(ev.provider || {}); setEars(ev.ears || "en");
-        setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats);
+        setTasks(ev.tasks || []); if (ev.stats) setStats(ev.stats); window.JarvisLight(ev.light);
         if (window.JarvisJobs) JarvisJobs.render(ev.jobs || []);
         if (ev.status) showStatus(ev.status);
         if (window.JarvisJobs) JarvisJobs.renderPrepared(ev.prepared || []);
@@ -87,7 +87,8 @@
       case "picked": addFiles(ev.paths || []); break;
       case "ears": setEars(ev.mode); break;
       case "listening": setListening(!!ev.paused); break;
-      case "stats": setStats(ev); break;
+      case "stats": setStats(ev); window.JarvisLight(ev.light); break;
+      case "light": window.JarvisLight(ev.on); break;
       case "level": cores.forEach((c) => c.push(ev.v || 0)); break;
       case "stop": endLive(); cores.forEach((c) => c.push(0)); break;
     }
@@ -489,6 +490,7 @@
       row("cpu", s.cpu_percent != null ? Math.round(s.cpu_percent) + "%" : "?"),
       row("memory", s.memory_percent != null ? Math.round(s.memory_percent) + "%" : "?"),
       row("battery", s.battery_percent != null ? Math.round(s.battery_percent) + "%" + (s.battery_charging ? " (charging)" : "") : "n/a"),
+      row("light mode", (d.light ? "on" : "off") + (d.light_mode === "auto" ? " (automatic)" : "")),
       row("errors (last hour)", d.errors_last_hour), row("tools", d.tools),
       row("internet", d.online === false ? "down (local model)" : "up"),
       row("talking", d.focus ? "held (focus mode)" : d.quiet_now ? "held (quiet hours)" : "normal"),
@@ -520,6 +522,8 @@
     $("set-indic").onchange = async (e) => { const j = await post("/api/settings", { what: "indic_voice", value: e.target.value }); if (j) say(e.target.value === "quick" ? "Telugu and Hindi will use the Mac voice: instant, but robotic." : "Telugu and Hindi will use the Gemini voice."); };
     $("set-convo").checked = st.conversation !== false;
     $("set-convo").onchange = async (e) => { const j = await post("/api/settings", { what: "conversation", value: e.target.checked }); if (j) say(e.target.checked ? "I will keep listening after I answer." : "I will wait for my name each time."); };
+    $("set-light").value = st.light || "auto";
+    $("set-light").onchange = async (e) => { const j = await post("/api/settings", { what: "light", value: e.target.value }); if (j) say(e.target.value === "auto" ? "I will save power when this Mac needs it." : e.target.value === "on" ? "Light mode is on." : "Light mode is off."); };
     $("set-quiet").value = st.quiet || "23-7";
     $("set-quiet").onchange = async (e) => { const j = await post("/api/settings", { what: "quiet", value: e.target.value }); if (j) say(e.target.value === "off" ? "I may speak at any hour." : "I will stay quiet then."); };
     $("set-cloud").checked = !!st.cloud_ears;

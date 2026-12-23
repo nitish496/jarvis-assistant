@@ -280,8 +280,11 @@
     modeBtn.title = is3d ? "Flatten the picture" : "Turn the picture into 3D";
   });
 
+  let running = false, turnNo = 0;
   function loop(now) {
-    if (visible) { step(); draw(now); }
+    if (!visible) { running = false; return; }               // not on screen: no work at all until it is shown again
+    step();
+    if (!(window.JarvisLight && window.JarvisLight.on) || ++turnNo % 3 === 0) draw(now);      // light mode: 20 pictures a second
     requestAnimationFrame(loop);
   }
 
@@ -291,6 +294,7 @@
       visible = !!on;
       if (on) {
         if (resize()) for (const n of nodes.values()) { n.vx += (Math.random() - .5) * 8; n.vy += (Math.random() - .5) * 8; n.vz += (Math.random() - .5) * 8; }
+        if (!running) { running = true; requestAnimationFrame(loop); }
         load(); if (!timer) timer = setInterval(() => { if (visible) load(); }, 3000);
       }
     },
@@ -301,6 +305,5 @@
   };
   window.addEventListener("resize", () => { if (visible) resize(); });
   resize();
-  requestAnimationFrame(loop);
   load();
 })();

@@ -64,6 +64,7 @@
         (ev.permissions || []).forEach((p) => asks.set(p.id, p)); showAsk();
         hints(ev.suggestions, ev.proactive);
         if (ev.stats) setBattery({ ...ev.stats, __server: true });
+        window.JarvisLight(ev.light);
         micAsleep = !!ev.mic_sleeping; setMicOff(!!ev.listening_paused);
         if (ev.status) showStatus(ev.status);
         setState(ev.state || "idle"); break;
@@ -72,7 +73,8 @@
       case "proactive": hints(null, ev); break;
       case "status": showStatus(ev.status); break;
       case "accent": window.JarvisAccent.apply(ev.hex, cores); break;
-      case "stats": setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; netOn = ev.online !== false; focusOn = !!ev.focus; setState(shown); break;
+      case "light": window.JarvisLight(ev.on); break;
+      case "stats": window.JarvisLight(ev.light); setBattery({ ...ev, __server: true }); nextRem = ev.next_reminder || null; mailNeed = ev.mail_needing || 0; netOn = ev.online !== false; focusOn = !!ev.focus; setState(shown); break;
       case "net": netOn = !!ev.online; setState(shown); break;
       case "transcript":
         add(ev.role, ev.text, ev.final !== false);

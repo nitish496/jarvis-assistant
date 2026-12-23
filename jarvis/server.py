@@ -17,7 +17,7 @@ from typing import Optional
 import aiohttp
 from aiohttp import web
 
-from . import config
+from . import config, light
 from .core import hub, keep
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -196,7 +196,7 @@ def _make_app() -> web.Application:
                 except Exception:
                     nxt = None
                 from . import mailwatch
-                broadcast({"type": "stats", **stats, "next_reminder": nxt, "mail_needing": mailwatch.needing,
+                broadcast({"type": "stats", **stats, "light": light.on(), "next_reminder": nxt, "mail_needing": mailwatch.needing,
                            "focus": __import__("jarvis.autopilot", fromlist=["focusing"]).focusing(),
                            "online": __import__("jarvis.netwatch", fromlist=["online"]).online})
             await asyncio.sleep(STATS_INTERVAL)
@@ -238,7 +238,7 @@ def _make_app() -> web.Application:
         # nothing (a permission question) can fall between the two.
         early = st.joining[ws] = []
         snap = {"type": "snapshot", **hub.snapshot(), "tasks": _list_tasks(), "jobs": _list_jobs(), "prepared": _list_prepared(), "status": _status(), "accent": theme.current(),
-                "stats": stats, "suggestions": suggestions.open_items(), "proactive": suggestions.proactive()}
+                "stats": stats, "suggestions": suggestions.open_items(), "proactive": suggestions.proactive(), "light": light.on()}
         try:
             await _send(ws, snap)
         finally:
@@ -357,6 +357,8 @@ def _make_app() -> web.Application:
             "version": __version__,
             "usage": _usage(),
             "stats": st.last_stats,
+            "light": light.on(),
+            "light_mode": light.mode(),
             "listening": not hub.listening_paused,
             "mic_asleep": bool(getattr(hub, "mic_sleeping", False)),
             "state": hub.state,
@@ -404,7 +406,8 @@ def _make_app() -> web.Application:
                                   "cloud_ears": settings.get("cloud_ears", "on") != "off",
                                   "quiet": settings.get("quiet", "") or "23-7",
                                   "conversation": settings.get("conversation", "on") != "off",
-                                  "indic_voice": "quick" if settings.get("indic_voice", "natural") == "quick" else "natural"})
+                                  "indic_voice": "quick" if settings.get("indic_voice", "natural") == "quick" else "natural",
+                                  "light": light.mode(), "light_on": light.on()})
 
     async def settings_post(request: web.Request) -> web.Response:
         from jarvis import keystore, settings
@@ -430,6 +433,12 @@ def _make_app() -> web.Application:
             settings.put("indic_voice", v)
         elif what == "conversation":
             settings.put("conversation", "on" if b.get("value") else "off")
+        elif what == "light":
+            v = str(b.get("value", "")).strip().lower()
+            if v not in light.MODES:
+                return web.json_response({"ok": False, "error": "auto, on or off"}, status=400)
+            settings.put("light", v)
+            hub.emit("light", on=light.on())
         elif what == "quiet":
             v = str(b.get("value", "")).strip().lower()
             m = __import__("re").fullmatch(r"(\d{1,2})-(\d{1,2})", v)

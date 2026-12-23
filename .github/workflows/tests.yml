@@ -31,9 +31,15 @@ jobs:
   macos:
     # macOS runners cost ten times the minutes of Linux ones on a private repository, so the full Mac run is
     # started by hand (Actions > tests > Run workflow) and for every release tag, not on every push.
-    name: Tests (macOS, Apple Silicon)
+    name: Tests (${{ matrix.name }})
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, name: "macOS, Apple Silicon" }
+          - { os: macos-15-intel, name: "macOS, Intel" }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -44,3 +50,6 @@ jobs:
       - run: uv pip install --python .venv/bin/python -r requirements.txt
       - name: Tests (speech-model and live-audio tests are left out)
         run: .venv/bin/python -m pytest -q -p no:cacheprovider -m "not slow and not live_audio" tests
+      - name: Speech recognition for Intel hears a spoken command (downloads its model)
+        if: matrix.os == 'macos-15-intel'
+        run: .venv/bin/python -m pytest -q -s -p no:cacheprovider -m slow tests/test_light.py

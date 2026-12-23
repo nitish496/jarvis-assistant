@@ -59,6 +59,48 @@ def _refresh_devices(sd) -> bool:
     return True
 
 
+_ca = None
+
+
+def coreaudio_devices():
+    """(devices, default input, default output) as CoreAudio numbers them, or None when it cannot be asked.
+    Read in this process in well under a millisecond, so looking every few seconds costs nothing."""
+    global _ca
+    import ctypes
+    import struct
+    import sys
+    if sys.platform != "darwin" or _ca is False:
+        return None
+
+    class Address(ctypes.Structure):
+        _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
+
+    def code(s: str) -> int:
+        return struct.unpack(">I", s.encode())[0]
+
+    try:
+        if _ca is None:
+            lib = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+            # Without this CoreAudio waits for the main thread's run loop to tell it about new devices.
+            none = ctypes.c_void_p(None)
+            lib.AudioObjectSetPropertyData(1, ctypes.byref(Address(code("rnlp"), code("glob"), 0)), 0, None,
+                                           ctypes.c_uint32(ctypes.sizeof(none)), ctypes.byref(none))
+            _ca = lib
+
+        def read(what: str) -> tuple:
+            a, size = Address(code(what), code("glob"), 0), ctypes.c_uint32(0)
+            if _ca.AudioObjectGetPropertyDataSize(1, ctypes.byref(a), 0, None, ctypes.byref(size)):
+                raise OSError(what)
+            buf = (ctypes.c_uint32 * max(1, size.value // 4))()
+            if _ca.AudioObjectGetPropertyData(1, ctypes.byref(a), 0, None, ctypes.byref(size), buf):
+                raise OSError(what)
+            return tuple(buf[:size.value // 4])
+        return read("dev#"), read("dIn "), read("dOut")
+    except Exception:  # noqa: BLE001 - never without a microphone because of this
+        _ca = False
+        return None
+
+
 class MicStream:
     def __init__(self, log=print):
         self.log = log
@@ -94,7 +136,11 @@ class MicStream:
         raise RuntimeError("no input device")
 
     def _sys_defaults(self):
-        try:
+        """Something that changes when a sound device comes, goes or becomes the default one."""
+        now = coreaudio_devices()
+        if now is not None:
+            return now
+        try:                                   # the slow way: a program that takes a second of processor time
             import subprocess
             out = subprocess.run(["system_profiler", "SPAudioDataType"], capture_output=True,
                                  text=True, timeout=8).stdout
