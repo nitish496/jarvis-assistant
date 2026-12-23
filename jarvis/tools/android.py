@@ -20,7 +20,8 @@ from jarvis.tools.registry import Tool, ToolError, register, schema
 from jarvis.tools.riskwords import BIN, RIDES
 
 S = {"type": "string"}
-ADB = shutil.which("adb") or "/opt/homebrew/bin/adb"
+# Homebrew's folder is /opt/homebrew on Apple Silicon and /usr/local on Intel.
+ADB = shutil.which("adb") or shutil.which("adb", path="/opt/homebrew/bin:/usr/local/bin") or "adb"
 
 
 async def _adb(*args: str, timeout: float = 15.0) -> str:

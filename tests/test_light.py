@@ -136,6 +136,53 @@ def test_notes_about_sounds_are_not_words():
     assert stt_cpu.words("Jarvis, (cough) stop.") == "Jarvis, stop."
 
 
+@pytest.mark.parametrize("heard", ["Jaramvys, stop.", "Jaramvass, stop.", "Jarmvise stop", "Jarmvis stop", "Jervis stop", "Jharvess stop",
+                                   "Jharvish, stop", "Hejarves stop", "Higarvis stop", "Jovis stop", "Hey Jarmvis, stop", "Java stop", "Javi, stop."])
+def test_the_name_is_known_however_this_model_spells_it(heard):
+    from jarvis.voice.wake import strip_wake
+    ok, rest = strip_wake(stt_cpu.words(heard))
+    assert ok and rest.lower().startswith("stop"), stt_cpu.words(heard)
+
+
+@pytest.mark.parametrize("said", ["Java stopped working.", "Java is a language.", "Close the jar was what I said.", "The service is good.", "Your voice is nice.",
+                                  "The harvest, Travis.", "Joey was here.", "Garvey was a jarl.", "Harvey's jaws", "It gives jive"])
+def test_other_words_are_not_taken_for_the_name(said):
+    assert stt_cpu.words(said) == said
+
+
+def test_unclear_speech_without_the_name_is_doubted(ears):
+    loud = (np.random.default_rng(1).normal(0, 3000, 16000)).astype(np.int16)
+    ears.said[stt_cpu.ENGLISH] = ("What is on my calendar?", "en")
+    ears.last_lang = "en"
+    ears.doubt(loud, "What is on my calendar tomorrow?")
+    assert ears.last_lp == 0.0
+    ears.doubt(loud, "Please come to some")
+    assert ears.last_lp < -1.0
+    ears.said[stt_cpu.ENGLISH] = ("Yes", "en")
+    ears.doubt(loud, "Yes.")
+    assert ears.last_lp == 0.0
+    ears.last_lp, ears.last_lang, ears.asked = 0.0, "cloud", []
+    ears.doubt(loud, "anything")                            # Gemini read it: not judged by the small model
+    assert ears.last_lp == 0.0 and not ears.asked
+
+
+@pytest.mark.parametrize("peak,said,act", [(0.03, "Jarvis, kal mausam", True), (0.03, "kal mausam", False), (0.0, "Jarvis, kal mausam", False)])
+def test_the_name_before_another_language(monkeypatch, peak, said, act):
+    """The English model hears "(speaking in foreign language)": the wake model decides if the clip is looked at, the name if it is obeyed."""
+    from jarvis.voice import controller as C
+    asked = []
+
+    class Ears:
+        foreign, fast_lp, last_lp, last_lang, FAST_SURE = True, -9.0, 0.0, "hi", -0.5
+        def transcribe_fast(self, a): return ""
+        def transcribe(self, a): asked.append(1); return said
+    vc = C.VoiceController(frame_source=[], speaker=type("S", (), {"is_speaking": False, "speaking_until": 0.0})(), stt=Ears(), wake=object(), use_hotkey=False)
+    done = []
+    monkeypatch.setattr(vc, "_act", lambda text, via: done.append((text, via)))
+    vc._handle(C.Utterance([SECOND[:1280]] * 12, [peak] * 12, False, False, False, 100.0, 101.0))
+    assert bool(asked) is (peak > 0) and done == ([("kal mausam", "wake")] if act else [])
+
+
 def test_other_languages_go_to_gemini_when_allowed_and_are_read_here_when_not(ears, monkeypatch):
     ears._big, ears.mode = True, "multi"
     ears.said[stt_cpu.MULTI] = ("Kal mausam kaisa rahega", "hi")
@@ -149,6 +196,7 @@ def test_other_languages_go_to_gemini_when_allowed_and_are_read_here_when_not(ea
     monkeypatch.setattr(geminiears, "transcribe", lambda a: pytest.fail("not allowed to leave this Mac"))
     assert ears.transcribe(SECOND) == "Call mossam"
     ears.said[stt_cpu.MULTI] = ("Quelle heure est-il ?", "fr")
+    monkeypatch.setattr(geminiears, "enabled", lambda: True)                # French is read here even when Gemini may listen
     assert ears.transcribe(SECOND) == "Quelle heure est-il ?" and ears.last_lang == "fr"
     ears.mode, ears.asked = "en", []
     ears.transcribe(SECOND)
@@ -193,6 +241,47 @@ def test_each_kind_of_mac_gets_its_own_packages():
         got = [x.split("==")[0] for x in lines if "==" in x and not x.startswith("#")
                and ("platform_machine" not in x or f'"{chip}"' in x)]
         assert has <= set(got) and not lacks & set(got) and len(got) == len(set(got)), chip
+
+
+def test_the_setup_check_works_before_the_packages_are_there(auto, monkeypatch):
+    from jarvis import doctor
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    monkeypatch.setattr(light, "_weak", None)
+    find = doctor.importlib.util.find_spec
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda m: None if m == "psutil" else find(m))
+    assert any("psutil missing" in what for _, what, _ in doctor.run(mac=False))
+
+
+def test_homebrew_is_found_on_both_kinds_of_mac():
+    for f in ("scripts/run.sh", "scripts/make_app.sh", "jarvis/tools/android.py"):
+        assert "/opt/homebrew/bin:/usr/local/bin" in (ROOT / f).read_text(), f
+
+
+def test_one_bad_look_at_the_sound_devices_is_not_the_end(monkeypatch):
+    """The list grew while it was read: the last answer stands, and the next look asks CoreAudio again."""
+    import ctypes
+    calls = {"bad": False, "n": 1}
+
+    class Lib:
+        def AudioObjectSetPropertyData(self, *a): return 0
+        def AudioObjectGetPropertyDataSize(self, o, a, q, d, size):
+            size._obj.value = 4 * calls["n"]
+            return 0
+        def AudioObjectGetPropertyData(self, o, a, q, d, size, buf): return 1 if calls["bad"] else 0
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(ctypes, "CDLL", lambda p: Lib())
+    monkeypatch.setattr(audio, "_ca", None)
+    monkeypatch.setattr(audio, "_ca_last", None)
+    first = audio.coreaudio_devices()
+    assert first == ((0,), (0,), (0,))
+    calls.update(bad=True, n=2)
+    assert audio.coreaudio_devices() == first
+    calls["bad"] = False
+    assert audio.coreaudio_devices() == ((0, 0),) * 3
+    calls["bad"] = True
+    monkeypatch.setattr(audio, "_ca", None)
+    monkeypatch.setattr(audio, "_ca_last", None)
+    assert audio.coreaudio_devices() is None and audio._ca is False           # it never worked: use the other way
 
 
 # ------------------------------------------------------------------ on a real Mac

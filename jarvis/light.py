@@ -30,8 +30,12 @@ def weak() -> bool:
     """A machine that small jobs already keep busy. It cannot change while Jarvis runs, so it is worked out once."""
     global _weak
     if _weak is None:
-        import psutil
-        _weak = bool(intel_mac() or (os.cpu_count() or 4) <= 4 or psutil.virtual_memory().total < 7.5 * 2 ** 30)
+        _weak = intel_mac() or (os.cpu_count() or 4) <= 4
+        try:
+            import psutil
+            _weak = _weak or psutil.virtual_memory().total < 7.5 * 2 ** 30
+        except ImportError:                                 # the setup check runs before the packages are there
+            pass
     return _weak
 
 

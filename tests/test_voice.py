@@ -711,10 +711,9 @@ def _say_wav(text: str, name: str):
     import tempfile
     d = Path(tempfile.gettempdir()) / "jarvis_e2e"
     d.mkdir(exist_ok=True)
-    aiff, wav_path = d / f"{name}.aiff", d / f"{name}.wav"
+    wav_path = d / f"{name}.wav"
     if not wav_path.exists():
-        sp.run(["say", "-v", "Samantha", "-o", str(aiff), text], check=True)
-        sp.run(["ffmpeg", "-v", "error", "-y", "-i", str(aiff), "-ar", "16000", "-ac", "1", str(wav_path)], check=True)
+        sp.run(["say", "-v", "Samantha", "-o", str(wav_path), "--data-format=LEI16@16000", text], check=True)
     with wave.open(str(wav_path)) as w:
         return np.frombuffer(w.readframes(w.getnframes()), np.int16)
 

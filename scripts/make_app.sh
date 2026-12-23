@@ -38,7 +38,7 @@ cat > "$APP/Contents/MacOS/Jarvis" <<LAUNCH
 # Thin launcher: runs the project's venv. Edit ROOT if you move the project folder.
 ROOT=$ROOT_Q
 cd "\$ROOT"
-export PATH="/opt/homebrew/bin:\$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:\$PATH"
 exec "\$ROOT/.venv/bin/python" -m jarvis.app --open "\$@"
 LAUNCH
 chmod +x "$APP/Contents/MacOS/Jarvis"

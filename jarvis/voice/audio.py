@@ -60,12 +60,13 @@ def _refresh_devices(sd) -> bool:
 
 
 _ca = None
+_ca_last = None
 
 
 def coreaudio_devices():
     """(devices, default input, default output) as CoreAudio numbers them, or None when it cannot be asked.
     Read in this process in well under a millisecond, so looking every few seconds costs nothing."""
-    global _ca
+    global _ca, _ca_last
     import ctypes
     import struct
     import sys
@@ -95,10 +96,12 @@ def coreaudio_devices():
             if _ca.AudioObjectGetPropertyData(1, ctypes.byref(a), 0, None, ctypes.byref(size), buf):
                 raise OSError(what)
             return tuple(buf[:size.value // 4])
-        return read("dev#"), read("dIn "), read("dOut")
+        _ca_last = read("dev#"), read("dIn "), read("dOut")
     except Exception:  # noqa: BLE001 - never without a microphone because of this
-        _ca = False
-        return None
+        # A list that changes while it is read is an error too: then the last answer stands until the next look.
+        if _ca_last is None:
+            _ca = False
+    return _ca_last
 
 
 class MicStream:

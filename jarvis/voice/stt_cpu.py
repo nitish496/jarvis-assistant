@@ -15,6 +15,7 @@ import tarfile
 import threading
 import time
 import urllib.request
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +37,7 @@ FILES = {
 ENGLISH, MULTI = "base.en", "base"
 _NOTE = re.compile(r"\([^)]*\)|\[[^\]]*(?:\]|$)")          # "(static)", "[Music]": a description, not words
 MAX_S = 28.0                                              # Whisper reads at most 30 s at once
+SAME = 0.6                                                # measured: clear clips 0.67 and more, wrong guesses 0.58 and less
 _fetch_lock = threading.Lock()
 
 
@@ -78,7 +80,21 @@ def fetch(name: str = ENGLISH, url: str | None = None) -> None:
 def words(text: str) -> str:
     """What was said, without Whisper's notes about sounds."""
     text = " ".join(_NOTE.sub(" ", text or "").split())
-    return text if re.search(r"\w", text) else ""
+    return spelled(text) if re.search(r"\w", text) else ""
+
+
+# How this model spells the name. It takes no hint, as the one for Apple Silicon does. MEASURED with the Indian English
+# Mac voice and with Hindi speech: Jaramvys, Jaramvass, Jarmvise, Jervis, Jharvess, Jharvish, Hejarves, Higarvis, Jovis.
+_NAME = re.compile(r"\b(?:h[eiy]{1,2}[jg]|j)h?[aeiou]+r+[aeiou]*m?[aeiou]*[vw][aeiouy]+(?:s+|z|sh)e?\b|\bj[ao]v[ei]s\b", re.I)
+# "Java, stop": only as the whole sentence, because people do talk about Java.
+_STOP = re.compile(r"\W*(?:java|javi|jovi)\W+(stop\W*)", re.I)
+
+
+def spelled(text: str) -> str:
+    """The text with the name spelt as the rest of Jarvis knows it."""
+    if m := _STOP.fullmatch(text):
+        return "Jarvis, " + m.group(1)
+    return _NAME.sub("Jarvis", text)
 
 
 class CpuSTT(stt.STT):
@@ -87,6 +103,7 @@ class CpuSTT(stt.STT):
     def __init__(self):
         super().__init__(ENGLISH)
         self._big = None
+        self.foreign = False            # did the quick pass hear a language that is not English?
 
     def _model(self, name: str):
         self._last_use = time.time()
@@ -110,6 +127,7 @@ class CpuSTT(stt.STT):
             s.accept_waveform(16000, a[i:i + step])
             model.decode_stream(s)
             out.append(words(s.result.text))
+            self.foreign = "foreign language" in s.result.text.lower()
             if i == 0 and name != ENGLISH:
                 lang = s.result.lang or "en"
         self._last_use = time.time()
@@ -141,14 +159,33 @@ class CpuSTT(stt.STT):
     def transcribe_fast(self, audio_i16: np.ndarray) -> str:
         with self._lock:
             text, _ = self._hear(audio_i16, ENGLISH)
+            self.foreign = self.foreign and self._many()
         self.fast_lp = -9.0 if self._many() else 0.0         # English only: there is no better model to ask again
         return "" if text.lower() in stt.JUNK else text
+
+    def doubt(self, audio_i16: np.ndarray, text: str) -> None:
+        """Sets last_lp for a clip without the name in it. Whisper gives no confidence here, so the clip is heard again with
+        some noise added: clear speech gives the same words, a guess at a distant television gives others."""
+        if self.last_lang in ("cloud", "te-cloud") or not text:
+            return
+        a = audio_i16.astype(np.float32)
+        noise = np.random.default_rng(0).normal(0, 0.3 * float(np.sqrt(np.mean(a ** 2))), len(a))
+        with self._lock:
+            again, _ = self._hear(np.clip(a + noise, -32768, 32767).astype(np.int16), ENGLISH if self.last_lang == "en" else MULTI)
+        again = stt.clean(again) if self.last_lang != "en" else stt.fix_words(stt.clean(again))
+        x, y = (re.findall(r"\w+", t.lower()) for t in (text, again))
+        if len(x) < 3:                                       # one or two words: compare the letters
+            x, y = "".join(x), "".join(y)
+        self.last_lp = 0.0 if SequenceMatcher(None, x, y).ratio() >= SAME else -2.0
 
     def transcribe(self, audio_i16: np.ndarray) -> str:
         with self._lock:
             self.last_lp, self.last_lang = 0.0, "en"
             if self._many():
                 text, lang = self._hear(audio_i16, MULTI)
+                if lang in self.LOCAL_LANGS and text:        # read on this Mac, as the README promises
+                    self.last_lang = lang
+                    return stt.clean(text)
                 if lang != "en" and text:
                     from . import geminiears
                     if geminiears.enabled() and geminiears.MIN_S <= len(audio_i16) / 16000 <= geminiears.MAX_S:
@@ -159,8 +196,5 @@ class CpuSTT(stt.STT):
                         if got:
                             self.last_lang = "te-cloud" if stt.has_telugu(got) else "cloud"
                             return stt.clean(got) if geminiears.foreign_script(got) else stt.fix_words(stt.clean(got))
-                    if lang in self.LOCAL_LANGS:
-                        self.last_lang = lang
-                        return stt.clean(text)
             text, _ = self._hear(audio_i16, ENGLISH)
             return stt.fix_words(stt.clean(text))

@@ -20,6 +20,7 @@ PACKAGES = {
     "anthropic": "answers from Claude",
     "aiohttp": "the dashboard",
     "numpy": "the voice",
+    "psutil": "battery and processor readings",
     "sounddevice": "hearing you through the microphone",
     ("sherpa_onnx" if config.STT_ENGINE == "cpu" else "mlx_whisper"): "understanding speech",
     "openwakeword": "the wake word 'Jarvis'",

@@ -880,7 +880,10 @@ class VoiceController:
         quick = None
         if not (u.ptt or followup or convo or self.dictating or u.cut):
             quick = self.stt.transcribe_fast(audio)
-            if not quick or not strip_wake(quick)[0] and not wake_anywhere(quick)[0]:
+            # The quick model on Intel knows only English. When it says "another language" and the wake model heard
+            # something like the name, the full transcription decides (it must still contain the name).
+            other = getattr(self.stt, "foreign", False) and max(u.scores[:FIRST_WINDOW] or [0.0]) >= PREFILTER_BUSY
+            if not other and (not quick or not strip_wake(quick)[0] and not wake_anywhere(quick)[0]):
                 self.stats["transcribed"] += 1
                 self.log(f"[voice] quick check: {quick!r} (no wake word, not transcribed in full)")
                 self._decide("ignored-nowakeword", quick)
@@ -969,6 +972,8 @@ class VoiceController:
                 bool(u.speaking), self.speaker.is_speaking, self.speaker.speaking_until, time.time()):
             self._decide("ignored-own-voice", text)          # root fix for him talking to himself
             return
+        if convo and not followup and hasattr(self.stt, "doubt"):
+            self.stt.doubt(audio, text)
         if convo and not followup and self._convo_hears(text):
             return
         if followup:
