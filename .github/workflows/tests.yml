@@ -33,10 +33,12 @@ jobs:
     # started by hand (Actions > tests > Run workflow) and for every release tag, not on every push.
     name: Tests (macOS, Apple Silicon)
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-14
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: The notch app builds
+        run: scripts/build_notch.sh
       - uses: astral-sh/setup-uv@v6
       - run: uv venv --python 3.12 .venv
       - run: uv pip install --python .venv/bin/python -r requirements.txt
