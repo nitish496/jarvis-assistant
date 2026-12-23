@@ -32,10 +32,10 @@ def summary(now: float | None = None) -> dict:
     if len(running) == 1:                        # one job with a plan: how far it is
         plan = jobs.plan_of(running[0])
         at = next((n for n, s in enumerate(plan, 1) if s["state"] == "now"), 0)
-        now_at = f", step {at} of {len(plan)}" if at else ""
+        now_at = f"Working: step {at} of {len(plan)}" if at else ""
     cut = sum(1 for j in all_jobs if j["status"] == jobs.INTERRUPTED and not j.get("again")
               and now - j.get("ended_ts", 0) < 24 * 3600)
-    headline = ", ".join(needs) if needs else ("Working on {} job{}".format(len(running), "s" if len(running) != 1 else "") + now_at
+    headline = ", ".join(needs) if needs else (now_at or "Working on {} job{}".format(len(running), "s" if len(running) != 1 else "")
                                               if running else f"{cut} job{'s' if cut != 1 else ''} cut off by a restart"
                                               if cut else "Nothing needs you")
     return {

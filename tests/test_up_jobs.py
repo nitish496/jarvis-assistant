@@ -241,7 +241,7 @@ def test_progress_is_said_in_plain_words():
     jobs.mark_plan(i, 1)
     jobs.set_fields(i, started_at=time.time() - 130)
     assert ask("how is the job going?") == f"{GOAL}. It is on step 2 of 3: {PLAN[1]}. It has been running for 2 minutes."
-    assert status.summary()["headline"] == "Working on 1 job, step 2 of 3"
+    assert status.summary()["headline"] == "Working: step 2 of 3"
     jobs.request_approval(i, "send_mail", {}, "Send a mail to Asha")
     assert ask("how is the job going?") == f"{GOAL}. It is waiting for your yes: Send a mail to Asha."
 
@@ -449,7 +449,7 @@ def test_an_addition_reaches_the_agent_as_his_own_message(monkeypatch, tool):
     j = asyncio.run(go())
     last = client.requests[1]["messages"][-1]["content"][-1]
     assert last["type"] == "text" and last["text"].startswith(f'{agents.ADDED} "check the weight"')
-    assert j["notes"][0]["given"] and jobs.plan_of(j)[-1]["text"] == "check the weight" and jobs.plan_of(j)[-1]["his"]
+    assert j["notes"][0]["given"] and [s["text"] for s in jobs.plan_of(j)] == PLAN[:-1] + ["Check the weight", PLAN[-1]] and jobs.plan_of(j)[-2]["his"]
 
 
 def test_an_addition_during_the_report_makes_another_round(monkeypatch):

@@ -82,7 +82,7 @@ def _source(line: str, found: list) -> None:
     m = _URL.search(line)
     url = safe_url(_trim_url(m.group())) if m else ""
     line = re.sub(r"^\s*(?:[-*•] +|\[?\d{1,2}[.)\]] +)+", "", line)
-    title = jobs.one_line((line.replace(_trim_url(m.group()), " ") if m else line).strip(" -*•:;,()[]<>|\t"), 120)
+    title = jobs.one_line((line.replace(_trim_url(m.group()), " ") if m else line).strip(" -*•:;,()[]<>|\t" if m else " -*•\t"), 120)
     if url and any(s["url"] == url for s in found) or not (url or title):
         return
     if url and _URL.search(title):

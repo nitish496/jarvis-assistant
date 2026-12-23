@@ -203,7 +203,12 @@
     const items = jobs.slice().reverse().map((j) => ({ key: String(j.id), cls: `job job-${j.status}${j === newest || isLive(j) ? "" : " old"}`, rows: jobRows(j, j === newest) }));
     const now = items.map((i) => i.key + i.cls + i.rows.map((r) => r.key)).join();
     if (now !== shape) { shape = now; movedAt = performance.now(); }
+    const at = list.contains(document.activeElement) ? document.activeElement.closest("li[data-key]") : null;
     patch(list, items);
+    if (at && at.isConnected && !list.contains(document.activeElement)) {       // its button went away: the keyboard stays in the card
+      const next = at.querySelector("button:not([disabled]), summary");
+      if (next) next.focus({ preventScroll: true });
+    }
   }
   setInterval(() => { if (lastJobs.some(isLive) && list.offsetParent) render(lastJobs); }, 15000);      // the running time
 
@@ -220,7 +225,7 @@
     if (!b || b.disabled) return;
     if (ev.detail && performance.now() - movedAt < 400) return;   // the list has just moved: this click was meant for what was here
     if (b.dataset.stop) send({ type: "job_stop", job: b.dataset.stop });
-    else if (b.dataset.again) send({ type: "job_again", job: b.dataset.again });
+    else if (b.dataset.again) { if (send({ type: "job_again", job: b.dataset.again })) b.disabled = true; setTimeout(() => { b.disabled = false; }, 4000); }
     else if (b.dataset.save) { if (send({ type: "job_save", job: b.dataset.id, to: b.dataset.save })) b.disabled = true; setTimeout(() => { b.disabled = b.textContent.startsWith("Saved"); }, 4000); }
     else if (b.dataset.copy) {
       const j = lastJobs.find((x) => String(x.id) === b.dataset.copy);

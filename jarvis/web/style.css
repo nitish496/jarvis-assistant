@@ -267,7 +267,7 @@ h2.lbl, .panel h2 { margin: 0; font: 400 11px var(--mono); letter-spacing: .1em;
 .job-plan .now { color: #fff; font-weight: 500; }
 .job-plan .now i { border: 3.5px solid var(--acc-ink); }
 .job-waiting .job-plan .now i { border-color: var(--warn); }
-.job-plan em { margin-left: 7px; font: 400 11.5px var(--sans); color: var(--dim); }
+.job-plan em { margin-left: 7px; font: 400 11.5px var(--sans); color: var(--dim); white-space: nowrap; }
 .job-now { margin-top: 9px; font-size: 12.5px; color: var(--dim2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-now.wait { color: #e8c27a; white-space: normal; overflow-wrap: anywhere; }
 .job-out { margin: 6px 0 0; font-size: 13px; color: #e8c27a; overflow-wrap: anywhere; }

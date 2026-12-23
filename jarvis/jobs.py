@@ -312,7 +312,7 @@ def one_line(text, limit: int) -> str:
 
 
 def _note_step(note: dict) -> dict:
-    return {"text": note["text"], "his": True}
+    return {"text": note["text"][:1].upper() + note["text"][1:], "his": True}
 
 
 def plan_of(job: dict) -> list[dict]:
@@ -338,7 +338,8 @@ def set_plan(job_id: str, steps: list) -> Optional[dict]:
     def fn(j):
         if j.get("plan") or j["status"] in FINISHED:
             return
-        j["plan"] = [{"text": c} for c in clean] + [_note_step(n) for n in j.get("notes", [])]
+        plan = [{"text": c} for c in clean]
+        j["plan"] = plan[:-1] + [_note_step(n) for n in j.get("notes", [])] + plan[-1:]
         j["plan_done"] = 0
         j["log"].append({"at": _now(), "text": f"Made a plan of {len(clean)} steps."})
     return _update(job_id, fn)
@@ -382,7 +383,8 @@ def add_note(job_id: str, text: str) -> str:
         else:
             notes.append({"text": text, "at": _now(), "given": False})
             if j.get("plan"):
-                j["plan"].append(_note_step(notes[-1]))
+                at = len(j["plan"]) - ((j.get("plan_done") or 0) < len(j["plan"]))      # before the last step, the report
+                j["plan"].insert(at, _note_step(notes[-1]))
             j["log"].append({"at": _now(), "text": f"You added: {text}"})
     return why[0] if _update(job_id, fn) else "There is no such job, sir."
 
