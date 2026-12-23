@@ -70,8 +70,8 @@ _NOTED = re.compile(r"(.+) exam today\. Good luck, sir\.")       # the morning r
 
 def noted(items: list[dict]) -> list[tuple[str, dt.date]]:
     """The exams he noted with add_exam, read back from their reminders: (subject, day)."""
-    return [(m.group(1), dt.date.fromtimestamp(x.get("at", 0))) for x in items
-            if not x.get("done") and (m := _NOTED.fullmatch(str(x.get("title", ""))))]
+    return [(m.group(1), dt.date.fromtimestamp(x["at"])) for x in items
+            if x.get("at") and not x.get("done") and (m := _NOTED.fullmatch(str(x.get("title", ""))))]
 
 
 register(Tool("add_exam", "Note an exam date: Jarvis reminds him a week, three days and the evening before (offering a study summary) and on "

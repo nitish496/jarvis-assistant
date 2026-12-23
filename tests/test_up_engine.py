@@ -70,7 +70,7 @@ def ran(monkeypatch):
         calls.append((name, inp))
         await asyncio.sleep(0)
         return True, "Added it."
-    monkeypatch.setattr(registry, "execute", execute)
+    monkeypatch.setattr(registry, "execute_for_yes", execute)
     monkeypatch.setattr(personal, "calendar_rows", lambda a, b: [])
     return calls
 
@@ -248,12 +248,15 @@ def test_later_comes_back_after_three_hours(hub, monkeypatch):
     assert len(look(hub, at(18, 5), tasks=[task()])) == 1
 
 
-def test_expired_unseen_is_offered_again_seen_is_not(hub, monkeypatch):
-    for there, again in ((False, 1), (True, 0)):
-        S.FILE.unlink(missing_ok=True)
-        monkeypatch.setattr(power, "away", lambda limit, there=there: not there)
-        look(hub, tasks=[task()])
-        assert len(look(hub, at(20), tasks=[task()])) == again
+def test_an_hour_that_went_by_is_offered_once_more_when_it_is_nearly_due(hub):
+    look(hub, tasks=[task()])                                   # 4 to 5:30
+    assert look(hub, at(16, 30), tasks=[task()]) == []          # not at once
+    again, = look(hub, at(20), tasks=[task()])
+    assert "8 to 9:30 am tomorrow" in again["title"] and S._load()["kinds"].get("deadline", {}).get("passes", 0) == 0
+    assert look(hub, at(12, day=1), tasks=[task()]) == []       # and then no more
+    look(hub, tasks=[task("Essay")])
+    asyncio.run(S.answer(S.open_items(NOW.timestamp())[0]["id"], "no", hub))
+    assert look(hub, at(20), tasks=[task("Essay")]) == []       # a no stays a no
 
 
 def test_a_damaged_file_is_set_aside(hub):
@@ -295,9 +298,9 @@ def test_a_yes_sets_the_count_back(hub, ran):
 def test_never_stops_the_kind_and_off_stops_all(hub):
     x, = look(hub, tasks=[task()])
     asyncio.run(S.answer(x["id"], "never", hub))
-    assert look(hub, tasks=[task("Other")]) == [] and hub.events[-1] == {"type": "proactive", "on": True, "muted": ["deadline"]}
+    assert look(hub, tasks=[task("Other essay")]) == [] and hub.events[-1] == {"type": "proactive", "on": True, "muted": ["deadline"]}
     S.unmute("deadline", hub)
-    assert look(hub, tasks=[task("Other")])
+    assert look(hub, tasks=[task("Other essay")])
     S.set_on(False, hub)
     assert S.open_items() == [] and [e for e in hub.events if e["type"] == "suggestions"][-1]["items"] == []
 
@@ -489,7 +492,7 @@ def test_prepare_reply_only_drafts(monkeypatch):
         return True
     monkeypatch.setattr(mail, "_running", running)
     monkeypatch.setattr(prepared, "prepare_for", rows.extend)
-    ok, out = asyncio.run(registry.execute("prepare_reply", {"sender": "Asha", "subject": "Hi", "message_id": "<a@example.com>"}))
+    ok, out = asyncio.run(registry.execute_for_yes("prepare_reply", {"sender": "Asha", "subject": "Hi", "message_id": "<a@example.com>"}))
     assert ok and "nothing is sent" in out and rows[0]["source"] == "mailapp" and rows[0]["id"] == "<a@example.com>"
 
 
@@ -504,9 +507,9 @@ def test_open_related_opens_documents_only(monkeypatch, tmp_path):
     for n in ("a.pdf", "b.command", ".env"):
         (tmp_path / n).write_text("x")
     items = [{"kind": "file", "ref": str(tmp_path / n)} for n in ("a.pdf", "b.command", ".env")]
-    ok, out = asyncio.run(registry.execute("open_related", {"items": items}))
+    ok, out = asyncio.run(registry.execute_for_yes("open_related", {"items": items}))
     assert ok and opened == [str(tmp_path / "a.pdf")] and out == "Opened 1 of 3."
-    asyncio.run(registry.execute("open_related", {"items": [{"kind": "mail", "ref": "<a&b@example.com>"}]}))
+    asyncio.run(registry.execute_for_yes("open_related", {"items": [{"kind": "mail", "ref": "<a&b@example.com>"}]}))
     assert opened[-1] == "message://%3Ca%26b%40example.com%3E"
 
 
@@ -520,7 +523,7 @@ def test_gather_starts_no_app_and_sends_nothing_to_the_cloud(hub, monkeypatch):
     monkeypatch.setattr(registry, "sh", sh)
     monkeypatch.setattr(personal, "calendar_rows", lambda a, b: [ev("Thermodynamics", at(15, 20), at(16))])
     monkeypatch.setattr(tasks, "list_tasks", lambda: [task()])
-    monkeypatch.setattr(mailwatch, "last_rows", [letter("Fee due Wednesday", source="uni", score=4)])
+    monkeypatch.setattr(mailwatch, "last_rows", [letter("Assignment due Wednesday", source="uni", score=4)])
     hub.provider = "local"
     hub.spawn_agent = lambda *a: pytest.fail("no model may be used to find a suggestion")
     d = asyncio.run(S.gather(NOW))
@@ -639,6 +642,6 @@ def test_no_line_when_the_calendar_was_not_read():
 @pytest.mark.parametrize("events,due,line", [
     ([], 0, "A clear day: nothing on the calendar and nothing due."), ([], 1, "A light day. Nothing on the calendar, 1 thing due."),
     ([ev("A", at(9), at(10))], 0, "A light day. Nothing more on the calendar."), ([ev("Trip", at(0), at(0, day=1), all_day=True)], 0, "A light day."),
-    ([ev("A", at(16), at(17, 30))], 4, "A full day. Free after 5:30 pm."), ([ev("A", at(20), at(2, day=1))], 0, "A light day.")])
+    ([ev("A", at(16), at(17, 30))], 4, "A full day. Free after 5:30 pm."), ([ev("A", at(20), at(2, day=1))], 0, "A light day. Free until 8 pm.")])
 def test_the_day_in_a_line(events, due, line):
     assert S.day_line(events, due, NOW) == line

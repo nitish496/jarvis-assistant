@@ -135,9 +135,17 @@ def calendar_rows(start: dt.datetime, end: dt.datetime) -> list[dict] | None:
         return {"start": _at(e.startDate()), "end": _at(e.endDate()), "all_day": bool(e.isAllDay()),
                 "title": " ".join(str(e.title() or "").split()), "place": " ".join(str(e.location() or "").split()),
                 "busy": int(e.availability()) != 1,                                             # 1: he marked it "free"
-                "out": int(e.status()) == 3 or _skipped(str(e.calendar().title() or ""))}       # 3: cancelled
+                "out": int(e.status()) == 3 or _declined(e) or _skipped(str(e.calendar().title() or ""))}       # 3: cancelled
     rows = _eventkit(start, end, row, may_ask=False)
     return None if rows is None else sorted((r for r in rows if not r["out"]), key=lambda r: r["start"])
+
+
+def _declined(e) -> bool:
+    """He answered no to this invitation (EKParticipantStatusDeclined is 3)."""
+    try:
+        return any(p.isCurrentUser() and int(p.participantStatus()) == 3 for p in e.attendees() or [])
+    except Exception:  # noqa: BLE001 - an event without guests, or an older macOS
+        return False
 
 
 def _skipped(calendar: str) -> bool:

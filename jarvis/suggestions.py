@@ -30,6 +30,7 @@ EVERY = 300                    # seconds between looks (a class 10 to 30 minutes
 MAIL_EVERY = 900               # ... and between questions to the Mail app
 MAX_OPEN, PER_KIND = 5, 2
 SPOKEN_A_DAY = 2
+UNANSWERED = 4                 # so many said aloud in a row without any answer: from then on at most one a day
 ANSWER_FOR = 75                # seconds a spoken "yes" counts for what he just heard (saying it takes some of them)
 LATER = 3 * 3600
 KEEP = 60 * 86400              # how long an answered one is remembered, so it is not offered again
@@ -59,10 +60,12 @@ def _clock(t: dt.datetime, ampm: bool = True) -> str:
 
 def _day(day: dt.date, today: dt.date) -> str:
     n = (day - today).days
-    return {-1: "yesterday", 0: "today", 1: "tomorrow"}.get(n) or f"on {day:%A}"
+    return {-1: "yesterday", 0: "today", 1: "tomorrow"}.get(n) or (f"on {day:%A}" if abs(n) < 7 else f"on {day:%A %-d %B}")
 
 
 def _span(a: dt.datetime, b: dt.datetime) -> str:
+    if a.date() != b.date() and b - a > dt.timedelta(hours=6):
+        return f"{a:%A} {_clock(a)} to {b:%A} {_clock(b)}"
     return f"{_clock(a, a.strftime('%p') != b.strftime('%p'))} to {_clock(b)}"
 
 
@@ -98,7 +101,7 @@ _LENGTHS = (90, 60)                             # minutes worth blocking
 
 def _clear(events: list[dict], reminders: list[dict], a: dt.datetime, b: dt.datetime) -> bool:
     return not any(e["busy"] and e["start"] < b and e["end"] > a for e in events) and \
-        not any(a.timestamp() - 1800 < x.get("at", 0) < b.timestamp() for x in reminders if not x.get("done"))
+        not any(a.timestamp() - 1800 < (x.get("at") or 0) < b.timestamp() for x in reminders if not x.get("done"))
 
 
 def free_slot(events: list[dict], reminders: list[dict], now: dt.datetime, until: dt.datetime,
@@ -117,77 +120,144 @@ def free_slot(events: list[dict], reminders: list[dict], now: dt.datetime, until
     return None
 
 
-# Errands: over in minutes, so no time is blocked for them.
+# Time is offered only for what takes time and has a name for it: a list of work, not a list of exceptions, so "Haircut",
+# "Gym" or "Watch the final" never get 90 minutes.
+_WORK = re.compile(
+    r"\b(?:assignments?|homework|reports?|essays?|projects?|problem sets?|psets?|worksheets?|problem sheets?|thesis|dissertation|"
+    r"papers?|presentations?|slides|slide deck|deck|poster|record book|lab (?:record|file|manual|work)|labs? \d+|case stud(?:y|ies)|"
+    r"proposals?|drafts?|applications?|portfolio|resume|résumé|cv|chapters?|exercises|coding|coursework|capstone|"
+    r"research|revision|syllabus|readme)\b"
+    r"|^(?:please |start |finish |complete |continue )*(?:study|revise|learn|prepare|prep|practi[sc]e|write|read|solve|code|build|"
+    r"design|implement|debug|research|summari[sz]e|finish|work on)\b", re.I)
+# Errands, even with such a word in them: over in minutes, or not done at a desk.
 _ERRAND = re.compile(r"^(?:buy|call|ring|phone|pay|pick up|book|text|message|mail|email|send|reply|return|renew|order|collect|"
-                     r"take|water|clean|wash|get|ask|tell|drop|cancel|check|print|charge|recharge)\b", re.I)
+                     r"take|water|clean|wash|get|ask|tell|drop|cancel|check|print|charge|recharge|attend|go|watch|meet|visit|join|"
+                     r"bring|pack|remind)\b", re.I)
 _EXAM = re.compile(r"\b(?:exam|examination|midterm|quiz|viva)s?\b", re.I)
-_BLOCKED = re.compile(r"^(?:work on|study|revis\w+|prep\w*)\b", re.I)
+_AN_EXAM = re.compile(r"^(?:exam|examination|midterm|quiz)s?\b|\b(?:exam|examination|midterm|quiz|viva)s?(?: voce)?"
+                      r"(?:\W+(?:\d+|[ivx]+|part \w+|paper \w+))?\W*(?:\([^)]*\)\W*)?$", re.I)
+_NOT_AN_EXAM = re.compile(r"\b(?:results?|party|night|duty|forms?|fees?|holidays?|leave|break|over|end of|after|with|revision|prep\w*|"
+                          r"study|lunch|dinner|birthday|meeting|registration|review|discussion|marks|ticket|schedule|timetable|cancelled|"
+                          r"postponed|no)\b", re.I)
+_BLOCKED = re.compile(r"^(?:work on|study|revis\w+|prep\w*|practi[sc]e|write|read|learn|solve|finish)\b[: ]*", re.I)
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}"
-_DUE = re.compile(r"\b(?:due|by|before|deadline|last date|last day|closes|until)\b(?:\s+(?:is|on|for|to submit|by|date))*[\s:,-]*"
-                  r"(?P<day>today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}(?:st|nd|rd|th)?\s+"
-                  + _MONTH + r"|" + _MONTH + r"\s+\d{1,2}(?:st|nd|rd|th)?|\d{4}-\d\d-\d\d)\b", re.I)
+_WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+# "before Friday" and "until Friday" are left out: they say when something opens or stays shut as often as when it is due.
+_DUE = re.compile(r"\b(?:due|by|deadline|last date|last day)\b(?:\s+(?:is|on|for|to submit|by|date|now|extended|to))*[\s:,-]*"
+                  rf"(?:(?:{_WEEKDAY},?\s+(?:the\s+)?)?(?P<date>\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH}|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?|"
+                  r"\d{4}-\d\d-\d\d)(?:,?\s+(?P<year>20\d\d))?"
+                  rf"|(?P<day>today|tonight|tomorrow|{_WEEKDAY})(?!,?\s*\(?\d{{1,2}}\s*[/.-]\s*\d))\b", re.I)
+_NEWS = re.compile(r"\b(?:closed|suspended|received|receipt|paid|results?|marks|opens?|opening|cancell?ed|postponed|graded|released|"
+                   r"was due|were due|submitted|completed|thank(?:s| you)|confirmation|published)\b", re.I)
 
 
 def mail_due(row: dict, today: dt.date) -> dt.date | None:
     """The day a mail's subject says something is due. "Friday" and "tomorrow" count from the day it came, so without
-    that day only a full date is taken."""
+    that day only a full date is taken. A full date beside a weekday is the one that counts."""
     from jarvis.tasks import parse_due
     m = _DUE.search(str(row.get("subject", "")))
     if not m:
         return None
     came = dt.date.fromtimestamp(row["at"]) if row.get("at") else None
-    if came is None and not re.search(r"\d", m["day"]):
+    if came is None and not m["date"]:
         return None
-    iso = parse_due(f"by {m['day']}", came or today)
-    return dt.date.fromisoformat(iso) if iso else None
+    iso = parse_due(f"by {m['date'] or m['day']}", came or today)
+    if not iso or (m["year"] and iso[:4] != m["year"]):
+        return None
+    return dt.date.fromisoformat(iso)
+
+
+def _mail_work(subject: str) -> str:
+    """What a mail wants done, without "Re:" and without the date behind it; "" when it only tells him something."""
+    if _NEWS.search(subject):
+        return ""
+    name = re.sub(r"^(?:(?:re|fwd?|reminder|gentle reminder|important|urgent)\s*[:!-]\s*)+", "", subject.strip(), flags=re.I)
+    cut = min((m.start() for m in (_DUE.search(name), re.search(r"\b(?:due|deadline|last date|last day)\b", name, re.I)) if m), default=len(name))
+    name = name[:cut].strip(" ,;:-–(") or name
+    return name if _WORK.search(name) and not _ERRAND.match(name) else ""
+
+
+def _is_exam(title: str) -> bool:
+    return bool(_AN_EXAM.search(title)) and not _NOT_AN_EXAM.search(title) and not _ERRAND.match(title)
+
+
+_FILLER = {"the", "a", "an", "for", "of", "in", "to", "due", "submit", "submission", "finish", "complete", "my", "do", "and", "on", "work"}
+
+
+def _bare(title: str) -> set[str]:
+    return {"exam" if _EXAM.fullmatch(w) else w for w in names.words(title)} - _FILLER
+
+
+def _same(a: str, b: str) -> bool:
+    """Two names for one piece of work: "OS assignment 2" and "Submit OS Assignment 2", "Physics exam" and "Physics midterm"."""
+    x, y = _bare(a), _bare(b)
+    return bool(x) and bool(y) and (x <= y or y <= x)
 
 
 def _due_things(data: dict, now: dt.datetime):
-    """(title, day it is due, done by this moment, where it comes from, sources that can take it back)."""
+    """(title, day it is due, done by this moment, where it comes from, sources that can take it back, is it an exam)."""
     from jarvis.tools import exams
     end = dt.timedelta(hours=data["hours"][1])
     midnight = dt.datetime.combine
     for t in data["tasks"]:
-        if re.fullmatch(r"\d{4}-\d\d-\d\d", str(t.get("due"))) and not t.get("done") and not _ERRAND.match(t["title"]):
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", str(t.get("due"))) and not t.get("done") and _WORK.search(t["title"]) \
+                and not _ERRAND.match(t["title"]):
             day = dt.date.fromisoformat(t["due"])
-            yield t["title"], day, midnight(day, dt.time()) + end, "On your task list", ["calendar", "tasks"]
+            yield t["title"], day, midnight(day, dt.time()) + end, "On your task list", ["calendar", "tasks"], False
     for subject, day in exams.noted(data["reminders"]):
-        yield f"{subject} exam", day, midnight(day, dt.time()), "An exam you noted", ["calendar", "tasks"]
+        yield f"{subject} exam", day, midnight(day, dt.time()), "An exam you noted", ["calendar", "tasks"], True
     for e in data["events"] or []:
-        if _EXAM.search(e["title"]) and not _BLOCKED.match(e["title"]) and e["start"] > now:
-            yield e["title"], e["start"].date(), e["start"], "In your calendar", ["calendar"]
-    for r in data["mail"] or []:
+        if _is_exam(e["title"]) and e["start"] > now:
+            yield e["title"], e["start"].date(), e["start"], "In your calendar", ["calendar"], True
+    for r in sorted(data["mail"] or [], key=lambda r: -(r.get("at") or 0)):      # the newest word on a deadline counts
         day = mail_due(r, now.date()) if r.get("score", 0) >= 2 else None
-        if day:                                 # (reading the mail does not do the work, so nothing takes this one back)
-            yield r["subject"], day, midnight(day, dt.time()) + end, f"Mail from {r['sender']}", []
+        if day and (name := _mail_work(r["subject"])):    # (reading the mail does not do the work, so nothing takes this one back)
+            yield name, day, midnight(day, dt.time()) + end, f"Mail from {r['sender']}", [], False
 
 
 def find_deadlines(data: dict, now: dt.datetime, held: dict | None = None) -> list[dict]:
     """Something due within 3 days, and a free slot for it. No slot, or a calendar that cannot be read: nothing is said.
-    held: the slots already offered (key -> (start, end)), kept while they are still free."""
+    held: the slots already offered (key -> (start, end)), kept while they are still free. No hour is offered twice."""
     if data["events"] is None:
         return []
-    out = []
-    for title, day, until, source, needs in _due_things(data, now):
+    out, held = [], {k: v for k, v in (held or {}).items() if k.startswith("deadline:")}
+    seen = [(t["title"], None, False) for t in data["tasks"] if t.get("done")]          # done: no mail about it brings it back
+    mails: list[str] = []
+    things = []
+    for thing in _due_things(data, now):
+        title, day, exam = thing[0], thing[1], thing[5]
+        if any(_same(title, t) and (d is None or abs((d - day).days) <= (1 if exam or x else 0)) for t, d, x in seen):
+            continue
+        if thing[3].startswith("Mail from"):
+            if any(_same(title, t) for t in mails):
+                continue                        # an older mail, with the day it was due before
+            mails.append(title)
+        seen.append((title, day, exam))
+        things.append(thing)
+    for title, day, until, source, needs, exam in sorted(things, key=lambda x: x[1]):
         left = (day - now.date()).days
-        if not 0 <= left <= 3 or any(_BLOCKED.match(e["title"]) and e["end"] > now and fits(title, e["title"])
-                                     for e in data["events"]):
+        # (a revision plan has something for every day: each is brought up when its day is near, not three days ahead)
+        if not 0 <= left <= (1 if re.match(r"revis", title, re.I) else 3) or any(_BLOCKED.match(e["title"]) and e["end"] > now and
+                                     (fits(title, e["title"]) or _same(title, _BLOCKED.sub("", e["title"]))) for e in data["events"]):
             continue                            # not near, or he already has time set aside for it
-        name, key = _clean(title), f"{' '.join(names.words(title))[:80]}:{day}"
-        a, b = (held or {}).get(f"deadline:{key}") or (None, None)
-        if not (a and a > now and b <= until and _clear(data["events"], data["reminders"], a, b)):
-            slot = free_slot(data["events"], data["reminders"], now, until, data["hours"])
+        name, key = _clean(title), f"deadline:{' '.join(names.words(title))[:80]}:{day}"
+        taken = data["events"] + [{"busy": True, "start": x, "end": y} for k, (x, y) in held.items() if k != key]
+        a, b = held.get(key) or (None, None)
+        if not (a and a > now and b <= until and _clear(taken, data["reminders"], a, b)):
+            slot = free_slot(taken, data["reminders"], now, until, data["hours"])
             if slot is None:
                 continue
             a, b = slot
+        held[key] = (a, b)
         when, due = f"{_span(a, b)} {_day(a.date(), now.date())}", _day(day, now.date())
-        verb = "is" if _EXAM.search(title) else "is due"
-        out.append(_offer("deadline", key, f"Block {when} for “{name}”?", f"“{name}” {verb} {due}, and that time is free.",
+        verb = "is due" if not exam else "start" if re.search(r"s$", name) and not re.search(r"physics$|maths?$", name, re.I) else "is"
+        block = name if _BLOCKED.match(name) else f"Study for: {name}" if exam else f"Work on: {name}"
+        out.append(_offer("deadline", key.partition(":")[2], f"Block {when} for “{name}”?", f"“{name}” {verb} {due}, and that time is free.",
                           "Block it", "add_calendar_event",
-                          {"title": f"Work on: {name}", "start": f"{a:%Y-%m-%d %H:%M}", "minutes": int((b - a).seconds / 60)},
+                          {"title": block, "start": f"{a:%Y-%m-%d %H:%M}", "minutes": int((b - a).seconds / 60)},
                           expires=a.timestamp(), weight=90 if left <= 1 else 70, evidence=[source, f"Free {when}"],
                           say=f"Sir, “{name}” {verb} {due}. Shall I block {when} for it?" if left <= 1 else "",
-                          needs=needs, slot=[a.timestamp(), b.timestamp()]))
+                          needs=needs, slot=[a.timestamp(), b.timestamp()], near=left <= 1))
     return out
 
 
@@ -195,20 +265,26 @@ def _other_place(a: str, b: str) -> bool:
     """Two real places apart. Rooms of one building ("AB1-204", "AB2-110") and online links are not."""
     if any(not p or re.search(r"https?:|zoom|teams|meet|online", p, re.I) for p in (a, b)):
         return False
-    wa, wb = ({w for w in re.sub(r"\d", " ", " ".join(names.words(p))).split() if w not in _COMMON | {"floor", "block"}}
+    wa, wb = ({w for w in re.sub(r"\d", " ", " ".join(names.words(p))).split() if len(w) > 1 and w not in _COMMON | {"floor", "block", "building"}}
               for p in (a, b))
     return bool(wa) and bool(wb) and not wa & wb
 
 
+def _one_thing(a: dict, b: dict) -> bool:
+    """One class in two calendars, or a quiz inside its own lab hour."""
+    return (a["start"], a["end"]) == (b["start"], b["end"]) and (fits(a["title"], b["title"]) or fits(b["title"], a["title"])) or \
+        a["place"] == b["place"] and (fits(a["title"], b["title"]) or fits(b["title"], a["title"]))
+
+
 def find_clashes(data: dict, now: dt.datetime) -> list[dict]:
-    rows = [e for e in data["events"] or [] if not e["all_day"] and e["busy"] and e["start"] > now]
+    rows = [e for e in data["events"] or [] if not e["all_day"] and e["busy"] and e["start"] > now and e["end"] > e["start"]]
     out = []
     for i, a in enumerate(rows):
         for b in rows[i + 1:]:
             if b["start"] - a["end"] >= dt.timedelta(minutes=5):
                 break
             overlap = b["start"] < a["end"]
-            if a["title"] == b["title"] or not (overlap or _other_place(a["place"], b["place"])):
+            if a["title"] == b["title"] or _one_thing(a, b) or not (overlap or _other_place(a["place"], b["place"])):
                 continue                        # (the same event in two calendars is no clash)
             x, y, when = _clean(a["title"]), _clean(b["title"]), f"{_day(b['start'].date(), now.date())} at {_clock(b['start'])}"
             title = f"“{x}” and “{y}” overlap {when}" if overlap else f"No gap between “{x}” and “{y}” {when}"
@@ -218,7 +294,7 @@ def find_clashes(data: dict, now: dt.datetime) -> list[dict]:
             out.append(_offer("clash", f"{'|'.join(sorted((a['title'], b['title'])))}:{b['start']:%a %H:%M}", title,
                               "Both are in your calendar, and you cannot be at both in full." if overlap else
                               "One ends as the other starts, in different places.", "Open Calendar", "open_app", {"name": "Calendar"},
-                              expires=first, weight=85 if near else 60, say=f"Sir, a clash: {title}.", needs=["calendar"],
+                              expires=first, weight=85 if near else 60, say=f"Sir, a clash: {title}. Shall I open Calendar?", needs=["calendar"],
                               evidence=[f"{_clean(e['title'], 40)}: {_span(e['start'], e['end'])}"
                                         + (f", {_clean(e['place'], 30)}" if e["place"] else "") for e in (a, b)],
                               # said the evening before, or at once when it is seen later than that
@@ -230,21 +306,30 @@ def _soon(events: list[dict] | None, now: dt.datetime) -> list[dict]:
     return [e for e in events or [] if not e["all_day"] and 600 <= (e["start"] - now).total_seconds() <= 1800]
 
 
+_BILL = re.compile(r"(?:\b|_)(?:bills?|invoices?|receipts?)(?:\b|_)", re.I)
+
+
 def find_get_ready(data: dict, now: dt.datetime) -> list[dict]:
     """What goes with the class or meeting that starts in 10 to 30 minutes. Nothing related: no card."""
     out = []
     for e in _soon(data["events"], now):
         what = [({"kind": "mail", "ref": r["id"]}, f"Mail: {_clean(r['subject'], 50)} ({_clean(r['sender'], 25)})")
                 for r in data["mail"] or [] if r.get("source") == "mailapp" and _usable(r.get("id")) and fits(e["title"], r["subject"])][:1]
-        what += [({"kind": "file", "ref": p}, f"File: {Path(p).name}") for p in data["files"] if fits(e["title"], Path(p).stem)][:1 if what else 2]
+        what += [({"kind": "file", "ref": p}, f"File: {Path(p).name}") for p in data["files"] if fits(e["title"], Path(p).stem) and not _BILL.search(Path(p).stem)][:1 if what else 2]
         what += [({"kind": "note", "ref": i}, f"Note: {name}") for i, name in data["notes"] if fits(e["title"], name)][:1]
         if what:
             name = _clean(e["title"])
-            out.append(_offer("get_ready", f"{e['title']}:{e['start']:%Y-%m-%d %H:%M}", f"“{name}” is at {_clock(e['start'])}. Open what goes with it?",
+            # By what it would open, not by date: the same slides before every class would be told every other day.
+            refs = "|".join(sorted(w["ref"] for w, _ in what))
+            out.append(_offer("get_ready", f"{e['title']}:{refs}", f"“{name}” is at {_clock(e['start'])}. Open what goes with it?",
                               "These have its name in their title.", "Open them" if len(what) > 1 else "Open it", "open_related",
                               {"items": [w for w, _ in what]}, expires=e["start"].timestamp(), weight=95, evidence=[label for _, label in what],
-                              say=f"Sir, “{name}” is at {_clock(e['start'])}. Shall I open what goes with it?"))
+                              say=f"Sir, “{name}” is at {_clock(e['start'])}. Shall I open what goes with it?", event=_event_key(e)))
     return out
+
+
+def _event_key(e: dict) -> str:
+    return f"{e['title']}:{e['start']:%Y-%m-%d %H:%M}"
 
 
 def _usable(message_id) -> bool:
@@ -255,7 +340,13 @@ def _usable(message_id) -> bool:
 _ASKS = re.compile(r"\?(?=[\s\"')]|$)|\b(?:please (?:reply|respond|confirm|advise)|let me know|get back to me|rsvp|"
                    r"(?:awaiting|waiting for) your|your (?:thoughts|confirmation|response|reply))\b", re.I)
 _NOT_A_PERSON = re.compile(r"^(?:info|support|team|hello|hi|news|offers?|billing|updates?|alerts?|sales|careers|jobs|service|contact|"
-                           r"orders?|security|accounts?)@", re.I)
+                           r"orders?|security|accounts?|marketing|promo\w*|notifications?|receipts?|rides?|delivery|feedback|surveys?|members?)(?:[-._+]\w+)*@", re.I)
+
+
+def _company(row: dict) -> bool:
+    """A sender called like its own domain (Uber, uber.com) is a company, whatever stands before the @."""
+    sender, labels = names.words(row.get("sender", "")), row.get("address", "").lower().partition("@")[2].split(".")[:-1]
+    return bool(sender) and any(len(x) > 2 and x in (sender[0], "".join(sender)) for x in labels)
 
 
 def asks(text: str) -> bool:
@@ -275,7 +366,7 @@ def owed(mail: list[dict] | None, now: dt.datetime, handled: set) -> list[dict]:
     out = {}
     for r in sorted(rows, key=lambda r: -r["at"]):
         if 20 * 3600 <= now.timestamp() - r["at"] <= 4 * 86400 and r.get("score", 0) >= 0 and _usable(r["id"]) and needs_reply(r) \
-                and not _NOT_A_PERSON.match(r.get("address", "")) and thread(r) not in done:
+                and not _NOT_A_PERSON.match(r.get("address", "")) and not _company(r) and thread(r) not in done:
             out.setdefault(thread(r), r)
     return list(out.values())
 
@@ -403,8 +494,8 @@ async def gather(now: dt.datetime) -> dict:
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     events = await asyncio.to_thread(personal.calendar_rows, start, start + dt.timedelta(days=8))
     handled = await asyncio.to_thread(_handled)
-    known = {x["key"] for x in _load()["items"]}
-    soon = [e for e in _soon(events, now) if f"get_ready:{e['title']}:{e['start']:%Y-%m-%d %H:%M}" not in known]
+    known = {x.get("event") for x in _load()["items"]}
+    soon = [e for e in _soon(events, now) if _event_key(e) not in known]
     files, notes = await _related(soon)
     mail = await _read_mail(now, handled)
     read = {"tasks"} | ({"calendar"} if events is not None else set()) | ({"mail"} if _mail["rows"] is not None else set())
@@ -422,7 +513,8 @@ def _load() -> dict:
     return {**d, "items": [x for x in items if isinstance(x, dict) and {"id", "key", "kind", "state", "at", "expires"} <= set(x)]
             if isinstance(items, list) else [],
             "kinds": {k: v for k, v in kinds.items() if k in KINDS and isinstance(v, dict)} if isinstance(kinds, dict) else {},
-            "spoken": [t for t in d.get("spoken") or [] if isinstance(t, (int, float))]}
+            "spoken": [t for t in d.get("spoken") or [] if isinstance(t, (int, float))],
+            "unanswered": d["unanswered"] if isinstance(d.get("unanswered"), int) else 0}
 
 
 def _save(st: dict) -> None:
@@ -488,7 +580,10 @@ def offer(data: dict, now: dt.datetime, seen: bool = True) -> None:
             if not x.get("seen"):
                 continue                        # nobody was there to see it: it may be offered again
             x["state"] = "ignored"
-            _count(st, x["kind"], "ignored")
+            if x["kind"] not in ("deadline", "clash"):      # a free hour that went by, or a clash he settled himself, is no "no"
+                _count(st, x["kind"], "ignored")
+            if x.get("spoken"):
+                st["unanswered"] = st.get("unanswered", 0) + 1
         if x["state"] in ("open", "later") or t - x["at"] < KEEP:
             kept.append(x)
     known = {x["key"]: x for x in kept}
@@ -503,6 +598,12 @@ def offer(data: dict, now: dt.datetime, seen: bool = True) -> None:
             kept.append({**f, "id": uuid.uuid4().hex[:8], "at": t, "state": "open"})
         elif x["state"] == "later" and x.get("until", 0) <= t:
             x.update(f, id=uuid.uuid4().hex[:8], at=t, state="open", seen=False)
+        elif x["state"] == "ignored" and f.get("near") and not x.get("again") and t - x["expires"] >= LATER:
+            # the hour offered for it went by and it is nearly due: once more, with a new hour
+            x.update(f, id=uuid.uuid4().hex[:8], at=t, state="open", seen=False, spoken=None, again=True)
+        elif x["state"] == "done" and x["kind"] == "get_ready" and x.get("event") != f.get("event"):
+            # he wanted these for the last class too: shown again for this one, not said
+            x.update(f, id=uuid.uuid4().hex[:8], at=t, state="open", seen=False, say="")
         elif x["state"] == "open" and any(x.get(k) != f[k] for k in ("title", "why", "args")):
             x.update(f, id=uuid.uuid4().hex[:8])          # a new id: a yes to the old words must not do something else
     st["items"] = kept
@@ -532,7 +633,8 @@ def speak_one(hub, now: dt.datetime) -> str:
     global _asked
     from jarvis import autopilot, away, power
     st, t = _load(), now.timestamp()
-    if sum(1 for s in st["spoken"] if dt.date.fromtimestamp(s) == now.date()) >= SPOKEN_A_DAY:
+    limit = 1 if st.get("unanswered", 0) >= UNANSWERED else SPOKEN_A_DAY
+    if sum(1 for s in st["spoken"] if dt.date.fromtimestamp(s) == now.date()) >= limit:
         return ""
     if not is_on() or not autopilot.may_speak(hub) or autopilot.quiet_now() or autopilot.quiet_now(now) or power.away(300) or away.is_away():
         return ""
@@ -581,6 +683,7 @@ async def answer(item_id: str, what: str, hub=None) -> str:
         return "That one is already done."
     if x["state"] != "open" or x["expires"] <= t:
         return "That suggestion is no longer open."
+    st["unanswered"] = 0
     if what == "later":
         x.update(state="later", until=t + LATER)
         line = "Very well. I will bring it up again in three hours if it still matters."
@@ -593,25 +696,40 @@ async def answer(item_id: str, what: str, hub=None) -> str:
             return "I cannot do that one."
         _ran.add(item_id)                       # before anything is awaited: a second yes finds it taken
         x["state"] = "done"
-        _count(st, x["kind"], "yes")
         line = ""
     _save(st)
     publish(hub, proactive_too=what == "no")
     if line:
         return line
     # A task of its own: a Stop ends this caller, not an event that is half written.
-    return await asyncio.shield(keep(asyncio.ensure_future(_do(x))))
+    return await asyncio.shield(keep(asyncio.ensure_future(_carry_out(x, hub))))
 
 
-async def _do(x: dict) -> str:
+async def _carry_out(x: dict, hub) -> str:
+    """Do it, then write down how it went: only what was really done counts as done."""
+    how, line = await _do(x)
+    st = _load()
+    y = next((y for y in st["items"] if y["id"] == x["id"]), None)
+    if how == "done":
+        _count(st, x["kind"], "yes")
+    elif y is not None:                         # still his to decide: open again, or a new hour is looked for
+        _ran.discard(x["id"])
+        y.update(id=uuid.uuid4().hex[:8], state="open") if how == "failed" else y.update(state="later", until=0)
+    _save(st)
+    publish(hub, proactive_too=how == "done")
+    return line
+
+
+async def _do(x: dict) -> tuple[str, str]:
+    """("done", "failed" or "taken", the line that says so)."""
     if x.get("slot"):                           # the calendar may have changed since it was offered
         from jarvis.tools import personal
         a, b = (dt.datetime.fromtimestamp(v) for v in x["slot"])
         rows = await asyncio.to_thread(personal.calendar_rows, a, b)
         if rows is not None and not _clear(rows, [], a, b):
-            return "That time has been taken since, so I added nothing."
-    ok, out = await registry.execute(x["tool"], x.get("args") or {})
-    return out if ok else f"I could not do that: {out}"
+            return "taken", "That time has been taken since, so I added nothing. I will look for another."
+    ok, out = await registry.execute_for_yes(x["tool"], x.get("args") or {})
+    return ("done", out) if ok else ("failed", f"I could not do that: {out}")
 
 
 def mute(kind: str, hub=None) -> str:
@@ -703,9 +821,11 @@ async def check(hub=None, now: dt.datetime | None = None, data: dict | None = No
     if not is_on() or (data is None and power.away(0)):           # off, or locked and dark: nothing is read
         return
     now = now or dt.datetime.now()
-    offer(await gather(now) if data is None else data, now, seen=not power.away(600))
+    data = await gather(now) if data is None else data
+    offer(data, now, seen=not power.away(600))
     publish(hub)
-    speak_one(hub, now)
+    if not any(e["busy"] and not e["all_day"] and e["start"] <= now < e["end"] for e in data["events"] or []):
+        speak_one(hub, now)                                       # (in a class or a meeting the card is enough)
 
 
 async def run(hub=None) -> None:
@@ -721,22 +841,37 @@ async def run(hub=None) -> None:
 
 
 # ---------------------------------------------------------------- the briefing card
-_CLASS = re.compile(r"\b(?:class|lecture|lab|tutorial|seminar|practical|exam|quiz|course)s?\b|\b[A-Z]{2,4}[ -]?\d{3,4}\b", re.I)
+_CLASS = re.compile(r"\b(?:class|lecture|lab|tutorial|seminar|practical|exam|quiz|course)s?\b", re.I)
+_CODE = re.compile(r"\b[A-Z]{2,4}[ -]?\d{3,4}\b")                      # CS301
+_TRAVEL = re.compile(r"\b(?:flight|train|bus|pnr|cab|gate)\b", re.I)
 _MEETING = re.compile(r"\b(?:meeting|meet|call|sync|review|interview|stand-?up|catch[ -]?up|zoom|teams|1:1)\b", re.I)
 
 
-def day_line(today: list[dict], due: int, now: dt.datetime) -> str:
+def day_line(today: list[dict], due: int, now: dt.datetime, reminders: int = 0) -> str:
     """The day in one honest line. today: every event of today, read from the calendar."""
-    n = len(today) + due
+    n = len(today) + due + reminders
     if not n:
         return "A clear day: nothing on the calendar and nothing due."
+    start, end = now.replace(hour=0, minute=0, second=0, microsecond=0), now.replace(hour=0, minute=0, second=0, microsecond=0) + dt.timedelta(days=1)
     ahead = [e for e in today if e["all_day"] or e["end"] > now]
     left = [e for e in ahead if e["busy"] and not e["all_day"]]
-    head = "A light day." if n <= 2 else "A steady day." if n <= 4 else "A full day."
+    woke = start + dt.timedelta(hours=7)             # (a night train does not fill his day)
+    hours = sum(max(0.0, (min(e["end"], end) - max(e["start"], woke)).total_seconds()) / 3600 for e in today if e["busy"] and not e["all_day"])
+    head = "An exam day." if any(_is_exam(e["title"]) for e in ahead) else "A full day." if n > 4 or hours >= 7 else \
+        "A light day." if n <= 2 and hours <= 4 else "A steady day."
+    if any(e["all_day"] and e["busy"] for e in ahead):
+        return head                             # when he is free inside a whole-day event, only he knows
     if left:
-        last = max(e["end"] for e in left)
+        first, last = min(e["start"] for e in left), max(e["end"] for e in left)
+        if first - now >= dt.timedelta(hours=3) and first.hour >= 17:
+            return f"{head} Free until {_clock(first)}."
         return head + (f" Free after {_clock(last)}." if last.date() == now.date() else "")
-    return head + ("" if ahead else " Nothing more on the calendar." if today else f" Nothing on the calendar, {due} thing{'s' if due != 1 else ''} due.")
+    if ahead:
+        return head
+    if today:
+        return head + " Nothing more on the calendar."
+    rest = [f"{k} {word}{'s' if k != 1 else ''}{tail}" for k, word, tail in ((due, "thing", " due"), (reminders, "reminder", "")) if k]
+    return f"{head} Nothing on the calendar, {' and '.join(rest)}."
 
 
 def day_card(rows: list[dict], data: str, events: list[dict] | None, todo: list[dict], waiting: list[dict], now: dt.datetime) -> dict:
@@ -757,11 +892,11 @@ def day_card(rows: list[dict], data: str, events: list[dict] | None, todo: list[
     today = [e for e in events if e["start"] <= end and (e["end"] > day or e["start"] >= day)]
     groups: dict[str, list] = {"Classes": [], "Meetings": [], "Today": []}
     for e in today:
-        label = "Classes" if _CLASS.search(e["title"]) else "Meetings" if _MEETING.search(e["title"]) else "Today"
+        label = "Classes" if _CLASS.search(e["title"]) or _CODE.search(e["title"]) and not _TRAVEL.search(e["title"]) else "Meetings" if _MEETING.search(e["title"]) else "Today"
         groups[label].append((e["start"].timestamp(), {"t": "all day" if e["all_day"] else f"{max(e['start'], day):%H:%M}", "text": _clean(e["title"], 80)}))
     due = [t for t in todo if not t.get("done") and t.get("due") == now.date().isoformat()]
-    groups["Today"] += [(x["at"], {"t": f"{dt.datetime.fromtimestamp(x['at']):%H:%M}", "text": _clean(x["title"], 80)})
-                        for x in waiting if not x.get("done") and now.timestamp() < x.get("at", 0) <= end.timestamp()]
+    later = [x for x in waiting if not x.get("done") and now.timestamp() < (x.get("at") or 0) <= end.timestamp()]
+    groups["Today"] += [(x["at"], {"t": f"{dt.datetime.fromtimestamp(x['at']):%H:%M}", "text": _clean(x["title"], 80)}) for x in later]
     groups["Today"] += [(end.timestamp(), {"t": "due", "text": _clean(t["title"], 80)}) for t in due]
     out = [r for r in out if r["label"] != "CALENDAR"]
     for label, got in groups.items():
@@ -771,7 +906,7 @@ def day_card(rows: list[dict], data: str, events: list[dict] | None, todo: list[
                         "items": items[:8]})
     if not any(groups.values()):
         out.append({"label": "Today", "value": "nothing scheduled"})
-    return {"rows": out, "line": day_line(today, len(due), now)}
+    return {"rows": out, "line": day_line(today, len(due), now, len(later))}
 
 
 async def briefing(rows: list[dict], data: str) -> dict:
