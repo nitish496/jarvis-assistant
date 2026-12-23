@@ -184,6 +184,14 @@ He says at most two a day aloud, never in quiet hours, in focus or while you are
 On the dashboard the core is green while he listens, blue while he speaks, amber while he works or waits for you, and your
 own colour when idle.
 
+### Background jobs
+
+Say "start a job to research three laptops under 60,000 and compare them", or type it on the Jobs tab. Jarvis makes a
+short plan and ticks it off while you do other things. Ask "how is the job going?", add "also check the battery life", or
+say "stop the job". When it is done he says so once, at a quiet moment, and the result waits on the Jobs tab: the answer
+first, then details and sources, to copy or save as a note or file. Anything that sends, pays, deletes or runs commands
+still asks you first. A job cut off by a restart is marked, and starts again only when you say so.
+
 ## Habits and daily rhythm
 
 - **Morning card**: tasks, mail, chats, a streak line after 3 days in a row, and one new-feature tip a fortnight.

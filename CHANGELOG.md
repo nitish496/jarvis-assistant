@@ -10,6 +10,9 @@ when something you rely on changes, the second for new features, the third for f
   your next class or meeting, replies you owe, a task that slipped. Found on your Mac without a model. Each has a reason
   and one action that runs only on your yes; reply drafts are held, never sent. At most two a day are spoken, and kinds
   you keep passing on go quiet. Say "what do you suggest?", "stop suggesting that" or "stop suggestions".
+- **Background jobs you can follow:** a plan with done, current and next steps, the running time and what a job waits for;
+  a readable result with safe source links, Copy, Save as note and Save as file; "how is the job going?", "also check ...",
+  "stop the job", "start the job again". The line about a finished or waiting job is held through quiet hours and focus.
 - **The look:** green while Jarvis listens, blue while he speaks, amber while he works; a live wave of the voice; the
   morning briefing as cards that slide in; due badges on tasks; plain words when this Mac needs attention.
 
