@@ -253,6 +253,19 @@ async def needs_ok(name: str, inp: dict) -> bool:
     return asks and not learned_yes(t)
 
 
+# Set only while a suggestion he said yes to is carried out: nothing else may run an internal tool.
+_HIS_YES = contextvars.ContextVar("jarvis_his_yes", default=False)
+
+
+async def execute_for_yes(name: str, inp: dict | None) -> tuple[bool, str]:
+    """execute() for a suggestion he just accepted. The same gates; internal tools are allowed too."""
+    token = _HIS_YES.set(True)
+    try:
+        return await execute(name, inp)
+    finally:
+        _HIS_YES.reset(token)
+
+
 async def execute(name: str, inp: dict | None) -> tuple[bool, str]:
     """Run one tool through the gates. Returns (ok, text for Claude). Always logs."""
     if name not in GLOW_TOOLS:
@@ -285,7 +298,7 @@ async def _resolved(t: Tool, inp: dict) -> dict:
 async def _gated(name: str, inp: dict | None) -> tuple[bool, str]:
     inp = inp if isinstance(inp, dict) else {}
     t = REGISTRY.get(name)
-    if t is None:
+    if t is None or (t.internal and not _HIS_YES.get()):
         actionlog.log(name, inp, 0, "unknown", "no such tool")
         return False, f"Unknown tool: {name}"
     summary = t.describe(inp)

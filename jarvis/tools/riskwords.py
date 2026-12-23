@@ -22,6 +22,8 @@ WORDS = (r"send|pay|payment|buy|purchase|order|checkout|check out|delete|remove|
 _LEAD = (r"(?:(?:yes|ok|okay|please|click|tap|swipe|slide|continue|proceed|go|agree|accept|save|review|and|to|now|"
          r"permanently|place(?: (?:my|your|the|an?))?)[^a-z0-9]+)*")
 _SENTENCE = r"\b(?:how|why|what|when|where|who|has|have|had|is|are|was|were)\b"
+# In the middle of a long button: "I understand the consequences, delete this repository", "Leave group and delete chats".
+_JOINED = r"(?:,|&|\b(?:and|then|(?:want|agree|ready|like|continue|proceed) to))\s*"
 _PARTS = r"\s[-–—|:·]\s|:\s"                 # "Empty Room - Post Malone"
 _MONEY = r"[₹$€£]|\brs\b"
 SHORT = 4                                    # words: a longer text is a title, unless it starts or ends as a button does
@@ -34,6 +36,7 @@ class Risk:
         self.words = WORDS + (f"|{more}" if more else "")
         self.any = re.compile(rf"\b(?:{self.words})\b", re.I)
         self._begins = re.compile(rf"^[^a-z0-9]*{_LEAD}(?:{self.words})\b", re.I)
+        self._joined = re.compile(rf"{_JOINED}(?:{self.words})\b", re.I)
         self._ends = re.compile(rf"\b(?:{self.words})(?: now)?[^a-z0-9]*$", re.I)
 
     def found(self, text: str) -> list[str]:
@@ -54,9 +57,13 @@ class Risk:
             return got
         if re.search(_SENTENCE, text, re.I):
             return []
-        if self._ends.search(text) or re.search(_MONEY, text, re.I):
+        if self._ends.search(text) or self._joined.search(text) or re.search(_MONEY, text, re.I):
             return got
         return got if n <= SHORT and not re.search(_PARTS, text) else []
+
+    def joined(self, text: str) -> bool:
+        """"Leave the group and delete all messages": told to do it, not the name of something."""
+        return bool(self._joined.search(str(text or ""))) and not re.search(_SENTENCE, str(text), re.I)
 
     def js(self) -> str:
         """acts() and what the question already covers, as a JavaScript function (text, covered) -> the new words."""
@@ -66,7 +73,7 @@ class Risk:
                 "if(!g.length)return g;"
                 f"if(/^[^a-z0-9]*{_LEAD}(?:{self.words})\\b/.test(t))return g;"
                 f"if(/{_SENTENCE}/.test(t))return [];"
-                f"if(/\\b(?:{self.words})(?: now)?[^a-z0-9]*$/.test(t)||/{_MONEY}/.test(t))return g;"
+                f"if(/\\b(?:{self.words})(?: now)?[^a-z0-9]*$/.test(t)||/{_JOINED}(?:{self.words})\\b/.test(t)||/{_MONEY}/.test(t))return g;"
                 f"return (t.match(/[\\p{{L}}\\p{{M}}\\p{{N}}]+/gu)||[]).length<={SHORT}&&!/{_PARTS}/.test(t)?g:[];}})")
 
 
@@ -112,4 +119,5 @@ def click_acts(risk: Risk, target: str, exact_text: str = "") -> list[str]:
     """The words in a click's description that say it sends, pays or deletes."""
     said, title, item = request(target, exact_text)
     strict = bool(title) or item or _CONTROL.search(said) or _BESIDE.search(said)
-    return (risk.found(said) if strict else risk.acts(said)) + risk.acts(title, item and not risk.found(said))
+    whole = risk.found(target) if not exact_text and not _QUOTED.search(str(target)) and risk.joined(target) else []
+    return (risk.found(said) if strict else risk.acts(said)) + risk.acts(title, item and not risk.found(said)) + whole
