@@ -97,7 +97,7 @@ def test_nothing_to_back_up_says_so(tmp_path, monkeypatch):
 
 def test_the_command_line_backs_up_and_restores(data, capsys):
     assert backup.main([]) == 0
-    path = capsys.readouterr().out.split("Backed up to ")[1].strip()
+    path = capsys.readouterr().out.split("Backed up to ")[1].splitlines()[0]      # a second line may name a file kept elsewhere
     assert backup.main(["restore", path]) == 0 and "Restored" in capsys.readouterr().out
 
 

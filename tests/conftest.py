@@ -18,11 +18,20 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _never_touch_real_data(monkeypatch):
+def _never_touch_real_data(monkeypatch, tmp_path_factory):
     """Tests write to a scratch folder, never to the real Application Support/Jarvis files: a test that built the
     morning card once marked real feature tips as shown, and test turns once landed in the real speed log."""
     scratch = pathlib.Path(_tmp)
-    from jarvis import habits, reminders, timing
+    from jarvis import habits, jobs, prepared, reminders, timing
+    from jarvis.core import hub
+    # Its own for each test, in whatever order they run: a draft or a job one test left behind changed what another
+    # counted, and a Jarvis left "speaking" or with a question open kept a job of the next test waiting for ever.
+    own = tmp_path_factory.mktemp("own")
+    monkeypatch.setattr(prepared, "FILE", own / "prepared.json")
+    monkeypatch.setattr(jobs, "JOBS_FILE", own / "jobs.json")
+    monkeypatch.setattr(hub, "state", "idle")
+    hub._pending.clear()
+    jobs.resume_all()
     monkeypatch.setattr(habits, "STATE", scratch / "habits.json")
     monkeypatch.setattr(timing, "FILE", scratch / "timings.jsonl")
     monkeypatch.setattr(reminders, "FILE", scratch / "reminders.json")
