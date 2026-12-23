@@ -22,8 +22,14 @@ WORDS = (r"send|pay|payment|buy|purchase|order|checkout|check out|delete|remove|
 _LEAD = (r"(?:(?:yes|ok|okay|please|click|tap|swipe|slide|continue|proceed|go|agree|accept|save|review|and|to|now|"
          r"permanently|place(?: (?:my|your|the|an?))?)[^a-z0-9]+)*")
 _SENTENCE = r"\b(?:how|why|what|when|where|who|has|have|had|is|are|was|were)\b"
-# In the middle of a long button: "I understand the consequences, delete this repository", "Leave group and delete chats".
-_JOINED = r"(?:,|&|\b(?:and|then|(?:want|agree|ready|like|continue|proceed) to))\s*"
+# In the middle of a long button: "I understand, permanently delete this repository", "Leave group and delete all messages".
+# After a comma or "and", and then about one thing ("this", "my", "all") or in his own voice ("I ...", "Yes, ..."): so
+# "Insert and Delete Operations in C" stays a title.
+_JOINED = (r"(?:,|&|\b(?:and|then|(?:want|wish|agree|ready|like|continue|proceed) to))\s*"
+           r"(?:(?:\w+ly|also|then|(?:want|wish|agree|would like|like) to)\s+)*")
+_ONE_THING = r"\s+(?:this|these|that|those|my|all|the|it|them|everything|their|his|her|your (?:account|data|profile))\b"
+_HIS_VOICE = r"^\W*(?:i|yes|ok|okay|sure)\b.*"
+_ASKED = r"^\W*(?:how|why|what|when|where|who|is|are|does|do|can|should)\b"
 _PARTS = r"\s[-–—|:·]\s|:\s"                 # "Empty Room - Post Malone"
 _MONEY = r"[₹$€£]|\brs\b"
 SHORT = 4                                    # words: a longer text is a title, unless it starts or ends as a button does
@@ -36,7 +42,7 @@ class Risk:
         self.words = WORDS + (f"|{more}" if more else "")
         self.any = re.compile(rf"\b(?:{self.words})\b", re.I)
         self._begins = re.compile(rf"^[^a-z0-9]*{_LEAD}(?:{self.words})\b", re.I)
-        self._joined = re.compile(rf"{_JOINED}(?:{self.words})\b", re.I)
+        self._joined = re.compile(rf"{_JOINED}(?:{self.words}){_ONE_THING}|{_HIS_VOICE}{_JOINED}(?:{self.words})\b", re.I)
         self._ends = re.compile(rf"\b(?:{self.words})(?: now)?[^a-z0-9]*$", re.I)
 
     def found(self, text: str) -> list[str]:
@@ -53,17 +59,17 @@ class Risk:
         n, begins = len(re.findall(r"[^\W_]+", text)), bool(self._begins.search(text))
         if item:
             return got if n <= (3 if begins else 2) else []
-        if begins:
+        if begins or self.joined(text):
             return got
         if re.search(_SENTENCE, text, re.I):
             return []
-        if self._ends.search(text) or self._joined.search(text) or re.search(_MONEY, text, re.I):
+        if self._ends.search(text) or re.search(_MONEY, text, re.I):
             return got
         return got if n <= SHORT and not re.search(_PARTS, text) else []
 
     def joined(self, text: str) -> bool:
         """"Leave the group and delete all messages": told to do it, not the name of something."""
-        return bool(self._joined.search(str(text or ""))) and not re.search(_SENTENCE, str(text), re.I)
+        return bool(self._joined.search(str(text or ""))) and not re.search(_ASKED, str(text), re.I)
 
     def js(self) -> str:
         """acts() and what the question already covers, as a JavaScript function (text, covered) -> the new words."""
@@ -72,8 +78,9 @@ class Risk:
                 "g=g.filter(function(w){return (' '+c+' ').search(new RegExp('[^a-z0-9]'+w+'[^a-z0-9]'))<0;});"
                 "if(!g.length)return g;"
                 f"if(/^[^a-z0-9]*{_LEAD}(?:{self.words})\\b/.test(t))return g;"
+                f"if(!/{_ASKED}/.test(t)&&/{self._joined.pattern}/.test(t))return g;"
                 f"if(/{_SENTENCE}/.test(t))return [];"
-                f"if(/\\b(?:{self.words})(?: now)?[^a-z0-9]*$/.test(t)||/{_JOINED}(?:{self.words})\\b/.test(t)||/{_MONEY}/.test(t))return g;"
+                f"if(/\\b(?:{self.words})(?: now)?[^a-z0-9]*$/.test(t)||/{_MONEY}/.test(t))return g;"
                 f"return (t.match(/[\\p{{L}}\\p{{M}}\\p{{N}}]+/gu)||[]).length<={SHORT}&&!/{_PARTS}/.test(t)?g:[];}})")
 
 

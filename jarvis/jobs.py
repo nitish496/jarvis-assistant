@@ -57,7 +57,16 @@ class JobStopped(Exception):
 # ---------------------------------------------------------------- storage
 def _load() -> list[dict]:
     from jarvis import store
-    return [j for j in store.load_json(JOBS_FILE, list, "background jobs") if isinstance(j, dict) and "id" in j]
+    out = []
+    for j in store.load_json(JOBS_FILE, list, "background jobs"):
+        if isinstance(j, dict) and "id" in j and "status" in j and "goal" in j:      # one damaged job must not cost the page the rest
+            for key in ("log", "approvals", "notes"):
+                if key in j or key != "notes":
+                    j[key] = [x for x in j.get(key) if isinstance(x, dict)] if isinstance(j.get(key), list) else []
+            if not isinstance(j.get("ended_ts", 0), (int, float)):
+                j["ended_ts"] = 0
+            out.append(j)
+    return out
 
 
 def _save(jobs: list[dict]) -> None:

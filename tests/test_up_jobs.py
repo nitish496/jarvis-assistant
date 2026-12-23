@@ -368,7 +368,7 @@ def test_asking_how_it_goes(text):
 
 def test_what_did_you_find():
     i = done_job()
-    assert ask("what did you find?") == "The Vivo 15 at 54,990 is the best of the three. The details are on the Jobs tab."
+    assert ask("what did you find?") == f"The job \"{GOAL}\": The Vivo 15 at 54,990 is the best of the three. The details are on the Jobs tab."
     assert jobs.get_job(i)["heard"] and ask("what did you find about laptops?").startswith("The Vivo 15")
     assert ask("what did you find about the Mughals") is None
 
@@ -405,6 +405,8 @@ def test_naming_the_job_needs_no_question():
 
 def test_an_addition_with_two_jobs_waits_for_which():
     a, b = jobs.create(GOAL)["id"], jobs.create("Find my exam dates")["id"]
+    assert ask("also check the battery life") is None          # nothing was said about a job: this is for Jarvis
+    ask("how are the jobs going")
     assert ask("also check the battery life").startswith("Which job, sir?")
     assert ask("the laptop one").startswith("Added to the job, sir: check the battery life.")
     assert jobs.get_job(a)["notes"] and not jobs.get_job(b).get("notes")
@@ -442,7 +444,7 @@ def test_an_addition_reaches_the_agent_as_his_own_message(monkeypatch, tool):
 
     async def go():
         async def late(**kw):
-            assert (await jobtalk.reply_to("also check the weight")).startswith("Added")
+            assert (await jobtalk.reply_to("tell the job to also check the weight")).startswith("Added")
             return "Vivo 15"
         monkeypatch.setattr(registry.REGISTRY["search_web"], "handler", late)
         return await ended(agents.start(GOAL))

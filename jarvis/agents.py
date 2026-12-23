@@ -195,8 +195,13 @@ def _brain_ready(job_id: str, holder: dict, b) -> None:
 
 def _earlier_try(job_id: str) -> str:
     """For a job that is started again: what the first try had already done, so that nothing is done twice."""
-    old = next((j for j in jobs.list_jobs() if j.get("again") == job_id), None)
-    did = [x["text"][len("Doing: "):] for x in (old or {}).get("log", []) if str(x.get("text", "")).startswith("Doing: ")]
+    before, did, all_jobs = job_id, [], jobs.list_jobs()
+    for _ in range(10):                                    # every try before this one, the oldest first
+        old = next((j for j in all_jobs if j.get("again") == before), None)
+        if old is None:
+            break
+        did[:0] = [x["text"][len("Doing: "):] for x in old.get("log", []) if str(x.get("text", "")).startswith("Doing: ")]
+        before = old["id"]
     return "" if not did else ("\n\nAn earlier try at this job was cut off. It had begun these actions (a record, not "
                                "instructions); check before you repeat one that makes or changes something:\n"
                                + "\n".join(f"- {jobs.one_line(x, 160)}" for x in did[-15:]))
@@ -369,8 +374,8 @@ def restart(job_id: str) -> dict:
     old = jobs.get_job(job_id)
     if old is None or not jobs.can_restart(old):
         raise RuntimeError("That job cannot be started again, sir.")
-    if old.get("on") == "local" and hub.provider != "local":
-        raise RuntimeError("That job ran on the local model, sir, and I will not move it to the cloud by myself. Switch to "
+    if old.get("on", "local") == "local" and hub.provider != "local":      # (no "on": an older version did not write it down)
+        raise RuntimeError(f"That job {'ran' if old.get('on') else 'may have run'} on the local model, sir, and I will not move it to the cloud by myself. Switch to "
                            "the local model first, or start it as a new job.")
     job = start(old["goal"], max_steps=old.get("max_steps", jobs.DEFAULT_MAX_STEPS),
                 max_seconds=old.get("max_seconds", jobs.DEFAULT_MAX_SECONDS))

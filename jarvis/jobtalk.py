@@ -243,7 +243,9 @@ _LEAD = r"(?:(?:hey |ok |okay )?jarvis |hey |ok |okay |and |so |please |can you 
 _TAIL = r"(?: please| now| sir| jarvis| for me| then| yet| so far)*"
 _THE = r"(?:(?:the|my|that|your|this) )?"
 _IT = {"it", "that", "this", "they", "them"}
-_JOBWORD = re.compile(r"\b(?:background )?(?:jobs?|agents?)\b")
+# His words must end in it ("the laptop job"): "my job interview" and "my job search" are about his life.
+_JOBWORD = re.compile(r"\b(?:background )?(?:jobs?|agents?)$")
+_KILL = re.compile(r"(?:stop|halt|kill) all(?: background)?(?: jobs| tasks| agents)?(?: now)?")     # the kill switch (see brain)
 _STATUS = [re.compile(_LEAD + p + _TAIL) for p in (
     r"how(?:'s| is| are|s) (?P<w>.+?) (?:going|doing|coming along|coming on|getting on|progressing|looking)(?: along)?",
     r"(?:is|are) (?P<w>.+?) (?:done|finished|ready|complete|still running|still going|running)",
@@ -274,7 +276,7 @@ _HIS_THINGS = (r"(?:e?mails?|inbox|calendar|schedule|messages?|whatsapp|instagra
 _HIS = re.compile(r"\bmy (?:\w+ )?" + _HIS_THINGS + r"\b|\b(?:the )?" + _HIS_THINGS + r"(?: (?:today|tomorrow|now|tonight|too|please))*\W*$|"
                   r"\b(?:weather|news)\b", re.I)
 _FILLER = set("the a an my that your this these those of for on in to with about and one ones job jobs background agent agents "
-              "task other going all both any is it".split())
+              "task other going all both any is it you we".split())
 _ORDER = {"first": 0, "1": 0, "one": 0, "second": 1, "2": 1, "two": 1, "third": 2, "3": 2, "three": 2, "fourth": 3,
           "4": 3, "four": 3, "last": -1}
 
@@ -311,12 +313,14 @@ def _live() -> list[dict]:
     return [j for j in jobs.list_jobs() if j["status"] in (jobs.RUNNING, jobs.WAITING)]
 
 
-def _choose(pool: list[dict], what: str) -> tuple[list[dict], bool]:
-    """The jobs his words can mean, and whether they named one ("the laptop job")."""
+def _choose(pool: list[dict], what: str, whole: bool = False) -> tuple[list[dict], bool]:
+    """The jobs his words can mean, and whether they named one ("the laptop job"). whole: every word must be in the goal."""
     want = _tokens(what)
     if not want:
         return pool, False
     scores = [(len(want & _tokens(j["goal"])), j) for j in pool]
+    if whole:
+        scores = [(s, j) for s, j in scores if s == len(want)]
     best = max((s for s, _ in scores), default=0)
     return [j for s, j in scores if s and s == best], True
 
@@ -424,6 +428,13 @@ async def _reply(text: str) -> str | None:
         """Is this about a job at all? It says "job", or names a goal, or is an "it" right after a line about one."""
         return named or bool(_JOBWORD.search(what)) or (set(what.split()) <= _IT and _about_jobs())
 
+    def no_such(what: str) -> str | None:
+        """He named a job that does not exist. Only with jobs running, and only for "the ... job", is that worth saying:
+        "what is the travel agent doing" is for the model."""
+        return "I have no such job running, sir." + _running(live) if live and re.match(r"(?:the|that|your) .*\bjobs?$", what) else None
+
+    if _KILL.fullmatch(n):
+        return None                                        # stops all background work, not only the jobs of this moment
     if live and re.fullmatch(_LEAD + r"what (?:are|have) you (?:been )?working on(?: in the background)?" + _TAIL, n):
         n = "how are the jobs going"
     m = _SAVE.fullmatch(n)
@@ -455,11 +466,12 @@ async def _reply(text: str) -> str | None:
         m = p.fullmatch(n)
         if m:
             what = m.group("w")
-            got, named = _choose(live, what)
-            if not ours(what, named and bool(got) and p is not _STATUS[1] and not what.startswith("my ")):
+            got, named = _choose(live, what, True)
+            # without the word job, only "how is the laptop research going": all his words in the goal, and not "how long is the film"
+            if not ours(what, named and bool(got) and p not in (_STATUS[1], _STATUS[5]) and what.startswith(("the ", "that "))):
                 continue
             if named and not got:
-                return "I have no such job running, sir." + _running(live)
+                return no_such(what)
             if not got:
                 last = _newest(_ended())
                 return f"No job is running, sir. The last one: {_short(last[0]['goal'], 80)}. {progress(last[0])}" \
@@ -470,10 +482,12 @@ async def _reply(text: str) -> str | None:
             return f"{len(got)} jobs, sir. " + " ".join([await _act("status", j) for j in got[:4]])
     m = _STOPS.fullmatch(n)
     if m and _JOBWORD.search(m.group("w")) and "suggest" not in n:
-        got, named = _choose(live, m.group("w"))
+        got, named = _choose(live, m.group("w"), True)
+        if named and not got:
+            return no_such(m.group("w"))
         if re.search(r"\b(?:all|both)\b", m.group("w")) and got and not named:
             return " ".join([await _act("stop", j) for j in got])
-        return await _one("stop", got, "", "I have no such job running, sir." + _running(live) if named else "No job is running, sir.")
+        return await _one("stop", got, "", "No job is running, sir.")
     for i, p in enumerate(_ALSO):
         m = p.match(text.strip())
         if not m:
@@ -483,10 +497,14 @@ async def _reply(text: str) -> str | None:
         tail = _FOR_JOB.search(words)
         if tail and not what:
             what, words = tail.group("w"), words[:tail.start()]
-        if not what and (not live or _HIS.search(words)):
+        if not what and (not live or _HIS.search(words) or not _about_jobs()):
             return None                                    # said to Jarvis, not to a job
         got, named = _choose(live, what)
         words = re.sub(r"^also\s+", "", words, flags=re.I).strip(" .,!")
+        if named and not got and not live:
+            return None                                    # "tell my recruiter's job ...": there is no job to tell
+        if re.fullmatch(r"(?:please )?(?:stop|cancel|quit|end|abort)(?: (?:it|now|working|please))*", words, re.I):
+            return await _one("stop", got, "", no_such(what) or "No job is running, sir.")
         return await _one("also", got, words, "I have no such job running, sir." + _running(live) if named else "No job is running, sir.")
     return None
 
@@ -518,7 +536,9 @@ async def _found(what: str, live: list[dict]) -> str | None:
         return await _one("found", got, "", "I have no such job, sir.") if got or _JOBWORD.search(what) else None
     new = [j for j in ended if not j.get("heard") and card_of(j)]
     if new:                                                # finished, and not yet told what it found
-        return await _one("found", new, "", "")
+        line = await _one("found", new, "", "")
+        # he may mean something else Jarvis just looked up: say which job this is about
+        return line if len(new) > 1 or _about_jobs() or _JOBWORD.search(what) else f"The job \"{_short(new[0]['goal'], 80)}\": {line}"
     if live:
         return await _act("found", live[0]) if len(live) == 1 else _ask_which("found", live)
     last = _newest([j for j in ended if card_of(j)])
@@ -530,10 +550,11 @@ def overview() -> str:
     """For the background_jobs tool: the jobs of the last day, so the model can answer what the phrases above miss."""
     rows = []
     for j in (_live() + sorted(_ended(), key=lambda j: j.get("ended_ts", 0), reverse=True))[:8]:
+        if hub.provider != "local" and j.get("on", "local") == "local":      # (no "on": saved before that was written down)
+            rows.append(f"A job from the local model ({j.get('status')}). What it is about stays on this Mac; he can see it on the Jobs tab.")
+            continue
         row, card = f"Job: {_short(j['goal'], 200)}\n{progress(j)}", card_of(j)
         if card and card["answer"]:
-            row += "\nIts result stays on this Mac (it ran on the local model); he can read it on the Jobs tab." \
-                if j.get("on") == "local" and hub.provider != "local" else \
-                f"\n{'So far' if card['partial'] else 'Result'}: {card['answer']}\n{card['details'][:800]}"
+            row += f"\n{'So far' if card['partial'] else 'Result'}: {card['answer']}\n{card['details'][:800]}"
         rows.append(row)
     return "\n\n".join(rows) or "No background jobs today."

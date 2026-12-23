@@ -123,22 +123,22 @@ def free_slot(events: list[dict], reminders: list[dict], now: dt.datetime, until
 # Time is offered only for what takes time and has a name for it: a list of work, not a list of exceptions, so "Haircut",
 # "Gym" or "Watch the final" never get 90 minutes.
 _WORK = re.compile(
-    r"\b(?:assignments?|homework|reports?|essays?|projects?|problem sets?|psets?|worksheets?|problem sheets?|thesis|dissertation|"
+    r"\b(?:assignments?|homework|hw|take-home|tutorial sheets?|lecture notes|reports?|essays?|projects?|problem sets?|psets?|worksheets?|problem sheets?|thesis|dissertation|"
     r"papers?|presentations?|slides|slide deck|deck|poster|record book|lab (?:record|file|manual|work)|labs? \d+|case stud(?:y|ies)|"
     r"proposals?|drafts?|applications?|portfolio|resume|résumé|cv|chapters?|exercises|coding|coursework|capstone|"
     r"research|revision|syllabus|readme)\b"
     r"|^(?:please |start |finish |complete |continue )*(?:study|revise|learn|prepare|prep|practi[sc]e|write|read|solve|code|build|"
-    r"design|implement|debug|research|summari[sz]e|finish|work on)\b", re.I)
+    r"design|implement|debug|research|summari[sz]e|finish|go through|work on)\b", re.I)
 # Errands, even with such a word in them: over in minutes, or not done at a desk.
-_ERRAND = re.compile(r"^(?:buy|call|ring|phone|pay|pick up|book|text|message|mail|email|send|reply|return|renew|order|collect|"
-                     r"take|water|clean|wash|get|ask|tell|drop|cancel|check|print|charge|recharge|attend|go|watch|meet|visit|join|"
+# (Not "text", "book", "water" or "get": "Text mining project", "Book review essay".)
+_ERRAND = re.compile(r"^(?:buy|call|ring|phone|pay|pick up|message|mail|email|send|reply|return|renew|order|collect|"
+                     r"ask|tell|drop|cancel|check|print|attend|go to|watch|meet|visit|join|"
                      r"bring|pack|remind)\b", re.I)
 _EXAM = re.compile(r"\b(?:exam|examination|midterm|quiz|viva)s?\b", re.I)
-_AN_EXAM = re.compile(r"^(?:exam|examination|midterm|quiz)s?\b|\b(?:exam|examination|midterm|quiz|viva)s?(?: voce)?"
-                      r"(?:\W+(?:\d+|[ivx]+|part \w+|paper \w+))?\W*(?:\([^)]*\)\W*)?$", re.I)
+_AN_EXAM = re.compile(r"\b(?:exam|examination|mid-?term|mid-?sem|end-?sem|quiz)s?\b|\bviva(?: voce)?\W*$", re.I)    # ("Viva" is a name too)
 _NOT_AN_EXAM = re.compile(r"\b(?:results?|party|night|duty|forms?|fees?|holidays?|leave|break|over|end of|after|with|revision|prep\w*|"
                           r"study|lunch|dinner|birthday|meeting|registration|review|discussion|marks|ticket|schedule|timetable|cancelled|"
-                          r"postponed|no)\b", re.I)
+                          r"postponed|no|club|talk|seminar|workshop|booking|syllabus|pattern)\b", re.I)
 _BLOCKED = re.compile(r"^(?:work on|study|revis\w+|prep\w*|practi[sc]e|write|read|learn|solve|finish)\b[: ]*", re.I)
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}"
 _WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
@@ -146,9 +146,9 @@ _WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
 _DUE = re.compile(r"\b(?:due|by|deadline|last date|last day)\b(?:\s+(?:is|on|for|to submit|by|date|now|extended|to))*[\s:,-]*"
                   rf"(?:(?:{_WEEKDAY},?\s+(?:the\s+)?)?(?P<date>\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH}|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?|"
                   r"\d{4}-\d\d-\d\d)(?:,?\s+(?P<year>20\d\d))?"
-                  rf"|(?P<day>today|tonight|tomorrow|{_WEEKDAY})(?!,?\s*\(?\d{{1,2}}\s*[/.-]\s*\d))\b", re.I)
-_NEWS = re.compile(r"\b(?:closed|suspended|received|receipt|paid|results?|marks|opens?|opening|cancell?ed|postponed|graded|released|"
-                   r"was due|were due|submitted|completed|thank(?:s| you)|confirmation|published)\b", re.I)
+                  rf"|(?P<day>today|tonight|tomorrow|{_WEEKDAY})(?!,?\s*\(?\d{{1,2}}\s*[/.-]\s*\d{{1,2}}(?!\d*\s*[ap]\.?m)))\b", re.I)
+_NEWS = re.compile(r"\b(?:closed|suspended|received|receipt|paid|results?|marks (?:are |will be )?(?:out|released|published|uploaded)|opens|opening|cancell?ed|postponed|graded|"
+                   r"was due|were due|(?<!be )submitted|(?<!be )completed|thank(?:s| you)|confirmation)\b", re.I)
 
 
 def mail_due(row: dict, today: dt.date) -> dt.date | None:
@@ -174,6 +174,7 @@ def _mail_work(subject: str) -> str:
     name = re.sub(r"^(?:(?:re|fwd?|reminder|gentle reminder|important|urgent)\s*[:!-]\s*)+", "", subject.strip(), flags=re.I)
     cut = min((m.start() for m in (_DUE.search(name), re.search(r"\b(?:due|deadline|last date|last day)\b", name, re.I)) if m), default=len(name))
     name = name[:cut].strip(" ,;:-–(") or name
+    name = re.sub(r"[\s,:-]*\b(?:is |are |has been )?(?:now )?(?:released|published|uploaded|(?:to|must) be (?:submitted|completed))$", "", name, flags=re.I) or name
     return name if _WORK.search(name) and not _ERRAND.match(name) else ""
 
 
@@ -215,30 +216,41 @@ def _due_things(data: dict, now: dt.datetime):
             yield name, day, midnight(day, dt.time()) + end, f"Mail from {r['sender']}", [], False
 
 
+def _again(new, old) -> bool:
+    """Is this the same piece of work as one already found, from another place or an older mail?"""
+    (title, day, _, source, _, exam), (title2, day2, _, source2, _, exam2) = new, old
+    if source == source2 == "On your task list":
+        return False                            # he wrote both down himself
+    if source.startswith("Mail from") and source2.startswith("Mail from"):
+        return source == source2 and _same(title, title2)        # whatever day it said before
+    return _same(title, title2) and abs((day - day2).days) <= (1 if exam or exam2 else 0)
+
+
+def _finished(thing, tasks: list[dict]) -> bool:
+    """He ticked off this very work: a mail about it does not bring it back. Last week's lab report is not this week's."""
+    for t in tasks:
+        if t.get("done") and _bare(t["title"]) == _bare(thing[0]):
+            due = str(t.get("due") or "")
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d", due) or abs((dt.date.fromisoformat(due) - thing[1]).days) <= 1:
+                return True
+    return False
+
+
 def find_deadlines(data: dict, now: dt.datetime, held: dict | None = None) -> list[dict]:
     """Something due within 3 days, and a free slot for it. No slot, or a calendar that cannot be read: nothing is said.
     held: the slots already offered (key -> (start, end)), kept while they are still free. No hour is offered twice."""
     if data["events"] is None:
         return []
     out, held = [], {k: v for k, v in (held or {}).items() if k.startswith("deadline:")}
-    seen = [(t["title"], None, False) for t in data["tasks"] if t.get("done")]          # done: no mail about it brings it back
-    mails: list[str] = []
-    things = []
+    things: list = []
     for thing in _due_things(data, now):
-        title, day, exam = thing[0], thing[1], thing[5]
-        if any(_same(title, t) and (d is None or abs((d - day).days) <= (1 if exam or x else 0)) for t, d, x in seen):
-            continue
-        if thing[3].startswith("Mail from"):
-            if any(_same(title, t) for t in mails):
-                continue                        # an older mail, with the day it was due before
-            mails.append(title)
-        seen.append((title, day, exam))
-        things.append(thing)
+        if not any(_again(thing, x) for x in things) and not (thing[3].startswith("Mail from") and _finished(thing, data["tasks"])):
+            things.append(thing)
     for title, day, until, source, needs, exam in sorted(things, key=lambda x: x[1]):
         left = (day - now.date()).days
         # (a revision plan has something for every day: each is brought up when its day is near, not three days ahead)
         if not 0 <= left <= (1 if re.match(r"revis", title, re.I) else 3) or any(_BLOCKED.match(e["title"]) and e["end"] > now and
-                                     (fits(title, e["title"]) or _same(title, _BLOCKED.sub("", e["title"]))) for e in data["events"]):
+                                     _same(title, _BLOCKED.sub("", e["title"])) for e in data["events"]):
             continue                            # not near, or he already has time set aside for it
         name, key = _clean(title), f"deadline:{' '.join(names.words(title))[:80]}:{day}"
         taken = data["events"] + [{"busy": True, "start": x, "end": y} for k, (x, y) in held.items() if k != key]
@@ -273,7 +285,7 @@ def _other_place(a: str, b: str) -> bool:
 def _one_thing(a: dict, b: dict) -> bool:
     """One class in two calendars, or a quiz inside its own lab hour."""
     return (a["start"], a["end"]) == (b["start"], b["end"]) and (fits(a["title"], b["title"]) or fits(b["title"], a["title"])) or \
-        a["place"] == b["place"] and (fits(a["title"], b["title"]) or fits(b["title"], a["title"]))
+        bool(a["place"]) and a["place"] == b["place"] and a["start"] <= b["start"] and b["end"] <= a["end"] and (fits(a["title"], b["title"]) or fits(b["title"], a["title"]))
 
 
 def find_clashes(data: dict, now: dt.datetime) -> list[dict]:
@@ -705,14 +717,21 @@ async def answer(item_id: str, what: str, hub=None) -> str:
     return await asyncio.shield(keep(asyncio.ensure_future(_carry_out(x, hub))))
 
 
+_UNSURE = "I got no clear answer, sir, so I cannot tell whether that went through. Please check before you ask again."
+
+
 async def _carry_out(x: dict, hub) -> str:
     """Do it, then write down how it went: only what was really done counts as done."""
-    how, line = await _do(x)
+    try:
+        how, line = await _do(x)
+    except Exception as e:  # noqa: BLE001
+        print(f"[suggestions] {e!r}")
+        how, line = "unknown", _UNSURE
     st = _load()
     y = next((y for y in st["items"] if y["id"] == x["id"]), None)
     if how == "done":
         _count(st, x["kind"], "yes")
-    elif y is not None:                         # still his to decide: open again, or a new hour is looked for
+    elif y is not None and how != "unknown":    # still his to decide: open again, or a new hour is looked for
         _ran.discard(x["id"])
         y.update(id=uuid.uuid4().hex[:8], state="open") if how == "failed" else y.update(state="later", until=0)
     _save(st)
@@ -721,7 +740,7 @@ async def _carry_out(x: dict, hub) -> str:
 
 
 async def _do(x: dict) -> tuple[str, str]:
-    """("done", "failed" or "taken", the line that says so)."""
+    """("done", "failed" (nothing happened), "taken" or "unknown" (it may have happened: never tried twice), the line for him)."""
     if x.get("slot"):                           # the calendar may have changed since it was offered
         from jarvis.tools import personal
         a, b = (dt.datetime.fromtimestamp(v) for v in x["slot"])
@@ -729,6 +748,8 @@ async def _do(x: dict) -> tuple[str, str]:
         if rows is not None and not _clear(rows, [], a, b):
             return "taken", "That time has been taken since, so I added nothing. I will look for another."
     ok, out = await registry.execute_for_yes(x["tool"], x.get("args") or {})
+    if not ok and "timed out" in out.lower():
+        return "unknown", _UNSURE
     return ("done", out) if ok else ("failed", f"I could not do that: {out}")
 
 
