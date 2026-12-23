@@ -94,6 +94,9 @@ def _now() -> str:
 
 def _end(j: dict, status: str) -> None:
     j["status"], j["ended"], j["ended_ts"] = status, _now(), time.time()
+    for a in j.get("approvals", []):              # its open question ends with it, and is not shown as waiting for him
+        if a.get("state") == "pending":
+            a["state"] = "closed"
 
 
 def _find(jobs: list[dict], job_id: str) -> Optional[dict]:

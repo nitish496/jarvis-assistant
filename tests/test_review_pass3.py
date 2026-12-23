@@ -142,6 +142,8 @@ def test_approval_wait_does_not_count_against_the_job():
 
 def test_approval_wait_is_added_to_the_job(monkeypatch):
     monkeypatch.setattr(agents, "APPROVAL_SECONDS", 0.6)
+    from jarvis import autopilot
+    monkeypatch.setattr(autopilot, "quiet_now", lambda now=None: False)   # (his time to answer starts once he is told)
     monkeypatch.setattr(hub, "say", lambda *a, **k: None)
     j = jobs.create("needs ok")
     asyncio.run(agents.await_approval(j["id"], "send_mail", {}, "send a mail"))

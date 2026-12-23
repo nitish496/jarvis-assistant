@@ -28,7 +28,7 @@ _TITLE_ONLY = re.compile(r"^(?:final |short )?(?:answer|report|result|summary|de
 
 def safe_url(url: str) -> str:
     """The address when it may become a link, else "". Only http and https, to a named public host, with no user name in
-    front of it ("https://bank.com@evil.example" goes to evil.example) and nothing hidden inside."""
+    front of it (a bank's name before an "@" goes to whatever stands after it) and nothing hidden inside."""
     url = str(url).strip()
     if not url or len(url) > 800 or re.search(r"[\s\x00-\x20\x7f\"'<>`\\]", url) or jobs.one_line(url, 900) != url:
         return ""
@@ -81,6 +81,7 @@ def _plain(line: str) -> str:
 def _source(line: str, found: list) -> None:
     m = _URL.search(line)
     url = safe_url(_trim_url(m.group())) if m else ""
+    line = re.sub(r"^\s*(?:[-*•] +|\[?\d{1,2}[.)\]] +)+", "", line)
     title = jobs.one_line((line.replace(_trim_url(m.group()), " ") if m else line).strip(" -*•:;,()[]<>|\t"), 120)
     if url and any(s["url"] == url for s in found) or not (url or title):
         return
@@ -268,9 +269,10 @@ _ALSO = [re.compile(p, re.I | re.S) for p in (
     r"^\W*(?:(?:and|oh|jarvis|please|can you|could you|while you(?:'re| are) at it),? )*also,? (?:please )?(?P<t>" + _VERBS + r"\b.+)$")]
 _FOR_JOB = re.compile(r"\s*,?\s*\b(?:for|in|on|to|with) (?P<w>(?:the|that|my) (?:[\w-]+ ){0,4}?job)\s*(?:too|as well|please)?\W*$", re.I)
 # "also check my mail" is said to Jarvis, not to a job that is comparing laptops, unless the job is named.
-_HIS = re.compile(r"\b(?:my|the) (?:\w+ )?(?:e?mails?|inbox|calendar|schedule|messages?|whatsapp|instagram|dms|tasks?|to-?dos?|reminders?|"
-                  r"notes?|battery|screen|weather|time|news|timer|volume|music|phone|wi-?fi|day|week|classes|exams?)\b|"
-                  r"\b(?:weather|time|date|battery|news)\b", re.I)
+_HIS_THINGS = (r"(?:e?mails?|inbox|calendar|schedule|messages?|whatsapp|instagram|dms|tasks?|to-?dos?|reminders?|notes?|battery|screen|"
+               r"weather|time|date|news|timer|volume|music|phone|wi-?fi|day|week|classes|exams?)")
+_HIS = re.compile(r"\bmy (?:\w+ )?" + _HIS_THINGS + r"\b|\b(?:the )?" + _HIS_THINGS + r"(?: (?:today|tomorrow|now|tonight|too|please))*\W*$|"
+                  r"\b(?:weather|news)\b", re.I)
 _FILLER = set("the a an my that your this these those of for on in to with about and one ones job jobs background agent agents "
               "task other going all both any is it".split())
 _ORDER = {"first": 0, "1": 0, "one": 0, "second": 1, "2": 1, "two": 1, "third": 2, "3": 2, "three": 2, "fourth": 3,
@@ -296,6 +298,13 @@ def said(line: str) -> str:
 def _about_jobs() -> bool:
     last = _last_line()
     return bool(last) and any(last == x or last == x[:-1] + ", sir." for x in _lines)
+
+
+def _meant(pool: list[dict]) -> list[dict]:
+    """The one job his "it" can only mean: the only one of these that the line he answers named."""
+    last = _last_line()
+    got = [j for j in pool if _short(j["goal"], 80) in last] if _about_jobs() else []
+    return got if len(got) == 1 else []
 
 
 def _live() -> list[dict]:
@@ -439,7 +448,9 @@ async def _reply(text: str) -> str | None:
             if not (_JOBWORD.search(m.group("w")) or (set(m.group("w").split()) <= _IT and _about_jobs())):
                 return None                                # "restart Safari" is about an app
             cut = [j for j in got if j["status"] == jobs.INTERRUPTED and time.time() - j.get("ended_ts", 0) < RECENT]
-            return await _one("again", got if named else cut or got[-1:], "", "There is no job to start again, sir.")
+            today = [j for j in got if time.time() - j.get("ended_ts", 0) < RECENT]
+            return await _one("again", got if named else _meant(got) or cut or today or _newest(got), "",
+                              "There is no job to start again, sir.")
     for p in _STATUS:
         m = p.fullmatch(n)
         if m:
@@ -453,6 +464,7 @@ async def _reply(text: str) -> str | None:
                 last = _newest(_ended())
                 return f"No job is running, sir. The last one: {_short(last[0]['goal'], 80)}. {progress(last[0])}" \
                     if last else "No jobs are running, sir."
+            got = (_meant(got) if set(what.split()) <= _IT else []) or got
             if len(got) == 1:
                 return await _act("status", got[0])
             return f"{len(got)} jobs, sir. " + " ".join([await _act("status", j) for j in got[:4]])

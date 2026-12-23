@@ -39,6 +39,8 @@ def test_pending_approval_does_not_use_up_the_job_time():
 
 
 def test_within_budget_does_not_cancel_while_waiting(monkeypatch):
+    from jarvis import autopilot
+    monkeypatch.setattr(autopilot, "quiet_now", lambda now=None: False)   # (his time to answer starts once he is told)
     monkeypatch.setattr(hub, "say", lambda *a, **k: None)
     j = jobs.create("asks", max_seconds=1)
 

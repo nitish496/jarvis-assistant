@@ -147,7 +147,7 @@ def test_a_span_over_days_names_them():
     assert got["evidence"][0] == "Hackathon: Wednesday 6 pm to Friday 12 pm" and got["say"].endswith("Shall I open Calendar?")
 
 
-@pytest.mark.parametrize("who,address,subject", [("Uber", "hello@uber.com", "Need a ride?"), ("Amazon.in", "order-update@amazon.in", "How was it?"),
+@pytest.mark.parametrize("who,address,subject", [("Uber", "me@uber.com", "Need a ride?"), ("Amazon.in", "me@amazon.in", "How was it?"),
                                                  ("Google", "me@accounts.google.com", "Did you sign in?")])
 def test_no_reply_is_owed_to_a_company(who, address, subject):
     assert S.find_owed_replies(data(mail=[letter(subject, sender=who, address=address)]), NOW) == []
