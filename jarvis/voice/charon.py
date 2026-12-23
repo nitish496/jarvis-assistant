@@ -78,8 +78,8 @@ def mac_pcm(text: str, voice: str = "") -> bytes:
         with wave.open(out) as w:
             pcm = w.readframes(w.getnframes())
     # A Mac without the data for this script's voice says nothing is wrong and makes a fraction of a second of sound.
-    # Real speech takes 0.05 s a letter or more.
-    if len(pcm) / 48000 < 0.02 * sum(c.isalpha() for c in text):
+    # Real speech takes about 0.05 s a sign or more.
+    if len(pcm) / 48000 < 0.02 * sum(not c.isspace() for c in text):
         raise RuntimeError(f"the Mac voice {name or 'default'} could not read this text (is it installed?)")
     return pcm
 
