@@ -41,7 +41,7 @@ def test_the_state_colours_are_the_same_in_the_core_the_page_and_the_notch():
 def test_the_accent_still_colours_the_core_and_the_wave():
     app, core3d = read("app.js"), read("core3d.js")
     assert app.count("window.JarvisAccent.apply(") == 2 and "[core]" not in app
-    assert "setAccent(rgb) { acc = rgb; }" in core3d and "JarvisTones[state] || acc" in core3d
+    assert "setAccent(rgb) { acc = rgb; wake(); }" in core3d and "JarvisTones[state] || acc" in core3d
 
 
 @node

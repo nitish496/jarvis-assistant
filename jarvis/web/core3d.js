@@ -267,26 +267,31 @@ window.JarvisCore3D = function (cv) {
     ctx.globalCompositeOperation = "source-over";
   }
 
-  let running = true, touched = performance.now();
-  ["pointermove", "pointerdown", "keydown", "focus"].forEach((e) => window.addEventListener(e, () => { touched = performance.now(); }, { passive: true }));
-  const loop = (now) => {
+  // How often it is drawn decides nearly all of what it costs, not what is in it. At rest it turns so slowly that 30 pictures
+  // a second look like 60. Light mode: 20 while he talks or works, 10 at rest, and after 20 seconds in which nothing
+  // happened and nobody touched the page it stands still, until something does.
+  let running = true, timer = 0, touched = performance.now();
+  const calm = () => state === "idle" || state === "waiting_permission";
+  const still = () => lite() && calm() && performance.now() - touched > 20000;
+  const next = () => { timer = 0; requestAnimationFrame(loop); };
+  const wake = () => { const was = still(); touched = performance.now(); if (was && timer) { clearTimeout(timer); last = touched; next(); } };
+  ["pointermove", "pointerdown", "keydown", "focus", "resize"].forEach((e) => window.addEventListener(e, wake, { passive: true }));
+  function loop(now) {
     if (!running) return;
-    if (cv.isConnected && !document.hidden) { try { frame(now); } catch (e) { /* a bad frame must not stop the picture */ } }
-    // At rest it turns so slowly that 30 pictures a second look like 60. Light mode: 30 while he talks or works, 15 at
-    // rest, and 5 when nobody has touched the page for a minute.
-    const calm = state === "idle" || state === "waiting_permission", left = now - touched > 60000;
-    const gap = lite() ? (calm ? (left ? 200 : 66) : 33) : (calm ? 33 : 0);
-    if (gap) setTimeout(() => requestAnimationFrame(loop), gap - 14); else requestAnimationFrame(loop);
-  };
+    const rest = still();
+    if (!rest && cv.isConnected && !document.hidden) { try { frame(now); } catch (e) { /* a bad frame must not stop the picture */ } }
+    const gap = rest ? 1000 : lite() ? (calm() ? 100 : 50) : (calm() ? 33 : 0);
+    if (gap) timer = setTimeout(next, gap - 14); else next();
+  }
   requestAnimationFrame(loop);
 
   return {
-    setState(s) { state = s || "idle"; },
+    setState(s) { if ((s || "idle") !== state) wake(); state = s || "idle"; },
     push(v) { level = Math.max(level, Math.max(0, Math.min(1, +v || 0))); },
     // groups: {Music: true, Files: false, ...}; anything not listed is on
-    setCaps(groups) { const c = {}; Object.keys(groups || {}).forEach((g) => { c[g.toLowerCase()] = groups[g] !== false; }); caps = c; },
-    setAccent(rgb) { acc = rgb; },
-    setRoom(part, h) { room = Math.max(0.3, Math.min(1, +part || 1)); roomH = Math.max(120, +h || 0); },
+    setCaps(groups) { const c = {}; Object.keys(groups || {}).forEach((g) => { c[g.toLowerCase()] = groups[g] !== false; }); caps = c; wake(); },
+    setAccent(rgb) { acc = rgb; wake(); },
+    setRoom(part, h) { wake(); room = Math.max(0.3, Math.min(1, +part || 1)); roomH = Math.max(120, +h || 0); },
     stop() { running = false; },
   };
 };

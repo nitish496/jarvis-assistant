@@ -94,7 +94,8 @@ voice, no internet, nothing sent out. `JARVIS_KOKORO_VOICE` picks the speaker (d
 the Mac voice.
 
 ### Heat and battery
-Light mode does the same with less work: the dashboard draws fewer pictures a second and without blur, the voice uses
+Light mode does the same with less work: the dashboard draws fewer pictures a second and without blur, and its picture
+stands still after 20 seconds in which nothing happens (it moves again as soon as Jarvis or you do something), the voice uses
 two processor threads, and checks that nobody waits for run less often. No feature is switched off. It comes on by itself on an
 Intel Mac, with four processor threads or fewer, with less than 8 GB of memory, and on any Mac for as long as macOS says it is
 hot or in Low Power Mode. Settings (S) > Heat and battery fixes it to always or never; `JARVIS_LIGHT=on` in `.env` does the same.

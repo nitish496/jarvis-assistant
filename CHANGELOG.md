@@ -13,7 +13,8 @@ when something you rely on changes, the second for new features, the third for f
 - **Background jobs you can follow:** a plan with done, current and next steps, the running time and what a job waits for;
   a readable result with safe source links, Copy, Save as note and Save as file; "how is the job going?", "also check ...",
   "stop the job", "start the job again". The line about a finished or waiting job is held through quiet hours and focus.
-- **Light mode:** less work and heat on small, hot or low-power Macs, with every feature kept. Automatic; Settings > Heat
+- **Light mode:** less work and heat on small, hot or low-power Macs, with every feature kept. The dashboard's picture
+  stands still while nothing happens. Automatic; Settings > Heat
   and battery changes it.
 - **Intel Macs:** the installer accepts them, with speech recognition made for their processor.
 - **The look:** green while Jarvis listens, blue while he speaks, amber while he works; a live wave of the voice; the

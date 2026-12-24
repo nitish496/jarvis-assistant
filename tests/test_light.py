@@ -98,6 +98,8 @@ def test_the_voice_model_is_released_only_in_light_mode_and_only_when_quiet(auto
 def test_the_pages_follow_light_mode():
     core, sphere, css = (WEB / "core.js").read_text(), (WEB / "core3d.js").read_text(), (WEB / "style.css").read_text()
     assert 'classList.toggle("lite"' in core and "JarvisLight.on" in sphere
+    assert "const still = () => lite() && calm()" in sphere                # it stands still only in light mode and only at rest
+    assert sphere.count("wake()") >= 4                                    # state, tools, colour and room each start it again
     assert re.search(r"\.lite \.bar, \.lite \.panel \{ backdrop-filter: none; \}", css)
     for page in ("app.js", "notch.js"):
         js = (WEB / page).read_text()
