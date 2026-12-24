@@ -1,5 +1,7 @@
 # Jarvis
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 [![Jarvis launch video](docs/jarvis-launch.gif)](docs/jarvis-launch.mp4)
 
 *Launch video, 40 seconds. Click it for the full version with voice and sound.*
@@ -325,3 +327,13 @@ Some limits hold at every level:
 - Force one with `JARVIS_PROVIDER=claude` or `JARVIS_PROVIDER=gemini`.
 - A Gemini key cannot be used for Claude, or the other way round: they are separate services.
 - On Gemini there is no built-in web search tool; "search the web" opens the results in the browser.
+
+## Contributing
+Issues and pull requests are welcome. Before you open a pull request, run the tests
+(`.venv/bin/python -m pytest tests -q`) and add a test for the change. Never commit a `.env` file, API keys or
+anything from your own Jarvis data folder.
+
+## License
+Jarvis is open source under the [MIT License](LICENSE): you may use, change and share it, including in your own
+projects, as long as the copyright notice and the license text stay with it. It comes with no warranty.
+Third-party ideas it builds on are credited in [NOTICE.md](NOTICE.md).
