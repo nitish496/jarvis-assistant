@@ -25,6 +25,8 @@ jobs:
       - run: pip install -r requirements-ci.txt
       - name: Shell scripts parse
         run: for f in scripts/*.sh; do bash -n "$f"; done
+      - name: Bug-catching checks (ruff.toml)
+        run: ruff check .
       - name: Tests
         run: python -m pytest -q -p no:cacheprovider tests
 
