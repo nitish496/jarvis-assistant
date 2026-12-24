@@ -21,10 +21,13 @@ No change may break a part that works, or bring in a new bug. A fix that creates
 
 ## Lessons from past reviews
 
+[docs/LESSONS.md](docs/LESSONS.md) lists every kind of bug the reviews found, the ones that came back after a fix,
+and the test that now stops each. Read it before changing the same area.
+
 - A mistake that review comments kept finding becomes a rule in [ruff.toml](ruff.toml), so it is caught by a
   machine on every pull request instead of by a person. Add a rule only once the whole codebase passes it.
 - Each past review round has its own test file (`tests/test_review_pass*.py`, `tests/test_review_check20.py`,
-  `tests/test_gemini_review.py`). They guard bugs that were already fixed once. Keep them.
+  `tests/test_gemini_review.py`). They guard bugs that were already fixed once. `tests/test_guardrails.py` fails if one is deleted or skipped.
 
 ## Never commit
 
