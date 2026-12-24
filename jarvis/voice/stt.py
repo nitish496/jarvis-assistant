@@ -41,7 +41,7 @@ def fix_words(text: str) -> str:
 
 # whisper hallucinates these on near-silence
 JUNK = {"you", "thank you.", "thanks for watching!", "bye.", ".", "thank you", "i'm sorry.", "!", "thanks.",
-        "thank you.", "you.", "okay.", "ok."}
+        "you.", "okay.", "ok."}
 # Lines Whisper makes up on music, video and its own voice (it was trained on a lot of YouTube). Seen in
 # Jarvis's own log, heard while nobody spoke: "I'm going to go to the next video."
 _MADE_UP = _re.compile(r"^(?:\W*(?:i'?m going to go to the next (?:video|one)|thanks? for watching|please subscribe|"

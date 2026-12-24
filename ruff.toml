@@ -1,0 +1,34 @@
+# Bug-catching checks only (not style). Every rule here passes on the whole codebase today, so CI fails the
+# moment a change brings one of these mistakes back. Add a rule only after the code passes it.
+target-version = "py312"
+extend-exclude = ["models", "notch", "packaging"]
+
+[lint]
+select = [
+    "E9",       # syntax errors
+    "F63",      # comparisons that are always true or false (is with a literal, ...)
+    "F7",       # break/continue/return/yield in the wrong place
+    "F82",      # undefined names: a typo that only fails when that line finally runs
+    "F50",      # %-format strings that do not match their arguments
+    "F52",      # str.format calls that do not match their arguments
+    "E722",     # bare except: also swallows Ctrl+C and cancellation
+    "B002",     # ++x, which does nothing in Python
+    "B006",     # mutable default arguments shared between calls
+    "B008",     # function calls in default arguments (run once, at import)
+    "B012",     # return/break inside finally, which hides the exception
+    "B015",     # a comparison whose result is thrown away
+    "B020",     # a loop variable that overwrites the thing it loops over
+    "B025",     # the same exception caught twice
+    "B033",     # the same item twice in a set literal
+    "PLE",      # pylint errors (bad __init__, bad format strings, ...)
+    "PLW0120",  # else on a loop with no break
+    "PLW0711",  # except A or B: catches only A
+    "RUF013",   # a None default without Optional
+    "S113",     # HTTP requests with no timeout (a stuck server hangs Jarvis)
+    "S307",     # eval
+    "S506",     # yaml.load without a safe loader
+    "S602",     # subprocess with shell=True
+    "ASYNC100", # a timeout block with no await inside (it never times out)
+    "ASYNC210", # blocking HTTP calls inside async code
+    "ASYNC251", # time.sleep inside async code (freezes the whole assistant)
+]
