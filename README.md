@@ -10,6 +10,14 @@
 
 <sub>Click the clip to watch it with sound.</sub>
 
+[Quick start](#get-started) · [Full guide](docs/GUIDE.md) · [Feature map](FEATURE_MAP.md)
+
+| Input | What Jarvis can do |
+| --- | --- |
+| Wake word or push-to-talk | Ask a question or request an action hands-free. |
+| Dashboard and notch | See what it heard, review activity, and change settings. |
+| Confirmation prompt | Review sensitive actions before approval. |
+
 ## What it does
 
 - 🎙️ **Talk to it.** Say "Jarvis, …" or hold **Control+Space**. Talk over it to interrupt.
