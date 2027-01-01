@@ -284,7 +284,10 @@ class JarvisApp:
         print("Jarvis ready", flush=True)
         log.info("Jarvis ready (%s)", self.started)
         self.ready.set()
-        if self.args.open:
+        dashboard = self.started.get("server", True)
+        if not dashboard:
+            self._no_dashboard(hub)
+        if self.args.open and dashboard:
             self.open_window()
         if not self.args.no_brief:
             self._brief_job = asyncio.create_task(self._morning_brief(hub))
@@ -292,7 +295,8 @@ class JarvisApp:
         self._mailwatch = asyncio.create_task(mailwatch.run(hub))
         from jarvis import standing
         self._standing = asyncio.create_task(standing.loop(hub))      # new mail that needs him is spoken
-        self._start_notch()
+        if dashboard:
+            self._start_notch()                    # it shows the dashboard's own page
         from jarvis import chatlog
         try:
             chatlog.prune()
@@ -393,7 +397,17 @@ class JarvisApp:
 
         threading.Thread(target=watch, name="notch-watchdog", daemon=True).start()
 
+    def _no_dashboard(self, hub) -> None:
+        """The dashboard's server could not start: say so aloud, since a login or Dock start shows no log."""
+        from jarvis import config
+        log.error("The dashboard could not start, so questions cannot be shown on screen. Port %s may belong to another "
+                  "program: close it, or start with scripts/run.sh --port 8800", config.PORT)
+        hub.emit("announce", text=f"I could not start my dashboard. Another program may be using port {config.PORT}.")
+
     def open_window(self) -> None:
+        if not self.started.get("server", True):     # whatever holds the port is not Jarvis: do not show its page
+            log.error("not opening the dashboard: its server did not start")
+            return
         try:
             from jarvis.window import open_window
             open_window()

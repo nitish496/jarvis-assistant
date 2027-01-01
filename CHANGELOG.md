@@ -28,9 +28,17 @@ when something you rely on changes, the second for new features, the third for f
 - Mail servers must have a valid certificate before the password is sent.
 - File safety rules hold however a folder name is capitalised or typed. Pages opened in Safari to be read must be
   public ones. The dashboard cannot be embedded in another web page.
+- Reading a file in a hidden or Library folder (shell settings, history, app logins) asks first, and nothing is moved
+  out of those folders: moving `~/.config` to the Desktop used to make its logins readable.
 - `python -m jarvis.phone setup` makes long random names for the phone link.
 
 ### Fixed
+- **Installing:** Apple Silicon Macs older than macOS 14 are told so instead of failing while packages install; the
+  installer asks for a Gemini key when you skip the Anthropic one; a blank or mistyped number in `.env` no longer
+  stops Jarvis starting; the doctor names such lines and keys with a note left after them.
+- **When something is wrong:** no credit, an unknown model or a refused key are said in those words; a missing or
+  silent `adb` no longer gives a raw error or hangs; if another program holds the dashboard's port, its page is not
+  opened as Jarvis's.
 - **Messages and mail:** a message goes only to the chat you named (two matches are asked about); a leftover draft is
   never sent along; a Stop during a send can no longer lead to a second one; held replies and listed mails keep
   their numbers; phone messages sent while the link was down are picked up.

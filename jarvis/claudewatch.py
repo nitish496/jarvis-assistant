@@ -15,6 +15,7 @@ import re
 import time
 from pathlib import Path
 
+from . import config
 from .core import hub as _hub, keep
 
 SESSIONS = Path(os.path.expanduser("~/Library/Application Support/Claude/claude-code-sessions"))
@@ -24,8 +25,8 @@ GIVE_UP = 6 * 3600           # stop watching after this long without a finished 
 IDLE_STOP = 3600             # after a turn ends, keep watching this long for more turns
 
 _watch: "Watch | None" = None
-CONTEXT_WINDOW = int(os.getenv("JARVIS_CONTEXT_WINDOW", "1000000"))   # tokens; Sonnet 5.5 is a 1M window
-COMPACT_AT = float(os.getenv("JARVIS_COMPACT_AT", "0.40"))             # compact when fuller than this
+CONTEXT_WINDOW = config._number("JARVIS_CONTEXT_WINDOW", 1000000, int)   # tokens; Sonnet 5.5 is a 1M window
+COMPACT_AT = config._number("JARVIS_COMPACT_AT", 0.40)             # compact when fuller than this
 COMPACT_WAIT = 600                                                     # seconds to wait for /compact to finish
 
 

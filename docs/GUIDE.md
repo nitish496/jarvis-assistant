@@ -3,8 +3,8 @@
 Everything about installing, using and changing Jarvis. For the short version, see the [README](../README.md).
 
 ## Requirements
-- A Mac with macOS 13 or newer: Apple Silicon (developed on macOS 27), or Intel, where Jarvis runs in light mode
-  (see [Heat and battery](#heat-and-battery)). Windows and Linux are not supported: Jarvis works through macOS apps.
+- A Mac: Apple Silicon with macOS 14 or newer (developed on macOS 27), or Intel with macOS 13 or newer, where
+  Jarvis runs in light mode (see [Heat and battery](#heat-and-battery)). Windows and Linux are not supported: Jarvis works through macOS apps.
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
 - An Anthropic API key (or a Gemini key; see `.env.example`)
 - A microphone
@@ -13,7 +13,7 @@ Everything about installing, using and changing Jarvis. For the short version, s
 ```bash
 git clone https://github.com/nitish496/jarvis-assistant.git
 cd jarvis-assistant
-scripts/install.sh          # makes .venv, installs packages, asks your first name and API key, writes .env,
+scripts/install.sh          # makes .venv, installs packages, asks your first name and API key (Anthropic or Gemini), writes .env,
                             # and offers to download the voice (about 350 MB)
 scripts/run.sh              # start Jarvis and open the dashboard
 ```
@@ -146,7 +146,7 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 
 ### Safety and the diagnostics panel (from the JARVIS repo, made ours)
 
-- **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused.
+- **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused. Reading any other file in a hidden or Library folder asks first, and nothing is moved out of those folders.
 - **Always asks:** sending mail or messages, deleting, moving to Trash and shell commands always ask first, whatever their normal level. This includes the keyboard and the mouse: typing or pressing Return in a terminal, Return in a chat or mail app, and shortcuts, menu items and buttons that send, pay, delete or give permission. Jarvis does not learn to skip these. In code editors with a built-in terminal it asks before Return unless macOS says you are in the editor. The question shows the whole command or message.
 - **Diagnostics (D):** state, mic, CPU, memory, battery, errors in the last hour, and the shortcuts. M toggles the mic, F sends feedback.
 
@@ -273,7 +273,10 @@ Details and measured numbers are in "How the wake word and barge-in work" below.
 Some limits hold at every level:
 - Web pages are read from the public internet only; addresses on this Mac or the home network are refused.
 - File tools stay inside your home folder, never read files of keys or logins (`.env`, SSH keys, tokens), and never
-  create or move files into `~/Library` or hidden folders (a file there could run code at login).
+  create files in, or move files into or out of, `~/Library` or hidden folders (a file there could run code at login,
+  and moving one out would take it past these rules). Reading any other file there (shell settings, history, an app's
+  data) asks first, because what is read is sent to the model. Files you drop on the dashboard, Messages attachments
+  and iCloud or other synced drives are not affected.
 - Sending (mail, messages), deleting and shell commands always ask.
 
 ## Where things live
@@ -294,7 +297,7 @@ Some limits hold at every level:
 - *Menu bar icon missing:* check the log; run `scripts/run.sh --no-menubar` to see if the rest starts.
 - *Hotkey does nothing:* add the host app under Accessibility and Input Monitoring, then restart Jarvis.
 - *"voice part NOT running":* usually no microphone permission or no input device; Jarvis keeps running without voice.
-- *No answers:* check `ANTHROPIC_API_KEY` in `.env`.
+- *No answers:* run `scripts/doctor.sh --online`, and check `ANTHROPIC_API_KEY` in `.env` and your account's credit.
 - *Port busy:* `scripts/run.sh --port 8800`.
 - *Dashboard window blank:* Jarvis was not running when it opened; open it again from the menu.
 - *Permission toggled but still "missing":* quit and restart the host app.

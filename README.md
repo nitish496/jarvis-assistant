@@ -3,7 +3,7 @@
 **A voice assistant for your Mac. Say "Jarvis" and ask.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)
+![macOS 14+ (13+ on Intel)](https://img.shields.io/badge/macOS-14%2B_(Intel_13%2B)-black?logo=apple)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 
 [![Jarvis launch video](docs/jarvis-launch.gif)](docs/jarvis-launch.mp4)
@@ -29,7 +29,7 @@
 
 ## Get started
 
-You need a Mac (macOS 13 or newer), [uv](https://docs.astral.sh/uv/) (`brew install uv`) and an
+You need a Mac (macOS 14 or newer on Apple Silicon, 13 on Intel), [uv](https://docs.astral.sh/uv/) (`brew install uv`) and an
 Anthropic or Gemini API key.
 
 ```bash
