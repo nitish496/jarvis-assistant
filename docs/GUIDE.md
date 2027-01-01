@@ -147,7 +147,7 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 ### Safety and the diagnostics panel (from the JARVIS repo, made ours)
 
 - **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused. Reading any other file in a hidden or Library folder asks first, and nothing is moved out of those folders.
-- **Always asks:** sending mail or messages, deleting, moving to Trash and shell commands always ask first, whatever their normal level. This includes the keyboard and the mouse: typing or pressing Return in a terminal, Return in a chat or mail app, and shortcuts, menu items and buttons that send, pay, delete or give permission. Jarvis does not learn to skip these. In code editors with a built-in terminal it asks before Return unless macOS says you are in the editor. The question shows the whole command or message.
+- **Always asks:** sending mail or messages (to the Claude desktop app too), deleting, moving to Trash and shell commands always ask first, whatever their normal level. This includes the keyboard and the mouse: typing or pressing Return in a terminal, Return in a chat, mail or the Claude app, and shortcuts, menu items and buttons that send, pay, delete or give permission. Jarvis does not learn to skip these. In code editors with a built-in terminal it asks before Return unless macOS says you are in the editor. The question shows the whole command or message.
 - **Diagnostics (D):** state, mic, CPU, memory, battery, errors in the last hour, and the shortcuts. M toggles the mic, F sends feedback.
 
 ### Ordering food

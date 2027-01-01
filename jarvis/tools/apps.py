@@ -164,7 +164,7 @@ KEY_CODES = {"return": 36, "enter": 36, "tab": 48, "space": 49, "escape": 53, "e
 MODS = {"cmd": "command down", "command": "command down", "shift": "shift down", "alt": "option down",
         "option": "option down", "opt": "option down", "ctrl": "control down", "control": "control down"}
 # Pressing Return in these apps sends a message, so that asks first.
-SENDING_APPS = ("messages", "whatsapp", "mail", "slack", "telegram", "discord", "signal", "teams", "outlook")
+SENDING_APPS = ("messages", "whatsapp", "mail", "slack", "telegram", "discord", "signal", "teams", "outlook", "claude")
 SENDING_KEYS = ("shift+cmd+d",)            # Mail's Send
 # Apps that run what is typed into them. Typing there, and nearly every key, asks like run_command does. "stable" is
 # how some versions of Warp are named.

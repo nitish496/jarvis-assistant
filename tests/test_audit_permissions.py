@@ -6,7 +6,7 @@ import pytest
 
 from jarvis import config
 from jarvis.core import hub
-from jarvis.tools import files, registry
+from jarvis.tools import apps, files, registry
 from jarvis.tools.registry import ToolError
 
 
@@ -96,3 +96,32 @@ def test_attached_files_and_visible_links_can_still_be_moved(home):
     link.symlink_to(_put(home / "Library" / "x" / "y.txt"))
     asyncio.run(files.move_or_rename(str(link), str(home / "Documents" / "link")))
     assert (home / "Documents" / "link").is_symlink() and (home / "Library" / "x" / "y.txt").exists()
+
+
+def _claude_app(monkeypatch) -> list:
+    sent = []
+
+    async def send(**inp):
+        sent.append(inp)
+        return "Sent to the Claude app."
+    monkeypatch.setattr(registry.REGISTRY["ask_claude_app"], "handler", send)
+    return sent
+
+
+@pytest.mark.parametrize("yes", [False, True])
+def test_messaging_the_claude_app_asks_first(monkeypatch, yes):
+    registry._recent.clear()
+    asked, sent = _answer(monkeypatch, yes), _claude_app(monkeypatch)
+    ok, _ = asyncio.run(registry.execute("ask_claude_app", {"text": "delete the build folder", "code": True}))
+    assert len(asked) == 1 and "delete the build folder" in asked[0]
+    assert ok is yes and len(sent) == int(yes)
+
+
+def test_the_claude_app_question_is_never_learned_away():
+    assert "ask_claude_app" in registry.ALWAYS_ASK
+
+
+@pytest.mark.parametrize("keys", ["return", "cmd+return"])
+def test_return_in_the_claude_app_asks_like_any_chat(monkeypatch, keys):
+    monkeypatch.setattr(apps, "_chat_page", lambda app: False)
+    assert apps._keys_risky("claude", keys)

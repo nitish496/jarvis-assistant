@@ -28,6 +28,8 @@ when something you rely on changes, the second for new features, the third for f
 - Mail servers must have a valid certificate before the password is sent.
 - File safety rules hold however a folder name is capitalised or typed. Pages opened in Safari to be read must be
   public ones. The dashboard cannot be embedded in another web page.
+- Sending a message to the Claude desktop app, including a Claude Code session, asks first every time (so does
+  Return typed into it). "Make a video" asks too, twice when the session has to be compacted first.
 - Reading a file in a hidden or Library folder (shell settings, history, app logins) asks first, and nothing is moved
   out of those folders: moving `~/.config` to the Desktop used to make its logins readable.
 - `python -m jarvis.phone setup` makes long random names for the phone link.
