@@ -7,6 +7,8 @@ accepted, with one free request (the model list). Exit code 1 when anything need
 from __future__ import annotations
 
 import importlib.util
+import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -71,6 +73,18 @@ def _keys() -> tuple[str, str, str]:
     return OK, "AI keys: " + ", ".join(have), ""
 
 
+def _mistyped() -> list[tuple[str, str, str]]:
+    """Lines in .env that were typed so that they do not mean what was meant. A key's value is never shown."""
+    out = [(NOTE, f"{name} is not a number, so the default is used", "Fix or remove that line in .env.")
+           for name in config.BAD_SETTINGS]
+    bases = [*config._KEY_NAMES.values(), *(p[1] for p in config.OPENAI_PROVIDERS.values())]
+    for name in (f"{base}{n}" for base in bases for n in ["", *(f"_{i}" for i in range(2, 10))]):
+        if re.search(r"\s", os.getenv(name, "").strip()):
+            out.append((FIX, f"{name} has spaces in it, so it will be refused",
+                        "In .env, leave only the key after the = sign (no note on the same line)."))
+    return out
+
+
 def _voice() -> tuple[str, str, str]:
     d = config.KOKORO_DIR
     if (d / "kokoro-v1.0.onnx").exists() and (d / "voices-v1.0.bin").exists():
@@ -133,7 +147,7 @@ def _online() -> tuple[str, str, str]:
 
 def run(online: bool = False, mac: bool | None = None) -> list[tuple[str, str, str]]:
     mac = sys.platform == "darwin" if mac is None else mac
-    checks = [_python(), *_packages(mac), _env_file(), _keys(), _voice(), _light(), _data_dir(), _port()]
+    checks = [_python(), *_packages(mac), _env_file(), _keys(), *_mistyped(), _voice(), _light(), _data_dir(), _port()]
     if mac:
         checks += _permissions()
     if online:

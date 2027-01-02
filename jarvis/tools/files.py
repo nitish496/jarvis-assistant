@@ -94,6 +94,21 @@ def _inside(real: Path, folder: Path) -> bool:
     return _under(real, f)
 
 
+def _private(real: Path) -> bool:
+    """In a hidden or Library folder of his home, where apps keep keys, logins and history, and not one of the places
+    there for files he means to show (files dropped on the dashboard, Messages attachments, iCloud and other synced
+    drives)."""
+    if not (real == HOME or HOME in real.parents):
+        return False
+    parts = _parts(real)
+    if not (any(x.startswith(".") for x in parts) or parts[:1] == ("library",)):
+        return False
+    from jarvis import config
+    open_ok = [Path(config.DATA_DIR) / "uploads", HOME / "Library" / "Messages" / "Attachments",
+               HOME / "Library" / "Mobile Documents", HOME / "Library" / "CloudStorage"]
+    return not any(_inside(real, d) for d in open_ok)
+
+
 def _view_path(path: str) -> Path:
     """A file to look at (and upload to Gemini to describe): anything in his home folder that _p allows, and also
     files on external drives and in the temporary folders, where attached and dragged-in files often are. Files of
@@ -107,16 +122,10 @@ def _view_path(path: str) -> Path:
     if real == HOME or HOME in real.parents:
         _p(path)
         # Hidden folders and Library hold app logins and keys beyond the known list (a session file, cookies): what
-        # is looked at goes to Gemini, so they are not looked into, except the places files he means to show are
-        # kept (files dropped on the dashboard, Messages attachments, iCloud Drive and other synced drives).
-        parts = _parts(real)
-        if any(x.startswith(".") for x in parts) or parts[:1] == ("library",):
-            from jarvis import config
-            open_ok = [Path(config.DATA_DIR) / "uploads", HOME / "Library" / "Messages" / "Attachments",
-                       HOME / "Library" / "Mobile Documents", HOME / "Library" / "CloudStorage"]
-            if not any(_inside(real, d) for d in open_ok):
-                raise ToolError("That is in a hidden or Library folder, where apps keep keys and logins, so I will "
-                                "not look at it. Copy it to your Desktop if you want me to.")
+        # is looked at goes to Gemini, so they are not looked into (see _private).
+        if _private(real):
+            raise ToolError("That is in a hidden or Library folder, where apps keep keys and logins, so I will "
+                            "not look at it. Copy it to your Desktop if you want me to.")
         return real                       # open what was checked: a link swapped in afterwards is not followed
     roots = [Path("/Volumes"), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()]    # his own temp only
     if not any(r in real.parents for r in roots):
@@ -179,8 +188,20 @@ async def list_folder(path: str = "~") -> str:
     return (", ".join(shown) or "Empty folder.") + more
 
 
+def _reads_private(inp: dict) -> bool:
+    """Reading asks first for a hidden or Library file: shell settings, history and app logins are there, and what
+    is read goes to the model. (A file that is refused outright is not asked about.)"""
+    try:
+        return _private(_p(str(inp.get("path", ""))).resolve())
+    except ToolError:
+        return False
+
+
 async def read_text_file(path: str) -> str:
     p = _p(path)
+    if _private(p.resolve()) and not registry.gate().get("approved"):
+        raise ToolError("That is a hidden or Library file, where keys and logins are kept, so I only read it after "
+                        "you say yes.")
     if not p.is_file():
         raise ToolError(f"{path} is not a file.")
     def _head() -> bytes:
@@ -252,8 +273,15 @@ async def move_or_rename(source: str, destination: str) -> str:
         raise ToolError(f"{source} is a protected folder and cannot be moved.")
     # "foo.txt" to "Foo.txt": on the Mac's disk that name is already there, but it is this same file.
     recased = s.name != d.name and _fold(s.name) == _fold(d.name) and d.exists() and os.path.samefile(s, d)
-    if not recased and (d.is_dir() or destination.endswith("/")):          # "~/Archive/": a folder, made if missing
+    into = not recased and (d.is_dir() or destination.endswith("/"))       # "~/Archive/": a folder, made if missing
+    if into:
         folder, d = d, _p(str(d / s.name), write=True)     # the name it lands under is checked too (~/.zshrc)
+    # Moving a private folder out would take its logins to where no rule covers them, and breaks the app it belongs
+    # to. A link moves as itself, so only where the link is counts.
+    if _private(s.parent.resolve() / s.name if s.is_symlink() else s.resolve()):
+        raise ToolError("I do not move things out of hidden or Library folders: apps keep their settings and logins "
+                        "there. Do that one yourself.")
+    if into:
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
@@ -280,8 +308,9 @@ async def run_command(command: str) -> str:
 P = {"type": "string"}
 register(Tool("list_folder", "List files in a folder.", schema({"path": P}), "Files", 1, list_folder,
               lambda i: f"Listed {i.get('path', '~')}"))
-register(Tool("read_text_file", "Read the first part of a text file.", schema({"path": P}, ["path"]), "Files", 1,
-              read_text_file, lambda i: f"Read {i.get('path', 'a file')}"))
+register(Tool("read_text_file", "Read the first part of a text file. A file in a hidden or Library folder asks the "
+              "user first.", schema({"path": P}, ["path"]), "Files", 1,
+              read_text_file, lambda i: f"Read {i.get('path', 'a file')}", ask=_reads_private))
 register(Tool("find_files", "Find files by name with Spotlight. Optional folder to search in.",
               schema({"name": P, "folder": P}, ["name"]), "Files", 1, find_files,
               lambda i: f"Searched files for {i.get('name', '')}"))

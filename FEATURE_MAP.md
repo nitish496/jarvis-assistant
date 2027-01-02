@@ -33,10 +33,10 @@ Run everything with `scripts/check.sh`. The [full guide](docs/GUIDE.md) has the 
 | Dashboard | Live page at http://127.0.0.1:8765/, with settings and diagnostics | `jarvis/server.py`, `jarvis/settings.py` | `test_server.py`, `test_settings_api.py`, `test_status.py` |
 | Notch and menu bar | Status in the menu bar, and a small panel in the notch | `jarvis/menubar.py`, `notch/` | `test_app.py` |
 | Light mode | Less work on small, hot or battery-saving Macs, no feature switched off | `jarvis/light.py`, `jarvis/power.py` | `test_light.py`, `test_up_engine.py` |
-| Offline | Moves to the local model when the internet drops, and back | `jarvis/netwatch.py`, `jarvis/ollama_brain.py` | `test_netwatch.py` |
+| Offline | Moves to the local model when the internet drops, and back; nothing goes to Gemini while on it | `jarvis/netwatch.py`, `jarvis/ollama_brain.py` | `test_netwatch.py`, `test_audit_local.py` |
 | Costs and backups | "How much have I spent?"; back up and restore your data | `jarvis/usage.py`, `jarvis/backup.py` | `test_usage.py`, `test_backup.py` |
-| Safety | Sending, deleting, paying and shell commands always ask first; files stay in your home folder, keys are never read | `jarvis/approvals.py`, `jarvis/tools/riskwords.py` | `test_guard.py`, `test_fix_gates.py`, `test_fix_shell.py`, `test_up_final.py`, `test_keystore.py` |
-| Setup | `scripts/install.sh` and `scripts/doctor.sh` set up and check the install | `scripts/`, `jarvis/doctor.py` | `test_install_env.py`, `test_doctor.py` |
+| Safety | Sending, deleting, paying and shell commands always ask first; files stay in your home folder, keys are never read, and other hidden or Library files are read only after a yes | `jarvis/approvals.py`, `jarvis/tools/riskwords.py`, `jarvis/tools/files.py` | `test_guard.py`, `test_fix_gates.py`, `test_fix_shell.py`, `test_up_final.py`, `test_keystore.py`, `test_audit_permissions.py` |
+| Setup | `scripts/install.sh` and `scripts/doctor.sh` set up and check the install | `scripts/`, `jarvis/doctor.py` | `test_install_env.py`, `test_doctor.py`, `test_audit_install.py` |
 | Nothing private in the repo | No keys, personal data or real paths are committed | — | `test_no_private_data.py` |
 
 Fixes from past code reviews each have a test that would have caught the bug: `tests/test_review_pass*.py`,

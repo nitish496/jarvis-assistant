@@ -12,6 +12,7 @@ import re
 from typing import NamedTuple
 
 from jarvis import names
+from jarvis.core import hub
 from jarvis.tools import registry, screen
 from jarvis.tools.registry import Tool, ToolError, register, schema
 
@@ -336,6 +337,8 @@ async def _open_chat(to: str, jid: str = "") -> str:
 
 
 async def whatsapp_read(to: str) -> str:
+    if hub.provider == "local":
+        raise ToolError(screen.LOCAL_ONLY)          # before opening: an opened chat shows as read to the sender
     seen = await _open_chat(to)
     out = await screen._vision(await screen._shot(),
                                "This is a WhatsApp chat. List the last few messages visible, oldest first, as "

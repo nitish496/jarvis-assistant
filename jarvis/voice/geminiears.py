@@ -10,6 +10,7 @@ import wave
 import numpy as np
 
 from jarvis import config, settings
+from jarvis.core import hub
 
 PROMPT = ("Transcribe this short voice clip exactly as spoken. The speaker may use any language: Telugu, Hindi, "
           "Tamil, Spanish, French, Japanese, English, or a mix of two. Write each language in its own script "
@@ -21,8 +22,8 @@ last_error = ""
 
 
 def enabled() -> bool:
-    """On by default; 'off' in settings stops every upload. Needs a Gemini key."""
-    return settings.get("cloud_ears", "on") != "off" and bool(config.keys("gemini"))
+    """On by default; 'off' in settings, or the local model, stops every upload. Needs a Gemini key."""
+    return hub.provider != "local" and settings.get("cloud_ears", "on") != "off" and bool(config.keys("gemini"))
 
 
 def foreign_script(text: str) -> bool:
@@ -92,7 +93,7 @@ def transcribe(audio_i16: np.ndarray) -> str:
     global used, last_error
     models = [config.GEMINI_MODEL] + [m for m in config.GEMINI_BACKUPS if m != config.GEMINI_MODEL][:1]
     plan = [(key, model) for key in config.keys("gemini") for model in models][:3]
-    if not plan:
+    if not plan or hub.provider == "local":
         return ""
 
     def job(key: str, model: str) -> tuple[str, float]:

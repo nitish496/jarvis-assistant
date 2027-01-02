@@ -19,6 +19,7 @@ import threading
 import time
 
 from .. import config, voices
+from ..core import hub
 from . import audio
 from .tts import Speaker
 
@@ -88,7 +89,11 @@ def speak_indic(text: str, push, cloud_stream, stopped=lambda: False) -> None:
     """Sound for one sentence in a script Kokoro cannot read, handed to `push(bytes)` as it comes. The Gemini voice streams in
     (`cloud_stream(text, on_chunk)`): the first sound is there in about 1.3 s and the rest arrives faster than it plays.
     If Gemini fails, or sends nothing within CLOUD_LIMIT seconds, the Mac voice reads just this sentence. If he chose "quick",
-    the Mac voice is used at once. `stopped()` true means he cut the reply off: leave at once, the next one is waiting."""
+    the Mac voice is used at once. `stopped()` true means he cut the reply off: leave at once, the next one is waiting.
+    On the local model it is always the Mac voice: the words must not go to Google."""
+    if hub.provider == "local":
+        push(mac_pcm(text))
+        return
     if indic_quick():
         try:
             push(mac_pcm(text))
@@ -120,6 +125,7 @@ def speak_indic(text: str, push, cloud_stream, stopped=lambda: False) -> None:
         push(mac_pcm(text))
 
 
+OFF_ON_LOCAL = "the Gemini voice is off on the local model"
 CLOUD_LIMIT = 9.0                    # seconds the Gemini voice may take for one sentence (normally about 3)
 
 
@@ -141,6 +147,8 @@ async def render(text: str, model: str | None = None, on_chunk=None) -> bytes:
     """One line read aloud, returned as 24 kHz mono 16-bit sound. Nothing is played here. `on_chunk(bytes)` is called with
     each piece of sound the moment it arrives, so a speaker can start playing at once. It stops at `generation_complete`:
     measured, the sound is all there 4 to 5 seconds before `turn_complete` arrives (which only comes when it would finish playing)."""
+    if hub.provider == "local":
+        raise RuntimeError(OFF_ON_LOCAL)
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", ""), http_options=types.HttpOptions(api_version="v1beta"))
@@ -190,6 +198,9 @@ class CharonSpeaker(Speaker):
 
     async def _ensure_session(self):
         async with self._connect_lock:
+            if hub.provider == "local":
+                await self._close_session()
+                raise RuntimeError(OFF_ON_LOCAL)
             if self._session is not None and self._turns < MAX_TURNS:
                 return self._session
             await self._close_session()
@@ -383,7 +394,8 @@ class CharonSpeaker(Speaker):
             self._to_speaking()
             got = threading.Event()
             ok = False
-            mac_only = indic_quick() and bool(mac_voice_for(text))      # Telugu or Hindi: the Mac voice, no waiting on Gemini
+            # the local model, or Telugu and Hindi set to "quick": the Mac voice, and Gemini is not asked
+            mac_only = hub.provider == "local" or (indic_quick() and bool(mac_voice_for(text)))
             try:
                 if mac_only:
                     raise _MacVoice()

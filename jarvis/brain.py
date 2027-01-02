@@ -1137,6 +1137,12 @@ class Brain:
             msg = "I am being rate limited. Try again in a moment."
         elif isinstance(e, anthropic.APIConnectionError):
             msg = "I cannot reach the internet right now."
+        elif isinstance(e, anthropic.BadRequestError) and "credit balance" in str(e).lower():
+            msg = "Your Anthropic account is out of credit. Add some under Billing in the Anthropic console."
+        elif isinstance(e, anthropic.NotFoundError):
+            msg = "Claude does not offer the model I asked for. Check JARVIS_MODEL or JARVIS_FAST_MODEL in the .env file."
+        elif isinstance(e, anthropic.PermissionDeniedError):
+            msg = "Anthropic will not let that key do this. Check the key in the Anthropic console."
         elif isinstance(e, anthropic.APIStatusError):
             msg = "Something went wrong talking to Claude."
         else:

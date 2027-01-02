@@ -176,7 +176,8 @@ def _in_job() -> bool:
 # Actions that always ask him first, whatever their normal level: anything that sends to another person,
 # deletes, or runs a shell command. A policy in one place, so it is easy to check.
 ALWAYS_ASK = {"send_mail", "send_reply", "whatsapp_send", "whatsapp_delete_last", "instagram_send", "send_draft",
-              "send_message", "move_to_trash", "trash_mail", "run_command", "delete_task"}
+              "send_message", "move_to_trash", "trash_mail", "run_command", "delete_task",
+              "ask_claude_app"}
 
 _recent: list[tuple[float, str, str]] = []
 NO_REPEAT = {"type_text": 1, "ask_site": 1, "ask_claude_app": 1, "click_on_screen": 2}   # repeats = stuck

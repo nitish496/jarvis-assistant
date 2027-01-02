@@ -3,8 +3,8 @@
 Everything about installing, using and changing Jarvis. For the short version, see the [README](../README.md).
 
 ## Requirements
-- A Mac with macOS 13 or newer: Apple Silicon (developed on macOS 27), or Intel, where Jarvis runs in light mode
-  (see [Heat and battery](#heat-and-battery)). Windows and Linux are not supported: Jarvis works through macOS apps.
+- A Mac: Apple Silicon with macOS 14 or newer (developed on macOS 27), or Intel with macOS 13 or newer, where
+  Jarvis runs in light mode (see [Heat and battery](#heat-and-battery)). Windows and Linux are not supported: Jarvis works through macOS apps.
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
 - An Anthropic API key (or a Gemini key; see `.env.example`)
 - A microphone
@@ -13,7 +13,7 @@ Everything about installing, using and changing Jarvis. For the short version, s
 ```bash
 git clone https://github.com/nitish496/jarvis-assistant.git
 cd jarvis-assistant
-scripts/install.sh          # makes .venv, installs packages, asks your first name and API key, writes .env,
+scripts/install.sh          # makes .venv, installs packages, asks your first name and API key (Anthropic or Gemini), writes .env,
                             # and offers to download the voice (about 350 MB)
 scripts/run.sh              # start Jarvis and open the dashboard
 ```
@@ -141,13 +141,14 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 
 ### Settings (S), languages, offline
 - **Settings (S):** accent colour, voice (Charon, Puck, Kore, Fenrir, Aoede, or Local), API keys (Gemini, OpenRouter, NVIDIA NIM, Groq, Cerebras, Claude), which server answers first, the Ollama address, and email accounts read with an app password (read only). Keys are saved in `.env` (mode 600) and only the last four characters are ever shown. Say "change your voice to Puck" or "make yourself violet" too.
-- **Languages:** Whisper hears 99 languages; French, Spanish, Japanese and the like are read locally once detected. Telugu and other non-Latin speech is sent to Gemini as audio (not kept). Switch that off in Settings and nothing leaves the Mac. On an Intel Mac a much smaller model does this: it needs Gemini to read Hindi properly, and it often misses the name before French or Spanish. Hold-to-talk needs no name.
+- **Languages:** Whisper hears 99 languages; French, Spanish, Japanese and the like are read locally once detected. Telugu and other non-Latin speech is sent to Gemini as audio (not kept). Switch that off in Settings to keep all audio on the Mac. It is always off on the local model. On an Intel Mac a much smaller model does this: it needs Gemini to read Hindi properly, and it often misses the name before French or Spanish. Hold-to-talk needs no name.
 - **Offline:** if the internet drops, Jarvis moves to the local model by himself, says so, and the notch shows NO NET. He returns to the cloud model when it is back (needs Ollama with a model).
+- **Local model:** nothing is sent to Gemini. Jarvis does not look at your screen, photos, PDFs or recordings, does not read WhatsApp chats or answers in the Claude app, speaks with the Mac voice instead of the Gemini voice, and live mode does not start. Screen text is still read on the Mac for clicking and sending. A background job already running on a cloud model finishes there; Jarvis says so when you switch. Websites, mail and messages work as before: they go wherever you send them.
 
 ### Safety and the diagnostics panel (from the JARVIS repo, made ours)
 
-- **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused.
-- **Always asks:** sending mail or messages, deleting, moving to Trash and shell commands always ask first, whatever their normal level. This includes the keyboard and the mouse: typing or pressing Return in a terminal, Return in a chat or mail app, and shortcuts, menu items and buttons that send, pay, delete or give permission. Jarvis does not learn to skip these. In code editors with a built-in terminal it asks before Return unless macOS says you are in the editor. The question shows the whole command or message.
+- **Folder limits:** file tools only reach your home folder. SSH keys, cloud logins and the Keychain are refused. Reading any other file in a hidden or Library folder asks first, and nothing is moved out of those folders.
+- **Always asks:** sending mail or messages (to the Claude desktop app too), deleting, moving to Trash and shell commands always ask first, whatever their normal level. This includes the keyboard and the mouse: typing or pressing Return in a terminal, Return in a chat, mail or the Claude app, and shortcuts, menu items and buttons that send, pay, delete or give permission. Jarvis does not learn to skip these. In code editors with a built-in terminal it asks before Return unless macOS says you are in the editor. The question shows the whole command or message.
 - **Diagnostics (D):** state, mic, CPU, memory, battery, errors in the last hour, and the shortcuts. M toggles the mic, F sends feedback.
 
 ### Ordering food
@@ -273,7 +274,10 @@ Details and measured numbers are in "How the wake word and barge-in work" below.
 Some limits hold at every level:
 - Web pages are read from the public internet only; addresses on this Mac or the home network are refused.
 - File tools stay inside your home folder, never read files of keys or logins (`.env`, SSH keys, tokens), and never
-  create or move files into `~/Library` or hidden folders (a file there could run code at login).
+  create files in, or move files into or out of, `~/Library` or hidden folders (a file there could run code at login,
+  and moving one out would take it past these rules). Reading any other file there (shell settings, history, an app's
+  data) asks first, because what is read is sent to the model. Files you drop on the dashboard, Messages attachments
+  and iCloud or other synced drives are not affected.
 - Sending (mail, messages), deleting and shell commands always ask.
 
 ## Where things live
@@ -294,7 +298,7 @@ Some limits hold at every level:
 - *Menu bar icon missing:* check the log; run `scripts/run.sh --no-menubar` to see if the rest starts.
 - *Hotkey does nothing:* add the host app under Accessibility and Input Monitoring, then restart Jarvis.
 - *"voice part NOT running":* usually no microphone permission or no input device; Jarvis keeps running without voice.
-- *No answers:* check `ANTHROPIC_API_KEY` in `.env`.
+- *No answers:* run `scripts/doctor.sh --online`, and check `ANTHROPIC_API_KEY` in `.env` and your account's credit.
 - *Port busy:* `scripts/run.sh --port 8800`.
 - *Dashboard window blank:* Jarvis was not running when it opened; open it again from the menu.
 - *Permission toggled but still "missing":* quit and restart the host app.

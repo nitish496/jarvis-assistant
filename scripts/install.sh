@@ -11,9 +11,11 @@ if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then ARM=ar
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "Jarvis needs a Mac: it works through macOS (Music, Mail, Calendar, the menu bar)."; exit 1
 fi
+MACOS="$(sw_vers -productVersion 2>/dev/null || echo 0)"
+# On Apple Silicon the speech packages (onnxruntime, mlx) are only published for macOS 14 and up.
+if [ "$ARM" = "arm64" ]; then NEED=14; else NEED=13; fi
+if [ "${MACOS%%.*}" -lt "$NEED" ]; then echo "Jarvis needs macOS $NEED or newer on this Mac (it has $MACOS)."; exit 1; fi
 if [ "$ARM" != "arm64" ]; then
-  MACOS="$(sw_vers -productVersion 2>/dev/null || echo 0)"
-  if [ "${MACOS%%.*}" -lt 13 ]; then echo "Jarvis needs macOS 13 or newer (this Mac has $MACOS)."; exit 1; fi
   echo "This is an Intel Mac: Jarvis runs in light mode here, with speech recognition made for this processor."
 fi
 if ! command -v uv >/dev/null 2>&1; then

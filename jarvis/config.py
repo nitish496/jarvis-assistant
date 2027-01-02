@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import platform
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,11 +24,27 @@ def _load_env() -> None:
 
 _load_env()
 
+BAD_SETTINGS: list[str] = []       # settings whose value is not a number: the default is used, and the doctor names them
+
+
+def _number(name: str, default, kind=float):
+    """A number from .env. A blank or mistyped one must not stop Jarvis (and the doctor) from starting."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return kind(raw)
+    except ValueError:
+        BAD_SETTINGS.append(name)
+        print(f"[config] {name} is not a number; using {default}", file=sys.stderr)
+        return default
+
+
 # The user's first name, for sign-offs on drafted replies. Empty: no name is written.
 USER_NAME = os.getenv("JARVIS_USER_NAME", "").strip()
 
 HOST = "127.0.0.1"
-PORT = int(os.getenv("JARVIS_PORT", "8765"))
+PORT = _number("JARVIS_PORT", 8765, int)
 DASHBOARD_URL = f"http://{HOST}:{PORT}/"
 
 # Claude (default per Anthropic guidance; JARVIS_MODEL=claude-haiku-5-5 is the cheap, fast option)
@@ -104,7 +121,7 @@ def model_of(provider: str) -> str:
 # Local model (Ollama on this Mac). Empty model = the first installed model that can call tools.
 OLLAMA_URL = os.getenv("JARVIS_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("JARVIS_OLLAMA_MODEL", "")
-OLLAMA_CTX = int(os.getenv("JARVIS_OLLAMA_CTX", "8192"))
+OLLAMA_CTX = _number("JARVIS_OLLAMA_CTX", 8192, int)
 
 # The trained local model: base weights from Hugging Face plus the adapter made by scripts/train_local.sh.
 # JARVIS_LOCAL=ollama goes back to the plain Ollama model.
@@ -112,7 +129,7 @@ _BASE_DIR = Path(__file__).resolve().parent.parent / "models" / "llama31-4bit"  
 TUNED_BASE = os.getenv("JARVIS_TUNED_BASE") or (str(_BASE_DIR) if (_BASE_DIR / "model.safetensors").exists()
                                                 else "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit")
 TUNED_ADAPTER = Path(os.getenv("JARVIS_TUNED_ADAPTER", str(Path(__file__).resolve().parent.parent / "models" / "jarvis-lora")))
-TUNED_PORT = int(os.getenv("JARVIS_TUNED_PORT", "8766"))
+TUNED_PORT = _number("JARVIS_TUNED_PORT", 8766, int)
 WAKE_REPLY = os.getenv("JARVIS_WAKE_REPLY", "1") != "0"         # answer a bare "Jarvis" aloud
 LOCAL_ENGINE = os.getenv("JARVIS_LOCAL", "auto").lower()      # auto | tuned | ollama
 
@@ -140,13 +157,13 @@ WHISPER_MODEL = os.getenv("JARVIS_WHISPER_MODEL", "mlx-community/whisper-small.e
 # files are there, because the Gemini voice was measured to drift in pitch from line to line.
 KOKORO_DIR = Path(os.getenv("JARVIS_KOKORO_DIR", str(Path(__file__).resolve().parent.parent / "models" / "kokoro")))
 KOKORO_VOICE = os.getenv("JARVIS_KOKORO_VOICE", "bm_george")
-KOKORO_SPEED = float(os.getenv("JARVIS_KOKORO_SPEED", "1.05"))
+KOKORO_SPEED = _number("JARVIS_KOKORO_SPEED", 1.05)
 TTS_ENGINE = os.getenv("JARVIS_TTS", "").lower() or (
     "kokoro" if (KOKORO_DIR / "kokoro-v1.0.onnx").exists() else "charon" if os.getenv("GEMINI_API_KEY") else "say")
 CHARON_VOICE = os.getenv("JARVIS_CHARON_VOICE", "Charon")
 CHARON_MODELS = [m for m in os.getenv("JARVIS_CHARON_MODELS", "gemini-3.8-live,gemini-3.1-flash-live-preview").split(",") if m]
 TTS_VOICE = os.getenv("JARVIS_VOICE", "")          # empty = system default voice
-TTS_RATE = int(os.getenv("JARVIS_RATE", "185"))    # words per minute
+TTS_RATE = _number("JARVIS_RATE", 185, int)    # words per minute
 MIC = os.getenv("JARVIS_MIC", "")                  # part of a device name; empty = built-in mic
 HOTKEY = "<alt>+<space>"                           # Option+Space: push-to-talk / stop
 # Every combination that works as push-to-talk. Control+Space was added beside Option+Space.
@@ -154,10 +171,10 @@ HOTKEYS = [h.strip() for h in os.getenv("JARVIS_HOTKEYS", "<alt>+<space>,<ctrl>+
 # Mail that needs him. UNI_DOMAINS: the university's mail domains (set in .env), so its mail is
 # always counted as needing attention. MAIL_WATCH: minutes between checks for new such mail (0 = off).
 UNI_DOMAINS = [d for d in os.getenv("JARVIS_UNI_DOMAINS", "").split(",") if d.strip()]
-MAIL_WATCH = float(os.getenv("JARVIS_MAIL_WATCH", "20"))
+MAIL_WATCH = _number("JARVIS_MAIL_WATCH", 20.0)
 # The microphone sleeps (stream closed, nothing listens) when the screen is locked or the display is off, or after
 # this many minutes with no key or mouse; it wakes on the first touch. 0 = never sleep on idle.
-MIC_SLEEP_MIN = float(os.getenv("JARVIS_MIC_SLEEP_MIN", "10"))
+MIC_SLEEP_MIN = _number("JARVIS_MIC_SLEEP_MIN", 10.0)
 # The university Google address, when that account cannot be added to the Mail app. Its unread mail
 # is then read through Safari, where he is signed in to it (set in .env; nothing is stored here).
 UNI_MAIL = os.getenv("JARVIS_UNI_MAIL", "").strip()

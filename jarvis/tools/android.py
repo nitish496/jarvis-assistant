@@ -22,11 +22,19 @@ from jarvis.tools.riskwords import BIN, RIDES
 S = {"type": "string"}
 # Homebrew's folder is /opt/homebrew on Apple Silicon and /usr/local on Intel.
 ADB = shutil.which("adb") or shutil.which("adb", path="/opt/homebrew/bin:/usr/local/bin") or "adb"
+SHOT_SECONDS = 20.0
+
+
+async def _start(*args: str, **kw):
+    try:
+        return await asyncio.create_subprocess_exec(ADB, *args, **kw)
+    except FileNotFoundError:
+        raise ToolError("adb is not installed, so I cannot reach the phone. Install it with: "
+                        "brew install android-platform-tools") from None
 
 
 async def _adb(*args: str, timeout: float = 15.0) -> str:
-    proc = await asyncio.create_subprocess_exec(ADB, *args, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.STDOUT)
+    proc = await _start(*args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
@@ -226,9 +234,13 @@ async def phone_open_app(name: str) -> str:
 
 async def phone_screenshot_to_look() -> str:
     dev = await _device()
-    png = await asyncio.create_subprocess_exec(ADB, "-s", dev, "exec-out", "screencap", "-p",
-                                               stdout=asyncio.subprocess.PIPE)
-    data, _ = await png.communicate()
+    png = await _start("-s", dev, "exec-out", "screencap", "-p", stdout=asyncio.subprocess.PIPE)
+    try:
+        data, _ = await asyncio.wait_for(png.communicate(), SHOT_SECONDS)
+    except asyncio.TimeoutError:
+        png.kill()
+        await png.communicate()                 # collect it, or it is left behind
+        raise ToolError("The phone did not answer in time.")
     if not data:
         raise ToolError("The phone gave no screen picture.")
     from jarvis.tools import screen
