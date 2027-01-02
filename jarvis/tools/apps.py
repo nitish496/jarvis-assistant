@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from jarvis.core import hub
 from jarvis.tools import registry
 from jarvis.tools.registry import NotDone, Tool, ToolError, aq, register, schema
 
@@ -635,6 +636,10 @@ async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bo
     from jarvis.tools import screen
     if not text.strip():
         raise ToolError("What should I send to Claude?")
+    blind = hub.provider == "local"                       # the screen is read by Gemini: not on the local model
+    if blind and chat.strip():
+        raise NotDone(f"On the local model I cannot check which chat is open, so I typed nothing. Open {chat} "
+                      "yourself and ask again without a name, or say 'switch to the cloud model'.")
     await open_app("Claude")
     await asyncio.sleep(1.5)
     if "claude" not in await asyncio.to_thread(_front_app):
@@ -662,7 +667,7 @@ async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bo
             raise NotDone(f"I opened the Claude app but the chat in front is '{title or 'unknown'}', not {chat}. "
                           "I typed nothing. Ask him to open it, or give the exact name.")
     else:
-        title = await _claude_chat_title()
+        title = "" if blind else await _claude_chat_title()
     if "claude" not in await asyncio.to_thread(_front_app):
         raise NotDone("Claude lost the front before I could type, so I typed nothing.")
     await paste_text(text)
@@ -673,11 +678,18 @@ async def ask_claude_app(text: str, chat: str = "", code: bool = False, wait: bo
     where = f" in {title}" if title and title.upper() != "UNKNOWN" else ""
     if not wait:
         return f"Sent to the Claude app{where}."
+    unread = (f"Sent to the Claude app{where}, but I cannot read its answer{' on the local model' if blind else ''}. "
+              "Tell him that; do not say it answered.")
+    if blind:
+        return unread
     probe = " ".join(text.split())[:40]
     reply = ""
     for _ in range(12):                                   # up to about a minute for the answer
         await asyncio.sleep(5)
-        state = await _claude_reply_state(probe)
+        try:
+            state = await _claude_reply_state(probe)
+        except ToolError:
+            return unread                                 # it has gone already: this is not a failed send
         if state.upper().startswith("REPLY:"):
             reply = state[6:].strip()
             break

@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from jarvis import config
+from jarvis import config, settings
 from jarvis.voice import livesession as ls
 from jarvis.voice.audio import MicStream, RATE, close_output, open_output
 
@@ -118,6 +118,8 @@ async def _mic_chunks(mic: MicStream, muted=lambda: False):
 
 
 async def main() -> None:
+    if settings.get("brain") == "local":
+        sys.exit("You chose the local model, and live mode sends your voice to Google. Switch to the cloud model first.")
     from google import genai
     from google.genai import types
     from jarvis.tools import registry

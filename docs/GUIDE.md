@@ -141,8 +141,9 @@ Jarvis keeps what it learns about you as structured notes (`memory.json`, versio
 
 ### Settings (S), languages, offline
 - **Settings (S):** accent colour, voice (Charon, Puck, Kore, Fenrir, Aoede, or Local), API keys (Gemini, OpenRouter, NVIDIA NIM, Groq, Cerebras, Claude), which server answers first, the Ollama address, and email accounts read with an app password (read only). Keys are saved in `.env` (mode 600) and only the last four characters are ever shown. Say "change your voice to Puck" or "make yourself violet" too.
-- **Languages:** Whisper hears 99 languages; French, Spanish, Japanese and the like are read locally once detected. Telugu and other non-Latin speech is sent to Gemini as audio (not kept). Switch that off in Settings and nothing leaves the Mac. On an Intel Mac a much smaller model does this: it needs Gemini to read Hindi properly, and it often misses the name before French or Spanish. Hold-to-talk needs no name.
+- **Languages:** Whisper hears 99 languages; French, Spanish, Japanese and the like are read locally once detected. Telugu and other non-Latin speech is sent to Gemini as audio (not kept). Switch that off in Settings to keep all audio on the Mac. It is always off on the local model. On an Intel Mac a much smaller model does this: it needs Gemini to read Hindi properly, and it often misses the name before French or Spanish. Hold-to-talk needs no name.
 - **Offline:** if the internet drops, Jarvis moves to the local model by himself, says so, and the notch shows NO NET. He returns to the cloud model when it is back (needs Ollama with a model).
+- **Local model:** nothing is sent to Gemini. Jarvis does not look at your screen, photos, PDFs or recordings, does not read WhatsApp chats or answers in the Claude app, speaks with the Mac voice instead of the Gemini voice, and live mode does not start. Screen text is still read on the Mac for clicking and sending. A background job already running on a cloud model finishes there; Jarvis says so when you switch. Websites, mail and messages work as before: they go wherever you send them.
 
 ### Safety and the diagnostics panel (from the JARVIS repo, made ours)
 

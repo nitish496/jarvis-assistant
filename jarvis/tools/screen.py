@@ -10,6 +10,7 @@ import tempfile
 import uuid
 
 from jarvis import config
+from jarvis.core import hub
 from jarvis.tools import registry
 from jarvis.tools.registry import NotDone, Tool, ToolError, register, schema
 from jarvis.tools.riskwords import Risk, click_acts, new, request
@@ -55,7 +56,13 @@ async def _shot() -> bytes:
         _rm(path)
 
 
+LOCAL_ONLY = ("I can't do that on the local model: it would send your screen or file to Google. "
+              "Say 'switch to the cloud model' to allow it.")
+
+
 async def _vision(image: bytes, prompt: str, sharp: bool = False) -> str:
+    if hub.provider == "local":
+        raise ToolError(LOCAL_ONLY)
     key = os.getenv("GEMINI_API_KEY", "")
     if not key:
         raise ToolError("Seeing the screen needs the Gemini key.")
@@ -433,6 +440,8 @@ async def view_file(path: str, question: str = "") -> str:
     mime = MIME.get(os.path.splitext(path)[1].lower()) or MIME.get(os.path.splitext(p)[1].lower())   # the name he gave, else the target
     if not mime:
         raise ToolError("I can view images, PDFs, video and audio. For text or code use read_text_file.")
+    if hub.provider == "local":
+        raise ToolError(LOCAL_ONLY)
     key = os.getenv("GEMINI_API_KEY", "")
     if not key:
         raise ToolError("Viewing files needs the Gemini key.")

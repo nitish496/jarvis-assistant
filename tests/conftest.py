@@ -31,6 +31,7 @@ def _never_touch_real_data(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(prepared, "FILE", own / "prepared.json")
     monkeypatch.setattr(jobs, "JOBS_FILE", own / "jobs.json")
     monkeypatch.setattr(hub, "state", "idle")
+    monkeypatch.setattr(hub, "provider", "cloud")   # a switch to local left behind would block every Gemini path
     hub._pending.clear()
     jobs.resume_all()
     monkeypatch.setattr(habits, "STATE", scratch / "habits.json")

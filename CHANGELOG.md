@@ -33,6 +33,9 @@ when something you rely on changes, the second for new features, the third for f
 - Reading a file in a hidden or Library folder (shell settings, history, app logins) asks first, and nothing is moved
   out of those folders: moving `~/.config` to the Desktop used to make its logins readable.
 - `python -m jarvis.phone setup` makes long random names for the phone link.
+- On the local model nothing is sent to Gemini any more: screen and file viewing are refused (a WhatsApp chat is
+  not opened, so it is not marked read), the Gemini voice gives way to the Mac voice, speech is not uploaded and
+  live mode does not start. Before, all of these still went to Google after "nothing I think about leaves this Mac".
 
 ### Fixed
 - **Installing:** Apple Silicon Macs older than macOS 14 are told so instead of failing while packages install; the
