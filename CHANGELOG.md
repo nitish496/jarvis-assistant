@@ -40,7 +40,7 @@ when something you rely on changes, the second for new features, the third for f
   stops Jarvis starting; the doctor names such lines and keys with a note left after them.
 - **When something is wrong:** no credit, an unknown model or a refused key are said in those words; a missing or
   silent `adb` no longer gives a raw error or hangs; if another program holds the dashboard's port, its page is not
-  opened as Jarvis's.
+  opened as Jarvis's. One damaged entry in the reminders file no longer silences the others or repeats.
 - **Messages and mail:** a message goes only to the chat you named (two matches are asked about); a leftover draft is
   never sent along; a Stop during a send can no longer lead to a second one; held replies and listed mails keep
   their numbers; phone messages sent while the link was down are picked up.

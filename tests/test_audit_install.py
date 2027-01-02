@@ -1,6 +1,7 @@
 """Install and failure-mode gaps found in the install audit: what someone who did not write Jarvis runs into."""
 import argparse
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -157,3 +158,15 @@ def test_the_menu_bar_does_not_open_it_either_and_he_is_told(monkeypatch):
     a.started["server"] = True
     a.open_window()
     assert windows == [1]
+
+
+@pytest.mark.parametrize("bad", ["oops", {"title": "x", "at": 1}, {"id": "b2", "at": 1},
+                                 {"id": "b3", "title": "x", "at": "noon"}])
+def test_one_damaged_reminder_does_not_break_the_others(tmp_path, monkeypatch, bad):
+    from jarvis import reminders
+    monkeypatch.setattr(reminders, "FILE", tmp_path / "reminders.json")
+    good = {"id": "a1", "title": "take the pill", "at": 1, "done": False}
+    reminders.FILE.write_text(json.dumps([bad, good]))
+    assert [x["id"] for x in reminders.due()] == ["a1"]
+    reminders.mark_done(["a1"])
+    assert reminders.due() == []

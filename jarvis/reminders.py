@@ -20,7 +20,9 @@ EVERY = 20
 
 
 def _load() -> list[dict]:
-    return store.load_json(FILE, list, "reminders")
+    # one damaged entry must not silence the others, or be said again for ever because it cannot be marked done
+    return [x for x in store.load_json(FILE, list, "reminders")
+            if isinstance(x, dict) and "id" in x and "title" in x and isinstance(x.get("at"), (int, float))]
 
 
 KEEP = 300
